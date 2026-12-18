@@ -1,0 +1,171 @@
+#include "room.hpp"
+#include "panel.hpp"
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+#include <algorithm>
+#include <string>
+
+using namespace fez;
+namespace {
+Game game;
+Panel panel;
+uint32_t bubble[512*256];
+uint8_t bottom[320*240*3], actual[400*240*3], rightEye[400*240*3];
+
+uint32_t texel(int x,int y) {
+    auto zig=[](int n) { return (n & 1)+((n & 2)<<1)+((n & 4)<<2); };
+    return bubble[(y/8*64+x/8)*64 + zig(x) + 2*zig(y)];
+}
+
+unsigned pixel(const uint8_t* fb,int x,int y) {
+    const auto* p=fb+3*(240*x+239-y);
+    return p[0]+(p[1]<<8)+(p[2]<<16);
+}
+
+int measure(const char16_t* line, bool zu) {
+    int w=0;
+    for (; *line; ++line) {
+        const auto* g=panel.find(*line,zu);
+        assert(g);
+        w+=g->advance;
+    }
+    return w;
+}
+
+bool load(const char* root,const char* pattern,unsigned page,uint8_t* data,int w) {
+    char name[64];
+    std::snprintf(name,sizeof(name),pattern,page);
+    FILE* f=std::fopen((std::string(root)+"/fez-"+name+".raw").c_str(),"rb");
+    if (!f) return false;
+    assert(std::fread(data,720,w,f)==size_t(w) && std::fgetc(f)==EOF);
+    std::fclose(f);
+    return true;
+}
+
+bool overlayAt(int x,int y,Bubble b,bool prompt) {
+    int sx=b.w-12,sy=b.h-(game.speech()->below() ? 8 : 16);
+    for (int j=0; j<b.h; ++j) {
+        for (int i=0; i<b.w; ++i) {
+            if (prompt && j>=sy && i>=sx && (texel(448+i-sx,j-sy)&255)) continue;
+            unsigned rgba=texel(i,j);
+            if ((rgba&255)!=255) continue;
+            if (pixel(actual,x+i,y+j)!=rgba>>8 || pixel(rightEye,x+i,y+j)!=rgba>>8) return false;
+        }
+    }
+    if (prompt && (x+sx+16>400 || y+sy+16>240)) return false;
+    unsigned matched=0,samples=0;
+    for (int j=0;j<16;++j) for (int i=0;i<16;++i) {
+        unsigned rgba=texel(448+i,j);
+        const int alpha=rgba&255;
+        if (!alpha || x+sx+i>=400 || y+sy+j>=240) continue;
+        // The source prompt has alpha 246. Each eye has a different
+        // background, so compare against the full possible blend range.
+        auto visible=[&](unsigned value) {
+            for (int n=0;n<3;++n) {
+                int ink=((rgba>>(8*n+8))&255)*alpha/255;
+                int channel=(value>>(8*n))&255;
+                if (channel<ink-1 || channel>ink+256-alpha) return false;
+            }
+            return true;
+        };
+        if (visible(pixel(actual,x+sx+i,y+sy+j)) &&
+            visible(pixel(rightEye,x+sx+i,y+sy+j))) ++matched;
+        ++samples;
+    }
+    if (!samples || (prompt ? matched!=samples : matched==samples)) return false;
+    return true;
+}
+
+void compare(const char* directory,Bubble b,unsigned stop=0,bool prompt=false) {
+    const unsigned i=stop ? stop : game.page;
+    assert(load(directory,stop?"bottom-stop-%03u":"bottom-text-%02u",i,actual,320));
+    assert(!std::memcmp(bottom,actual,sizeof(bottom)));
+    assert(load(directory,stop?"stop-%03u":"text-%02u",i,actual,400));
+    assert(load(directory,stop?"stop-%03u-right":"text-%02u-right",i,rightEye,400));
+    // The top edge includes the tail on upside-down speech boxes. Use the
+    // middle of its first opaque row as a cheap way to locate both on LCD.
+    int sx=b.w/2, sy=0;
+    while (sy<b.h && !(texel(sx,sy)&255)) ++sy;
+    assert(sy<b.h);
+    for (int y=3; y+b.h<=237; ++y)
+        for (int x=4; x+b.w<=396; ++x)
+            if (pixel(actual,x+sx,y+sy)==texel(sx,sy)>>8 && overlayAt(x,y,b,prompt)) return;
+    std::fprintf(stderr,"page %d, stop %u: overlay missing, shifted, clipped or distorted\n",game.page,stop);
+    assert(false);
+}
+} // namespace
+
+int main(int argc,char** argv) {
+    bool rapid=argc==3 && !std::strcmp(argv[1],"--pages");
+    bool replay=argc==3 && !std::strcmp(argv[1],"--lcd");
+    assert(argc==1 || argc==2 || rapid || replay);
+    FILE* f=std::fopen("build/data/story.bin","rb");
+    assert(f && game.story.read(f));
+    std::fclose(f);
+    f=std::fopen("build/data/panel.bin","rb");
+    assert(f && panel.read(f));
+    std::fclose(f);
+    if (replay) {
+        unsigned index,page,button,count=0;
+        while (std::scanf("%u %u %u",&index,&page,&button)==3) {
+            assert(index && page<game.story.count && button<=1);
+            game.page=int(page);
+            auto& p=*game.speech();
+            assert(p.group!=Letter);
+            compare(argv[2],panel.bubble(bubble,p),index,button!=0);
+            ++count;
+        }
+        assert(count && std::feof(stdin));
+        std::printf("OK: %u exact stereo speech captures, prompt timing and lower LCD\n",count);
+        return 0;
+    }
+    if (rapid) {
+        f=std::fopen(argv[2],"rb");
+        assert(f);
+        for (unsigned frame=0; frame<512; ++frame) {
+            game.page=int(frame%(game.story.count+1))-1;
+            unsigned index,hash,repeated,expected=2166136261u;
+            for (auto pixel:bottom) expected=(expected^pixel)*16777619u;
+            assert(std::fscanf(f,"%u,%x,%u\n",&index,&hash,&repeated)==3);
+            assert(index==frame+1 && !repeated && hash==expected);
+        }
+        assert(std::fgetc(f)==EOF);
+        std::fclose(f);
+        std::puts("OK: lower LCD pages stayed black during 512 consecutive text changes");
+    }
+    unsigned captured=0;
+    int maxWidth=0;
+    for (unsigned i=0; i<game.story.count; ++i) {
+        game.page=int(i);
+        auto& p=*game.speech();
+        Bubble b=panel.bubble(bubble,p);
+        assert(b.w<=388 && b.h<=208);
+        if (p.zu()) assert(b.h<=80);
+        maxWidth=std::max(maxWidth,b.w);
+        if (p.group!=Letter) {
+            assert(b.h<=96);
+            for (unsigned row=0; row<p.topLines; ++row) {
+                int w=measure(p.upper[row],p.zu());
+                assert(w>0 && w<=b.w-24);
+            }
+            unsigned ink=0,letters=0;
+            for (int y=0;y<b.h;++y)
+                for (int x=0;x<b.w;++x) {
+                    unsigned c=texel(x,y);
+                    ink+=c==255;
+                    letters+=c==0xffffffffu;
+                }
+            assert(ink>unsigned(b.w*b.h/2) && letters>0);
+        }
+        // Every scripted line, plus one optional village conversation.
+        if (argc==2 && (p.group==Letter || (p.group>=Elder && p.group<=HexEnd)
+                       || int(i)==game.story.find(114))) {
+            compare(argv[1],b);
+            ++captured;
+        }
+    }
+    std::printf("OK: %u pages, top width <= %d px, white type on black, Zu alphabet\n",
+                game.story.count,maxWidth);
+    if (argc==2) std::printf("OK: %u stereo overlays exact, lower LCD black\n",captured);
+}

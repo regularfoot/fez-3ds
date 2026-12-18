@@ -1,0 +1,32 @@
+.fvec transform[4]
+.fvec eye
+.constf white(1.0, 1.0, 1.0, 1.0)
+.constf decode(0.015625, 0.00006103515625, 0.003921569, 1.0)
+.alias positionIn v0
+.alias uvIn v1
+.alias lightIn v2
+.out positionOut position
+.out colorOut color
+.out uvOut texcoord0
+.proc main
+    mul r3, decode.xxxx, positionIn
+    dp4 r0.x, transform[0], r3
+    dp4 r0.y, transform[1], r3
+    dp4 r0.z, transform[2], r3
+    dp4 r0.w, transform[3], r3
+    ; Orthographic stereo. eye.x is Gomez's depth, eye.y converts depth
+    ; to signed LCD pixels. On a tilted target the horizontal axis is Y.
+    add r2.x, -eye.x, r0.z
+    mul r2.x, eye.y, r2.x
+    min r2.x, eye.z, r2.x
+    max r2.x, -eye.z, r2.x
+    mul r2.x, eye.w, r2.x
+    add r0.y, r0.y, r2.x
+    mov positionOut, r0
+    mul colorOut, decode.zzzz, lightIn
+    ; XNB rows start at the top. PICA texture coordinates start at the bottom.
+    mul r1, decode.yyyy, uvIn
+    add r1.y, white.y, -r1.y
+    mov uvOut, r1
+    end
+.end

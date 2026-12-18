@@ -1,0 +1,54 @@
+# From the first wake-up through the mail run. All times are 17 ms HID ticks.
+fresh
+pad 160
+mark room-awake
+pad 25 r
+pad 15
+mark begin-scroll
+pad 12
+mark roll
+pad 30
+mark enter
+pad 10
+pad 1 u
+pad 125
+mark mail-start
+pad 144
+mark mail-carry
+pad 220
+mark mail-raised
+pad 16
+mark mail-insert
+pad 25
+mark mail-gone
+pad 310
+mark mail-tube
+pad 352
+mark mail-drop
+pad 17
+mark mail-above
+pad 36
+mark mail-box
+pad 44
+mark mail-sent
+pad 37
+mark mail-ready
+walk 20.5
+pad 45
+mark mail-read
+pad 1 X
+pad 40
+mark mail-letter
+pad 100
+mark mail-typing
+pad 88
+mark mail-body
+pad 1 A
+pad 65
+mark mail-full
+pad 1 B
+pad 8
+mark mail-close
+pad 47
+mark mail-return
+falls 0

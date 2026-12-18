@@ -1,0 +1,55 @@
+# Open and dismiss both overlays without touching save data.
+pad 165
+walk -12.5
+door world
+pad 48
+at world 0 22
+mark street
+pad 1 P
+pad 5
+mark pause-start
+pad 6
+mark pause-turn
+pad 9
+mark pause-edge
+pad 13
+mark pause-box
+pad 12
+mark pause-page
+pad 9
+mark pause-focus
+pad 23
+mark pause
+pad 1 B
+pad 6
+mark resume-start
+pad 8
+mark resume-turn
+pad 12
+mark resume-end
+pad 30
+mark resumed
+pad 1 Y
+pad 4
+mark inv-open
+pad 6
+mark inv-turn
+pad 10
+mark inv-rise
+pad 16
+mark inv-front
+pad 26
+overlay 2 0
+mark inv-full
+pad 8 R
+mark inv-right
+pad 35
+overlay 2 1
+mark inv-maps
+pad 1 B
+pad 7
+mark inv-exit
+pad 36
+overlay 0 0
+mark street-again
+falls 0

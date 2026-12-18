@@ -1,0 +1,37 @@
+# Reach the row of VILLAGE_DARK planes, sweep across it and return.
+pad 165
+walk -12.5
+door world
+walk 30.5
+reach
+jump
+at world 0 26
+walk 36.5
+mark front
+pad 10
+pad 1 R
+pad 3
+mark shallow
+pad 5
+mark angled
+pad 7
+mark steep
+pad 17
+mark right
+pad 18
+pad 1 R
+pad 9
+mark back-corner
+pad 26
+mark behind
+pad 21
+pad 1 L
+pad 9
+mark back-return
+pad 29
+pad 1 L
+pad 9
+mark face-return
+pad 32
+mark settled
+falls 0

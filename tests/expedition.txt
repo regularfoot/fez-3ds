@@ -1,0 +1,463 @@
+# Resume at home after the first meeting with Dot.
+pad 165
+walk -12.5
+door world
+at world 0 22
+walk 41.5
+jump
+bag 1 0 0 0
+mark first-bit
+walk 30.5
+reach
+jump
+at world 0 26
+walk 36.5
+mark hidden-floor
+jump
+at world 0 26
+face 1
+walk -33.5
+jump
+at world 1 28
+mark real-floor
+jump
+face 0
+at world 0 30
+walk 32.5
+pad 108 u
+mark vine
+face 2
+mark grip-back
+reach -34.5
+at world 2 38
+face 3
+walk 27.5
+face 2
+walk -34.5
+drop
+bag 2 0 0 0
+reach
+walk -31.5
+door abandoned_b
+mark abandoned-b
+walk 10.5
+jump
+bag 3 0 0 0
+drop
+walk 5.5
+door world
+at world 2 38
+face 1
+walk -38.5
+face 0
+walk 30.5
+door school
+mark school
+walk 7.5
+jump
+bag 4 0 0 0
+drop
+walk 4
+door world
+at world 0 38
+walk 28.5
+face 3
+walk 33.95
+jump
+jump 36.65
+face 0
+walk 36.5
+at world 0 42
+door kitchen
+mark kitchen
+jump -15.5
+jump -13.6
+jump
+bag 5 0 0 0
+drop
+walk -13.78
+door world
+at world 0 42
+walk 38.5
+face 1
+walk -30.5
+door abandoned_a
+mark abandoned-a
+walk -10.5
+jump
+bag 6 0 0 0
+walk -14.47
+door world
+face 0
+walk 29.5
+face 3
+walk 31.5
+jump
+bag 7 0 0 0
+mark high-above
+drop
+face 0
+walk 36.5
+reach
+face 3
+jump 39.9
+walk 40.94
+jump 43.8
+mark islands
+face 0
+jump 40
+walk 33.5
+at world 0 51
+pad 1 A
+pad 38
+mark bit-flight
+pad 107
+mark bit-approach
+pad 40
+mark assembly
+pad 114
+mark whole-cube
+idle
+bag 8 0 0 0
+mark summit
+pad 1 Y
+pad 37
+mark inventory
+pad 1 B
+pad 1
+pad 1 S
+mark map-locked
+pad 1
+drop
+walk 35.7
+drop
+drop
+at world 0 42
+walk 36.5
+reach
+walk 34.02
+face 3
+walk 36.9
+reach 39.9
+face 0
+walk 26.1
+jump 22.3
+walk 20
+mark chest-closed
+pad 1 X
+pad 37
+mark chest-ready
+pad 42
+mark chest-lift
+pad 38
+mark chest
+pad 52
+mark chest-far
+pad 49
+mark chest-back
+pad 22
+mark chest-rising
+pad 27
+mark chest-turn
+pad 37
+mark key
+idle
+mark chest-open
+pad 1 X
+pad 3
+mark chest-retry
+bag 8 1 0 0
+falls 0
+walk 22.98
+jump 29.7
+walk 30.5
+drop
+at world 0 30
+walk 35.5
+pad 30
+preview key
+mark turn-key-prompt
+pad 1 u
+pad 50
+mark unlocking
+pad 44
+mark swinging
+idle
+bag 8 0 0 0
+at boiler 1 7
+mark boiler
+walk -12.06
+pad 11
+mark paper-floating
+pad 1 A
+pad 22
+reward 5
+bag 8 0 0 0
+mark paper-picked
+pad 44
+mark paper-turn
+pad 36
+mark paper-star
+pad 73
+mark paper-face
+pad 1 X
+idle
+bag 8 0 0 1
+pad 37 Y
+pad 31 R
+pad 1 A
+pad 15
+mark treasure-map
+pad 1 B
+pad 1
+pad 1 B
+pad 1
+walk -14.5
+door world
+at world 0 30
+walk 31.5
+face 3
+walk 31.5
+door abandoned_c
+mark abandoned-c
+door world
+walk 30.5
+face 2
+walk -35.6
+drop
+drop
+at world 2 22
+pad 17 r
+pad 146 d
+mark descent
+idle
+at world 2 11
+face 1
+walk -35.5
+face 0
+depth 35.5
+walk 34
+gate opening
+mark one-cube-glow
+pad 88
+mark one-cube-door
+gate open
+mark one-cube-open
+door tower
+mark tower
+pad 42 S
+mark map-help
+pad 12 B
+pad 12
+pad 12 B
+pad 12
+mark map-keys
+pad 12 B
+pad 12
+pad 12 B
+pad 12
+pad 12 B
+pad 12
+pad 12 B
+pad 28
+mark map
+pad 1 B
+pad 1
+face 2
+walk -26.5
+pad 90 u
+mark tower-climb
+face 3
+reach 19.5
+jump 21
+at tower 3 36
+walk 27
+face 1
+jump -25
+at tower 1 38
+walk -24.21
+jump -21
+bag 9 0 0 1
+at tower 1 40
+walk -20.21
+jump -17
+mark ledge
+face 2
+mark ledge-spin
+walk -27.18
+jump -24
+bag 10 0 0 1
+walk -23.18
+jump -20
+at tower 2 46
+face 3
+walk 17.85
+jump 21
+bag 11 0 0 1
+walk 21.85
+jump 25
+at tower 3 50
+face 0
+walk 20.85
+jump 24
+bag 12 0 0 1
+walk 24.85
+jump 28
+at tower 0 54
+mark outskirts
+pad 15 r
+jump 33
+mark ferry
+ride
+pad 60
+jump
+bag 13 0 0 1
+pad 205
+pad 14 r
+jump 37
+jump
+bag 14 0 0 1
+face 3
+jump 10
+jump
+bag 15 0 0 1
+face 0
+jump 10
+jump
+bag 16 0 0 1
+mark second-cube
+face 3
+pad 95
+pad 16 l
+jump 27.5
+at tower 3 63
+face 0
+walk 24
+jump
+idle
+gate opening
+pad 90
+mark two-cube-door
+gate open
+mark two-cube-open
+at tower 0 64
+door core
+mark memory-core
+at core 0 40
+falls 0
+
+# MenuCube and MapTree use their own cameras. The room must keep its side.
+pad 38 Y
+overlay 2 0
+mark cube-front
+pad 7 R
+mark cube-turn
+pad 32
+overlay 2 1
+mark cube-maps
+pad 33 A
+overlay 3 0
+mark map-a
+pad 24 R
+overlay 3 1
+mark map-b
+pad 12 B
+pad 32 R
+overlay 2 2
+mark artifacts
+pad 1
+pad 32 R
+overlay 2 3
+mark covered
+pad 8 B
+overlay 0 0
+pad 42 S
+overlay 1 0
+mark world-map
+pad 26 X
+pad 30 R
+overlay 1 1
+mark map-rotated
+pad 28 A
+pad 32
+mark map-closer
+pad 10 B
+pad 20 S
+overlay 1 0
+pad 24 B
+overlay 0 0
+at core 0 40
+falls 0
+# Inspect the four-cube lock on this visit. Only the two earned slots glow.
+walk 21.5
+face 1
+walk -25
+pad 90
+gate closed 2
+mark two-lights
+at core 1 40
+walk -21.4
+jump -18
+at core 1 42
+mark core-step
+pad 14 r
+jump -14
+at core 1 44
+pad 14 r
+jump -10
+at core 1 46
+pad 14 r
+jump -6
+at core 1 48
+face 0
+mark core-high
+jump 18
+at core 0 48
+door nature_hub
+mark nature-in
+falls 0
+at nature_hub 2 11
+pad 64 r
+mark dive
+pad 29 r
+mark splash
+pad 41
+mark tread
+pad 100 l
+mark swim
+pad 114 l
+pad 24 Al
+mark jump-out
+pad 1 Alu
+mark wet-grip
+pad 39 u
+pad 28
+at nature_hub 2 11
+mark dry
+walk -12
+pad 1 R
+pad 8
+mark nature-turn
+idle
+mark nature-side
+face 0
+mark nature-front
+face 1
+mark nature-right
+face 2
+door core
+at core 0 48
+face 3
+walk 24.5
+door pivot_watertower
+mark pivot-in
+face 2
+mark pivot-back
+face 3
+mark pivot-left
+face 0
+mark pivot-front
+face 1
+door core
+at core 3 48
+falls 0

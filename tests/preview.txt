@@ -1,0 +1,31 @@
+# From the bed approach the door to a visited area and then return.
+pad 165
+preview off
+walk -12.5
+pad 25
+preview world
+mark preview-town
+pad 62
+door world
+at world 0 22
+pad 50
+preview off
+mark after-arrival
+walk 33.25
+preview off
+walk 30.5
+pad 30
+preview house3d
+mark preview-home
+pad 88
+walk 28.5
+preview off
+mark preview-hide
+walk 30.5
+pad 32
+preview house3d
+door house3d
+pad 40
+preview off
+mark home-again
+falls 0

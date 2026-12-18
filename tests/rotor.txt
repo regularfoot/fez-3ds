@@ -1,0 +1,53 @@
+# Reach the windmill on foot and hold an edge-on view for a full turn.
+pad 165
+walk -12.5
+door world
+walk 30.5
+reach
+jump
+at world 0 26
+walk 36.5
+face 1
+walk -33.5
+jump
+jump
+face 0
+at world 0 30
+walk 28.5
+mark front
+face 3
+idle
+mark side
+pad 46
+mark blade-1
+pad 46
+mark blade-2
+pad 46
+mark blade-3
+pad 46
+mark blade-4
+pad 46
+mark blade-5
+pad 46
+mark blade-6
+pad 46
+mark blade-7
+pad 46
+mark blade-8
+pad 46
+mark blade-9
+pad 46
+mark blade-10
+pad 46
+mark blade-11
+pad 46
+mark blade-12
+pad 46
+mark blade-13
+pad 46
+mark blade-14
+pad 46
+mark blade-15
+pad 46
+mark blade-16
+falls 0

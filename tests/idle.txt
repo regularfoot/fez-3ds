@@ -1,0 +1,32 @@
+# Normal in-room idle cycle after the story reboot. No directional input.
+pose Idle 1
+pad 2
+mark blink
+pose Yawn 3
+pad 4
+mark yawn
+pose IdleSleep 4
+pad 3
+mark lie-down
+pose IdleSleep 11
+pad 3
+mark first-snore
+pose IdleSleep 41
+pad 3
+mark last-snore
+pose IdleSleep 50
+pad 2
+mark wake
+pose IdleLook 13
+pad 2
+mark look
+pose IdlePlay 8
+pad 2
+mark hat-up
+pose IdlePlay 29
+pad 2
+mark hat-drop
+pose Idle 0
+pad 65
+mark awake
+falls 0

@@ -1,0 +1,283 @@
+# New game through menu slot 1 with all title cards and the trip up the tower.
+boot
+screen 2
+pad 140
+mark polytron
+screen 3
+pad 48
+mark trapdoor
+screen 4
+pad 86
+mark trixel
+screen 5
+pad 85
+mark notice
+screen 6
+pad 99
+mark fez
+pad 1 P
+screen 7
+pad 170
+mark stars
+screen 9
+pad 70
+mark slot
+pad 1 A
+screen 10
+pad 70
+mark new-game
+pad 1 A
+screen 29
+pad 178
+mark flight
+pad 178
+mark field
+screen 8
+pad 179
+mark first-pixel
+pad 90
+mark zoom
+pad 68
+mark room-close
+screen 0
+pad 45
+mark awake
+pad 115
+mark room-awake
+pad 25 r
+pad 15
+mark begin-scroll
+pad 12
+mark roll
+pad 30
+mark enter
+pad 10
+pad 1 u
+pad 132
+mark carried
+pad 364
+mark mail-insert
+pad 352
+mark mail-tube
+pad 368
+mark mail-box
+act 0
+idle
+at village 0 20
+mark out
+walk 20.5
+pad 45
+mark mail-read
+pad 1 X
+read letter
+pad 42
+walk 18.5
+pad 18 A
+pad 65 u
+at village 0 23
+mark roof
+pad 18 A
+pad 69
+at village 0 24
+walk 25.94
+pad 38 u
+mark ladder
+pad 49 u
+at village 0 28
+walk 20.5
+pad 50 u
+mark vines
+pad 64 u
+mark vine-top
+pad 16 A
+pad 3 Au
+pad 78 u
+at village 0 36
+mark upper
+pad 14 r
+pad 19 Ar
+pad 29 r
+pad 55
+at village 0 37.5
+mark step
+pad 19 A
+pad 1
+pad 76 u
+at village 0 40
+walk 20.5
+mark top
+
+walk 24
+reach
+at village 0 43
+mark last-roof
+walk 25.5
+jump 28.7
+at village 0 45
+walk 29.6
+jump 32.65
+at village 0 47
+mark sky-step
+walk 32.45
+jump 30.15
+at village 0 49
+
+mark ridge
+walk 25
+pad 18 Al
+pad 19 l
+act 1
+read elder
+act 2
+pad 48
+mark warp-1
+pad 220
+mark warp-2
+pad 315
+mark warp-3
+pad 220
+mark warp-4
+pad 273
+mark warp-5
+pad 261
+mark warp-6
+act 3
+pad 23
+mark arrive
+pad 214
+mark rise
+act 4
+read hello
+act 5
+pad 94
+mark beam-start
+pad 243
+mark beam
+pad 88
+mark beam-lift
+act 6
+pad 52
+mark matrix-start
+pad 328
+mark matrix
+pad 72
+mark matrix-trails
+pad 125
+mark matrix-peak
+pad 174
+mark matrix-end
+act 7
+read gift
+act 8
+pad 77
+mark vanish
+act 9
+pad 186
+mark grow
+act 10
+pad 35
+mark hat-0
+pad 230
+mark hat-1
+pad 237
+mark hat-2
+pad 179
+mark hat-3
+pad 171
+mark hat-4
+pad 132
+mark hat-5
+pad 78
+mark hat-6
+pad 65
+mark hat-7
+pad 26
+mark hat-8
+pad 7
+mark hat-contact
+act 11
+mark flash
+pad 12
+mark burst
+pad 71
+mark rays
+pad 69
+mark award
+act 12
+pad 16
+mark yay
+act 13
+pad 190
+mark prompt
+pad 1 R
+pad 12
+mark first-turn
+pad 16
+mark facing
+pad 49
+mark hexa-up
+pad 1 R
+pad 14
+mark turning
+pad 41
+mark hexa-down
+pad 1 R
+pad 55
+pad 1 R
+pad 15
+mark spin
+pad 42
+mark spin-light
+act 14
+pad 30
+mark shatter
+pad 181
+mark bits
+pad 255
+mark broken
+pad 315
+mark glitch
+act 15
+pad 160
+mark crash
+screen 2
+screen 6
+pad 86
+mark again
+pad 1 A
+screen 29
+pad 221
+mark reboot-flight
+screen 8
+pad 315
+mark reboot-zoom
+screen 0
+pad 165
+mark with-fez
+walk -12.5
+pad 1 u
+act 16
+pad 6
+mark dot-arrives
+pad 42
+mark dot-sky
+pad 150
+mark dot-spiral
+pad 152
+mark dot-lower
+act 17
+read dot
+act 0
+mark world
+at world 0 22
+pad 50
+walk 33.25
+face 1
+mark side
+face 0
+walk 33.25
+walk 30.5
+mark portal
+door house3d
+mark back-home
+falls 0

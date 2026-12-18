@@ -1,0 +1,35 @@
+# Alternative after the third-cube stop. Leave the loose fourth cube on
+# the summit and take the tunnel back to the entrance instead of warping.
+reach
+face 0
+pad 15 r
+jump 29
+walk 30
+face 1
+walk -18.5
+drop
+walk -18.5
+pad 1 u
+idle
+drop
+walk 17.5
+door nature_hub
+face 2
+pad 18 r
+jump -17.5
+walk -12
+door core
+drop
+walk 21.5
+face 1
+walk -25
+pad 95
+bag 24 0 0 1
+gate closed 3
+mark three-lights
+pad 60 u
+at core 1 40
+gate closed 3
+mark three-still-locked
+checkpoint
+falls 0

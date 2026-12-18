@@ -1,0 +1,67 @@
+# Resume at home after the first meeting with Dot.
+pad 165
+walk -12.5
+door world
+at world 0 22
+walk 41.5
+jump
+bag 1 0 0 0
+mark first-bit
+walk 30.5
+reach
+jump
+at world 0 26
+walk 36.5
+mark hidden-floor
+jump
+at world 0 26
+face 1
+walk -33.5
+jump
+at world 1 28
+mark real-floor
+jump
+face 0
+at world 0 30
+walk 32.5
+pad 108 u
+mark vine
+face 2
+mark grip-back
+reach -34.5
+at world 2 38
+face 3
+walk 27.5
+face 2
+walk -34.5
+drop
+bag 2 0 0 0
+reach
+walk -31.5
+pad 25
+preview off
+mark closed
+pad 1 u
+pad 46
+reward 8
+mark reach-door
+pad 51
+reward 8
+mark moving-door
+pad 49
+reward 8
+mark opened
+idle
+at abandoned_b 3 1
+walk 10.5
+mark fragment
+chime
+mark square
+pad 15
+mark square2
+pad 140
+jump
+bag 3 0 0 0
+mark caught
+pad 126
+falls 0

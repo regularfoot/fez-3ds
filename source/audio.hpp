@@ -1,0 +1,118 @@
+#pragma once
+#include <stdint.h>
+#include <stdio.h>
+
+namespace fez { struct Game; }
+namespace fez::audio {
+enum class Sound : unsigned {
+#define SFX(id, path, length) id,
+#define BGM(id, path, length) id,
+#include "sounds.inc"
+#undef SFX
+#undef BGM
+    Count
+};
+constexpr unsigned Rate=24000, Block=512, Effects=unsigned(Sound::Ambience),
+                   Total=unsigned(Sound::Count), Tracks=Total-Effects, Voices=10;
+constexpr unsigned MaxSamples=384, MaxPlans=384, MaxParts=32, StreamPages=24;
+struct ScoreCue {
+    unsigned plan=0;
+    float hour=12, elevation=0, music=0, ambience=0;
+};
+struct LoopSpec {
+    uint16_t sound, bars, delay, least, most, early, late;
+    uint8_t phases,flags;
+    float threshold,fade;
+};
+struct ScoreHeader {
+    uint16_t id,tempo,meter,count,orderSize,random;
+    uint8_t order[24];
+    uint16_t notes[8],chord;
+};
+static_assert(sizeof(LoopSpec)==24 && sizeof(ScoreHeader)==54,"music bank layout");
+struct ScorePlan { ScoreHeader header; LoopSpec parts[MaxParts]; };
+struct PartState {
+    uint64_t next=0, start=0;
+    unsigned repeats=0;
+    bool playing=false;
+    float volume=0;
+};
+struct Sample {
+    uint32_t offset, frames, channels;
+    float gain;
+    unsigned perBlock() const { return Block*2/channels-7; }
+};
+struct Event { Sound sound; float level, pan; unsigned length, skip; };
+struct Mix {
+    float stems[Tracks]{};
+    ScoreCue score{};
+    bool quietVoice=false;
+    unsigned count=0;
+    Event events[12]{};
+    void cue(Sound sound,float level=1,float pan=0,unsigned length=0,unsigned skip=0);
+};
+struct Mixer;
+struct Listener {
+    unsigned letterInk=0;
+    int page=-1, climbing=-1, hanging=-1, direction=0;
+    unsigned act=0, clip=0, cel=~0u, phase=0, falls=0, footsteps=0, event=0;
+    unsigned reward=0, menu=0, choice=0, mailSegment=0, scroll=0, chime=0;
+    bool inserted=false;
+    unsigned screen=0,cue=0;
+    int zoom=2;
+    float screenTime=0,actTime=0;
+    float treasureVolume=1;
+    float dotX=0,dotY=0,dotZ=0,moveVolume=0,moveTail=0;
+    bool dotMoving=false;
+    unsigned location=~0u,plan=0;
+    bool reboot=false;
+    bool tail=false, preview=false;
+    unsigned gateLights=0,gateFades=0;
+    unsigned warpPhase=0;
+    float path=0, climb=0, lastX=0, lastY=0, lastZ=0, freefall=0, chirp=6, orbit=0;
+    bool ground=true, fez=false, active=false, left=false;
+    void update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,float dt);
+};
+struct Decoder {
+    uint32_t start=0, end=0;
+    int16_t pcm[1024]{};
+};
+struct Lane {
+    Decoder decoder;
+    unsigned pos=0, end=0, sound=0;
+    int left=0, right=0;
+    bool voice=false;
+};
+struct Stream {
+    uint8_t bytes[16384];
+    unsigned first=0, end=0, stamp=0;
+};
+struct Mixer {
+    Sample sample[MaxSamples]{};
+    FILE* file=nullptr;
+    uint8_t* fx=nullptr;
+    Lane lanes[Voices+MaxSamples-Effects]{};
+    Stream cache[StreamPages]{};
+    unsigned cacheClock=0;
+    unsigned samples=0,plans=0,currentPlan=0,seed=1;
+    ScorePlan bank[MaxPlans]{};
+    PartState parts[MaxParts]{};
+    uint64_t scoreTime=0;
+    double bar=0;
+    unsigned exclusive=MaxParts,order=0;
+    int desired[MaxSamples]{};
+    bool oneShot[MaxSamples]{};
+    unsigned started[Effects]{}, errors=0, peak=0, clipped=0;
+    bool loadScore(unsigned bytes);
+    void updateScore(const ScoreCue& cue,unsigned frames);
+    unsigned randomValue();
+    bool open(const char* path);
+    void close();
+    void play(const Event& e);
+    bool fetch(Lane& lane);
+    void render(const Mix& msg,int16_t* output,unsigned frames);
+};
+bool start(bool probe);
+void update(const Game& g,float inspect,float dt);
+void stop();
+} // namespace fez::audio

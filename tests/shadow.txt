@@ -1,0 +1,71 @@
+# Cross the roof behind the house after two right turns.
+pad 165
+walk -12.5
+door world
+walk 30.5
+reach
+jump
+walk 36.5
+mark side-lit
+face 2
+pad 15
+checkpoint
+depth -38.5
+layer back
+mark behind
+pad 10 l rear
+layer back
+depth -38.5
+mark stride
+pad 11 l rear
+layer back
+depth -38.5
+mark run
+pad 12 l rear
+depth -38.5
+mark edge
+idle
+depth -38.5
+mark clear
+walk -36.5
+idle
+layer back
+depth -38.5
+mark reverse
+checkpoint
+face 0
+layer front
+depth 38.5
+mark lit
+at world 0 26
+falls 0
+
+# Enter the same occlusion from the other direction with the D-pad held
+# before the turn ends. Reverse the run while still behind the house.
+pad 1 L
+pad 26
+pad 1 Ll
+pad 27 l
+layer back
+depth -38.5
+pad 16 l rear
+layer back
+depth -38.5
+mark held
+pad 14 r rear
+layer back
+depth -38.5
+mark skid
+pad 22 r rear
+layer back
+depth -38.5
+idle
+checkpoint
+walk -36.5
+layer back
+depth -38.5
+face 0
+at world 0 26
+layer front
+depth 38.5
+falls 0

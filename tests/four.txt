@@ -1,0 +1,268 @@
+# Continue from the nature-right stop in expedition.txt.
+face 2
+
+# NATURE_HUB. Climb to the high shard, then drop on the far side.
+face 3
+walk 20.5
+face 0
+walk 15.5
+reach
+jump
+walk 7.5
+jump
+bag 17 0 0 1
+mark forest-high
+drop
+walk 6
+jump 3
+drop
+face 2
+walk -2.5
+drop
+bag 18 0 0 1
+mark forest-low
+reach
+reach
+face 0
+pad 12 r
+jump 6.5
+walk 15
+face 1
+walk -15.5
+drop
+
+# ARCH. Three shards, one above the travelling grass ledge.
+door arch
+mark arch-in
+face 1
+walk -15.5
+jump
+reach
+reach
+reach
+jump -14
+face 2
+walk -5
+reach -3
+walk -1.5
+face 0
+walk 6
+reach
+jump
+at arch 0 25
+mark arch-platform
+face 1
+walk -10.5
+jump -6
+jump
+walk -4.5
+reach
+pad 20 r
+face 2
+reach -19.5
+face 3
+jump 4.5
+bag 19 0 0 1
+mark arch-below
+pad 18 A
+face 2
+pad 30 lu
+pad 55 u
+face 3
+reach 4.5
+pad 20 d
+pad 102 r
+pad 1 Ad
+idle
+bag 20 0 0 1
+mark arch-platform-bit
+reach
+pad 84 r
+pad 30 d
+face 0
+jump 19.5
+bag 21 0 0 1
+mark arch-last
+face 3
+# After the turn we still stand on the hidden roof. Drop through it
+# before stepping down the terraces towards the exit.
+layer back
+at arch 3 36
+drop
+at arch 3 30
+drop
+walk 12.5
+drop
+drop
+drop
+face 2
+walk -8.8
+jump -14
+drop
+walk -14.5
+door nature_hub
+at nature_hub 1 18
+drop
+face 3
+walk 12.25
+jump 8
+walk 5.5
+
+# TWO_WALLS. Pass through the tunnel and cross to the other wall.
+door two_walls
+at two_walls 3 22
+mark walls-in
+walk 19
+drop
+bag 22 0 0 1
+reach
+face 0
+walk 31.5
+face 1
+walk -18.3
+jump -15
+walk -14.25
+jump -11.5
+jump -14
+walk -14.9
+jump -17.5
+walk -18.5
+pad 1 u
+pad 18
+mark tunnel-turn
+idle
+at two_walls 3 28
+pad 21 l
+jump 13.5
+walk 11.25
+jump 8.5
+reach
+at two_walls 3 32
+mark on-wall
+face 1
+walk -16.5
+bag 23 0 0 1
+face 0
+walk 29.5
+pad 23 l
+jump 23.5
+at two_walls 0 32
+mark gap
+face 1
+walk -29.5
+pad 1 Ad
+pad 60
+mark third-last-bit
+pad 155
+mark third-burst
+pad 128
+mark third-prize
+cubes 2
+idle
+bag 24 0 0 1
+cubes 3
+mark third-cube
+reach
+face 0
+walk 20.5
+face 3
+walk 29.3
+jump 26.5
+jump 28.5
+pad 13 l
+jump 24.5
+
+# Rotate again during the jump between the two staircases.
+pad 27 R
+pad 12 Ar
+pad 27 R
+pad 12 Al
+pad 24 l
+pad 12
+pad 36 l
+pad 12 Al
+pad 9
+pad 15 r
+pad 12 Aur
+pad 24
+idle
+at two_walls 1 40
+jump -18.5
+reach
+at two_walls 1 44
+mark wall-summit
+walk -32
+mark fourth-loose
+pad 12 A
+pad 18
+mark fourth-pickup
+pad 84
+mark fourth-show
+pad 100
+mark fourth-reward
+cubes 3
+idle
+bag 32 0 0 1
+cubes 4
+mark fourth
+
+# The arch rises only once the full cube has been awarded.
+pad 15
+checkpoint
+pad 30
+mark gate-rising
+pad 77
+mark lesser
+pad 1 u
+pad 75
+mark warp-on
+pad 116
+mark ascending
+pad 45
+mark ascending2
+pad 14
+mark beam-white
+pad 14
+mark warp-flash
+pad 38
+mark closing
+idle
+at nature_hub 1 23
+bag 32 0 0 1
+mark warped
+falls 0
+face 2
+walk -14
+drop
+drop
+drop
+drop
+walk -12
+
+# Four lit sockets, shake, lift, crossing and return.
+door core
+drop
+walk 21.5
+face 1
+walk -25
+gate opening
+mark lights-four
+pad 25
+mark gate-shake
+pad 94
+mark gate-rise
+gate open
+mark gate-open
+checkpoint
+door wall_village
+mark village-wall
+falls 0
+pad 75
+door core
+gate open
+mark gate-return
+checkpoint
+door wall_village
+mark through-again
+pad 60
+falls 0
