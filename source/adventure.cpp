@@ -1,7 +1,20 @@
 #include "room.hpp"
+#include "audio.hpp"
 #include <string.h>
 
 namespace fez {
+
+using Fx=audio::Sound;
+
+void Game::playAt(Fx id,Vec3 at,float gain) {
+    auto& r=room();
+    // SoundEmitter measures screen-space distance from the camera. The
+    // drum solo is the ending's song and has no world-space emitter.
+    float dx=r.across(at)-r.across(camera),dy=at.y-camera.y;
+    float vol=id==Fx::Solo ? .65f : gain*audio::attenuation(dx,dy);
+    float pan=id==Fx::Solo ? 0 : fminf(1,fmaxf(-1,dx*zoom()/25));
+    sounds[soundSequence++%CueCapacity]={id,pan,vol};
+}
 
 void Game::change() {
     ++revision;
@@ -10,27 +23,91 @@ void Game::change() {
 void Game::recount() {
     inventory={};
     unsigned spent=0;
+    inventory.anti=unsigned(bool(history.global&WorldHistory::Achievement));
+    bool zu=false,sewer=false;
     for (unsigned l=0;l<LocationCount;++l) {
         const auto& scene=levels[l];
         for (unsigned i=0;i<scene.info.items;++i) {
             if (!(progress.collected[l]&(1u<<i))) continue;
-            switch (scene.items[i].actor()) {
+            const auto& item=scene.items[i];
+            switch (item.actor()) {
                 case GoldBit: ++inventory.bits; break;
                 case WholeCube: inventory.bits+=8; break;
                 case SmallKey: ++inventory.keys; break;
-                case AntiCube: ++inventory.anti; break;
-                case TreasureMap: ++inventory.maps; break;
+                case AntiCube:
+                    // The same picture appears in several rooms. The
+                    // associated codes resolve one reward per puzzle.
+                    if (l==Parlor || l==AreaZuHouseQr) { if (zu) break; zu=true; }
+                    if (l==AreaSewerQr || l==AreaZuThroneRuins || l==AreaZuHouseEmpty) {
+                        if (sewer) break;
+                        sewer=true;
+                    }
+                    ++inventory.anti;
+                    break;
+                case TreasureMap: inventory.mapMask|=1u<<item.variant; break;
+                case NumberCube: case LetterCube: case TriSkull: case Tome:
+                    inventory.artifactMask|=1u<<(item.actor()-NumberCube);
+                    break;
+                case HeartPiece: ++inventory.hearts; break;
             }
         }
         for (unsigned i=0;i<scene.info.portals;++i)
             if (scene.doors[i].key() && (progress.unlocked[l]&(1u<<i))) ++spent;
     }
     inventory.keys=inventory.keys>spent ? inventory.keys-spent : 0;
+    // The menu preserves acquisition order. For an older slot, recover
+    // missing entries from its collected masks without losing progress.
+    auto order=[](uint8_t* saved,uint8_t* result,unsigned count,unsigned mask) {
+        unsigned used=0;
+        auto add=[&](unsigned id) {
+            if (id<count && (mask&(1u<<id))) { result[used++]=uint8_t(id); mask&=~(1u<<id); }
+        };
+        for (unsigned j=0;j<count;++j) if (saved[j]) add(saved[j]-1);
+        for (unsigned j=0;j<count;++j) add(j);
+        for (unsigned j=0;j<count;++j) saved[j]=j<used ? uint8_t(result[j]+1) : 0;
+        return used;
+    };
+    inventory.maps=order(history.maps,inventory.mapOrder,9,inventory.mapMask);
+    inventory.artifacts=order(history.artifacts,inventory.artifactOrder,4,inventory.artifactMask);
 }
 
-void Game::clearSceneState() {
+void Game::clearSceneState(bool sameVisit) {
+    // NG+ starts in the 2D house with the fez, before the glasses ceremony.
+    // Keep this separate from the story flag that unlocks rotation.
+    room().keepFez=glasses() || (location==Elders && fez);
+    viewTurn=0;
+    bands.base=nullptr;
+    // All entry paths, including warp gates and the two final villages,
+    // execute the same SetHour action before the first frame of the room.
+    const int hour=room().startHour();
+    if (!sameVisit && hour>=0 && (!room().hourOnce() || !known(location))) sun.hour=hour;
+    scope={};
+    panel={};
+    sight={};
     warp={};
     skySide=skyLast=skyStable=skyWind=0;
+    if (!room().waterfront()) air.waterfront=false;
+    if (!sameVisit) {
+        air.water.reset();
+        const auto& r=room();
+        unsigned first=0,count=0;
+        for (unsigned j=0;j<r.info.sprites;++j) {
+            if (r.sprites[j].type!=Cloud) continue;
+            if (!count) first=j;
+            ++count;
+        }
+        if (count) {
+            const auto& mask=r.sprites[first];
+            air.clouds.start(first,count,mask.speed,mask.dz,mask.dx==0,location);
+        } else air.clouds.masks=0;
+    }
+    air.flash=false;
+    air.flashes=0;
+    if (location==IndustrialCity || location==IndustrialHub) {
+        air.flashIn=2+8*air.random();
+        for (unsigned i=0;i<room().planeCount;++i)
+            if (room().planes[i].neon()) air.signs[i]={2+air.random()*2,0,false};
+    }
     tour={};
     preview={};
     letter={};
@@ -39,6 +116,7 @@ void Game::clearSceneState() {
     mailAge=-1;
     mailSegment=0;
     fieldBlend=1;
+    framingTime=0;
     assembling=false;
     rewardLift=returnView=0;
     acquired=pending=0;
@@ -55,15 +133,26 @@ void Game::clearSceneState() {
     collector.angle=0;
     collector.hiddenFor=3;
     enteringTunnel=false;
+    pipe={};
     looking=false;
     tutorial={};
     overlay=Overlay::None;
     nav={};
     effect=Reward::None;
-    effectTime=motionTime=recovery=0;
+    effectTime=motionTime=recovery=reloadFade=0;
+    drowned=false;
+    checkpoint={};
     memset(combination,0,sizeof(combination));
-    memset(nextLine,0,sizeof(nextLine));
-    room().movePlatforms(0);
+    resetPuzzle();
+    resetOwls();
+    if (!sameVisit) {
+        resetNpcs();
+        resetHoles();
+    }
+    resetFinale();
+    heart={};
+    if (location==AreaTempleOfLove && (history.global&WorldHistory::HeartReboot))
+        heart.phase=Heart::Absent;
 }
 
 void Game::visit() {
@@ -71,22 +160,78 @@ void Game::visit() {
     progress.visit(location);
     if (location==Tower) hint(WorldMap);
     if (location==Core) hint(CoreTour);
+    if (location==AreaFractal) hint(FractalHelp);
     change();
 }
 
 bool Game::available(unsigned i) const {
     const auto& item=room().items[i];
     if (i==acquired && presenting() && !assembling) return false;
-    if (taken(i)) return false;
-    return item.kind!=AntiCube || (progress.solved[location]&(1u<<i));
+    if (taken(i) || puzzle.exhibits[i].locked()) return false;
+    if (!item.source()) return true;
+    if (item.source()==FromClock) return (puzzle.clocks&(1u<<i))!=0;
+    return (progress.solved[location]&(1u<<i))!=0;
 }
 
 bool Game::unlocked(unsigned index) const {
     return (progress.unlocked[location]&(1u<<index))!=0;
 }
 
+bool Game::enabled(unsigned index) const {
+    const auto& d=room().doors[index];
+    if ((machines.disabled&(1u<<index)) || room().pivotObstructs(d)) return false;
+    if (d.motion() && !d.passage()) {
+        const auto& wall=room().motions[d.motion()-1];
+        if (fabsf(room().offsets[d.motion()]-wall.steps[wall.count-1].lift)>.001f) return false;
+    }
+    if (location==AreaStargate && ending.stage!=Finale::Portal) return false;
+    if (location==AreaOwl && d.target==AreaBigOwl && !(progress.solved[location]&(1u<<30))) return false;
+    if (location==AreaCrypt && d.id==14 && crypt.steps!=3) return false;
+    if (d.target==AreaSkullB && !stonesAligned()) return false;
+    if (d.inactive() && !(machines.activated&(1u<<index)) && !(d.gate() && unlocked(index))) return false;
+    return !d.passage() || known(d.target);
+}
+
 bool Game::open(unsigned index) const {
-    return !room().doors[index].lock || unlocked(index);
+    return enabled(index) && (!room().doors[index].lock || unlocked(index));
+}
+
+bool Game::nearPassage(unsigned i) const {
+    const auto& r=room();
+    const auto& d=r.doors[i];
+    return !player.background && r.side==d.side && !turning() &&
+        fabsf(r.across(player.pos)-d.center())<.75f && fabsf(player.pos.y-d.bottom-1)<2 &&
+        r.depth(player.pos)>=d.gateDepth();
+}
+
+void Game::passageStep(float dt) {
+    auto& p=passage;
+    if (p.door<0) return;
+    auto& r=room();
+    const auto& d=r.doors[p.door];
+    if (p.closing) {
+        p.time+=dt;
+        float u=bounded(p.time*.5f);
+        float remaining=u<.5f ? 1-2*u*u : 2*(1-u)*(1-u);
+        unsigned j=d.motion()-1;
+        r.returnLift[j]=r.motions[j].steps[0].lift*remaining;
+        r.movePlatforms(motionTime);
+        p.glow=1;
+        rumble=fmaxf(rumble,.625f*bounded((1.5f-p.time)*4));
+        if (p.time>=2) p.closing=false;
+    } else if (p.opening) {
+        p.time+=dt;
+        float remain=1-bounded(p.time*2);
+        p.glow=remain*remain;
+        rumble=fmaxf(rumble,bounded((2-p.time)*2));
+        if (phase==Approaching) moveEnvironment(dt);
+    } else {
+        bool near=phase==Playing && enabled(p.door) && nearPassage(p.door);
+        p.glow+=((near ? 1.f : 0.f)-p.glow)*.05f;
+        if (near && !p.lit && p.glow>.1f) { ++gateLights; p.lit=true; }
+        if (!near && p.lit) { ++gateFades; p.lit=false; }
+        if (p.glow<.001f) p.glow=0;
+    }
 }
 
 void Game::hint(unsigned group) {
@@ -102,7 +247,7 @@ void Game::feedback(Reward what,Vec3 pos) {
 
 bool Game::busy() const {
     switch (effect) {
-        case Reward::Cube: case Reward::Map: case Reward::Anti: case Reward::Key:
+        case Reward::Cube: case Reward::Map: case Reward::Anti: case Reward::Heart: case Reward::Key:
         case Reward::Chest: return true;
         case Reward::OpeningDoor: return true;
         default: return false;
@@ -178,7 +323,8 @@ void ShardFlight::sample(Vec3 center) {
 }
 
 Vec3 Game::floatingItem(unsigned index) const {
-    auto p=room().itemPos(index);
+    if (index>=room().info.items) return puzzle.bonusPos;
+    auto p=(puzzle.moved&(1u<<index)) ? puzzle.positions[index] : room().itemPos(index);
     const auto& item=room().items[index];
     if (item.kind==TreasureMap) p.y+=.5f;
     if (item.kind!=Chest)
@@ -190,7 +336,7 @@ void Game::present(Reward what,Vec3 pos,unsigned index) {
     chestCamera=camera;
     looking=false;
     acquired=index;
-    assembling=index>=room().info.items;
+    assembling=what==Reward::Cube && index>=room().info.items;
     rewardLift=0;
     rewardSpin=-2.f*collector.time;
     player.pose(Victory);
@@ -246,9 +392,36 @@ void Game::updateCollector(float dt) {
 }
 
 void Game::collect(unsigned i) {
+    if (i>=room().info.items) {
+        if (!puzzle.bonus) return;
+        history.global|=puzzle.bonus;
+        if (puzzle.bonus==WorldHistory::MapCode) {
+            const auto& level=levels[AreaWatertowerSecret];
+            for (unsigned j=0;j<level.info.items;++j) {
+                if (level.items[j].kind==AntiCube) awardCode(AreaWatertowerSecret,j);
+            }
+        }
+        puzzle.bonus=0;
+        recount();
+        hint(AntiFound);
+        change();
+        return;
+    }
     const auto& item=room().items[i];
     auto kind=item.actor();
     progress.collected[location]|=1u<<i;
+    if (kind==AntiCube) markAliases(location,i);
+    if (item.source()==FromClock) {
+        progress.solved[location]|=1u<<i;
+        for (unsigned j=0;j<room().bodyCount;++j) {
+            auto& m=machines.poses[j];
+            const auto& b=room().bodies[j];
+            if (b.actor==ClockHand && b.flags==item.variant) {
+                m.glitch=0;
+                playAt(Fx::Respawn,m.center(b));
+            }
+        }
+    }
     recount();
     acquired=i;
     Vec3 pos=floatingItem(i);
@@ -287,6 +460,16 @@ int Game::chest() const {
 void Game::checkItems() {
     if (!fez || !dotDone || cinematic() || player.freeFall) return;
     const auto& r=room();
+    if (puzzle.bonus && !puzzle.exhibits[16].locked()) {
+        auto p=puzzle.bonusPos;
+        if (fabsf(r.across(p)-r.across(player.pos))<.75f &&
+            fabsf(p.y-player.pos.y-.46875f)<.75f &&
+            (player.background ? fabsf(r.depth(p)-r.depth(player.pos))<=1.f :
+             r.depth(p)+1.f>=r.frontAt(r.across(player.pos),player.pos.y+.46875f))) {
+            present(Reward::Anti,p,r.info.items);
+            return;
+        }
+    }
     for (unsigned i=0;i<r.info.items;++i) {
         const auto& item=r.items[i];
         if (!available(i) || item.kind==Chest) continue;
@@ -305,7 +488,7 @@ void Game::checkItems() {
             } else if (r.depth(p)+1.f<r.frontAt(r.across(player.pos),player.pos.y+.46875f))
                 continue;
             Reward what=item.kind==TreasureMap ? Reward::Map : item.kind==AntiCube ? Reward::Anti :
-                        item.kind==SmallKey ? Reward::Key : Reward::Cube;
+                        item.kind==SmallKey ? Reward::Key : item.kind==HeartPiece ? Reward::Heart : Reward::Cube;
             present(what,p,i);
             return;
         }
@@ -396,31 +579,31 @@ Vec3 Game::gateOffset(unsigned i) const {
     return Room::unproject(d.side,dx,dy,depth);
 }
 
-void Game::checkSecret(uint8_t input) {
-    if (!input || !room().info.secrets || page>=0 || busy() || !fez) return;
-    memmove(combination,combination+1,sizeof(combination)-1);
-    combination[sizeof(combination)-1]=input;
-    const auto& r=room();
-    for (unsigned s=0;s<r.info.secrets;++s) {
-        const auto& secret=r.secrets[s];
-        uint32_t bit=1u<<secret.item;
-        if (progress.solved[location]&bit) continue;
-        const auto& p=player.pos;
-        if (p.x<secret.low.x || p.x>secret.high.x || p.y<secret.low.y || p.y>secret.high.y ||
-            p.z<secret.low.z || p.z>secret.high.z) continue;
-        if (memcmp(combination+sizeof(combination)-secret.length,secret.code,secret.length)) continue;
-        progress.solved[location]|=bit;
-        feedback(Reward::Secret,r.itemPos(secret.item));
-        change();
-    }
-}
+#include "owls.inc"
+#include "npc.inc"
+#include "secrets.inc"
+#include "mechanisms.inc"
+#include "telescope.inc"
+#include "code_machine.inc"
+#include "blocks.inc"
+#include "hazards.inc"
+#include "rain.inc"
+#include "holes.inc"
+#include "finale.inc"
+#include "heart.inc"
 
 bool Game::useDoor(unsigned index) {
     const auto& d=room().doors[index];
     lockDoor=true;
     portal=index;
     Vec3 p=room().doorway(index);
-    if (!open(index) && d.gate()) return false;
+    if (!enabled(index) || (!open(index) && d.gate())) return false;
+    if (d.passage()) {
+        if (passage.closing || !nearPassage(index)) return false;
+        passage.opening=true;
+        passage.time=0;
+        triggerPath(room().motions[d.motion()-1].group);
+    }
     if (!open(index) && !inventory.keys) {
         feedback(Reward::Denied,p);
         if (d.key()) hint(Locked);
@@ -435,7 +618,7 @@ bool Game::useDoor(unsigned index) {
 
 void Game::approachDoor(float dt) {
     const auto& r=room();
-    const auto& d=r.doors[portal];
+    const auto& d=crypt.from>=0 ? r.passages[crypt.from] : r.doors[portal];
     float x=r.across(player.pos), delta=d.center()-x;
     if (fabsf(delta)>.01f) {
         player.left=delta<0;
@@ -446,6 +629,11 @@ void Game::approachDoor(float dt) {
         player.pose(Walk);
         player.timer+=dt;
         player.frameIndex=r.atTime(Walk,player.timer);
+        return;
+    }
+    if (passage.opening && passage.time<2) {
+        player.speed=0;
+        player.pose(Idle);
         return;
     }
     if (!d.hinged() || unlocked(portal)) { beginDoor(portal); return; }
@@ -476,13 +664,17 @@ bool Game::complete(unsigned i) const {
             if (progress.unlocked[level]&(1u<<j)) locks+=door.tiles();
         } else if (door.lock) {
             if (progress.unlocked[level]&(1u<<j)) ++secrets;
-        } else if (known(door.target)) exits+=door.tiles();
+        } else if (progress.unlocked[level]&(1u<<j)) exits+=door.tiles();
     }
     return bits>=node.bits && chests>=node.chests && locks>=node.locks && exits>=node.doors &&
            secrets>=node.secrets && cubes>=node.cubes;
 }
 
 void Game::mapStep(Input in) {
+    // Three LCD pixels equal one tick at full C Stick deflection. Deltas
+    // can span several ticks, so keep the full distance. LCD Y points down.
+    in.lookX+=in.dragX/3.f;
+    in.lookY-=in.dragY/3.f;
     if (in.turn) nav.target+=in.turn;
     nav.angle+=(nav.target-nav.angle)*.19f;
     if (fabsf(nav.target-nav.angle)<.0005f) nav.angle=nav.target;
@@ -534,13 +726,26 @@ void Game::cubeStep(Input in) {
         if (dir && (dir!=nav.direction || (nav.repeat-=Tick)<=0)) {
             bool valid=dir==1 ? spot%w+1<w : dir==-1 ? spot%w>0 :
                        dir>0 ? spot/w+1<w : spot/w>0;
-            if (valid) { spot+=dir; ++nav.version; }
+            if (valid) {
+                auto& highlight=nav.highlight[nav.face-1];
+                highlight.move(dir,int(w));
+                // The cube's interpolation callback runs on the input tick.
+                highlight.advance(Tick);
+                spot+=dir;
+                ++nav.version;
+            }
             nav.repeat=dir==nav.direction ? .12f : .32f;
             nav.direction=dir;
         }
     }
     cursor=spot;
-    if (nav.face==1 && spot<inventory.maps && (in.jump || in.interact)) {
+    if (((nav.face==1 && spot<inventory.maps) || (nav.face==2 && spot<inventory.artifacts)) &&
+        (in.jump || in.interact)) {
+        nav.leaf=0;
+        nav.artifactInputs=nav.artifactSequence=0;
+        nav.bookOpen=false;
+        nav.cover=nav.tiltObject=nav.yawObject=0;
+        for (float& page:nav.pages) page=0;
         overlay=Overlay::Treasure;
         mapSide=0;
         nav.flip=nav.flipTarget=0;
@@ -552,6 +757,7 @@ bool Game::menuStep(Input in) {
     nav.closing=fmaxf(0,nav.closing-Tick/(nav.wasMap ? .75f : .5f));
     if (overlay!=Overlay::None) {
         nav.time+=Tick;
+        for (auto& cursor:nav.highlight) cursor.advance(Tick);
         nav.caption.tick(Tick);
         nav.paper=bounded(nav.paper+(overlay==Overlay::Treasure ? 1 : -1)*Tick/.25f);
         nav.flip+=(nav.flipTarget-nav.flip)*.16f;
@@ -564,6 +770,25 @@ bool Game::menuStep(Input in) {
                     change();
                 } else ++page;
             }
+            return true;
+        }
+        if (heart.phase==Heart::Closing) {
+            if (nav.paper==0) {
+                overlay=Overlay::None;
+                nav.wasMap=false;
+                nav.closing=1;
+            }
+            return true;
+        }
+        bool artifact=overlay==Overlay::Treasure && nav.face==2;
+        if (artifact && location==AreaTempleOfLove && heartCode(in.code)) return true;
+        bool tome=artifact && inventory.artifactOrder[nav.selection[2]]==Tome-NumberCube;
+        if (nav.bookOpen || nav.cover) nav.advanceBook();
+        if (tome && (in.interact || (in.back && nav.bookOpen))) {
+            nav.bookOpen=!nav.bookOpen;
+            nav.leaf=0;
+            nav.tiltObject=nav.yawObject=0;
+            ++nav.version;
             return true;
         }
         if (in.back || in.map || in.inventory) {
@@ -581,7 +806,14 @@ bool Game::menuStep(Input in) {
         else if (overlay==Overlay::Inventory) cubeStep(in);
         else if (overlay==Overlay::Treasure) {
             nav.angle+=(nav.target-nav.angle)*.0875f;
-            if (in.turn || in.jump || in.interact) {
+            if (artifact && nav.bookOpen) {
+                if (in.turn>0 && nav.leaf) { --nav.leaf; ++nav.version; }
+                if (in.turn<0 && nav.leaf<Navigation::Sheets) { ++nav.leaf; ++nav.version; }
+            } else if (artifact) {
+                nav.yawObject+=(in.move+in.lookX)*Tick*3;
+                nav.tiltObject+=(in.climb+in.lookY)*Tick*3;
+                if (in.turn) nav.flipTarget+=in.turn*.5f;
+            } else if (in.turn || in.jump || in.interact) {
                 mapSide^=1;
                 nav.flipTarget+=in.turn ? in.turn : 1;
             }
@@ -614,6 +846,7 @@ bool Game::menuStep(Input in) {
 }
 
 bool Game::adventureStep(Input in,float dt) {
+    if (location==BellTower && !busy() && bellStep(in,dt)) return true;
     if (effect!=Reward::None) {
         effectTime+=dt;
         if (presenting()) {
@@ -672,11 +905,21 @@ bool Game::adventureStep(Input in,float dt) {
         if (effectTime>=1.8f) effect=Reward::None;
     }
     if (act!=Act::Free || page>=0 || !dotDone) return false;
+    if (location==ZuCity || location==AreaWaterPyramid) {
+        unsigned i=location==ZuCity ? 0 : 1;
+        const auto& gate=story.gateTalk[i];
+        Secret trigger{};
+        trigger.low=gate.box.low;
+        trigger.high=gate.box.high;
+        trigger.sides=1u<<gate.side;
+        if (inPattern(trigger)) hint(Door32Help+i);
+    }
     if (pending && player.grounded) {
         unsigned group=unsigned(__builtin_ctz(pending));
         pending&=~(1u<<group);
         progress.hints|=1u<<group;
         talk(group);
+        if (group==ArchHelp && location==Arch && page>=0) dotScript(group,page);
         change();
         return true;
     }

@@ -1,0 +1,130 @@
+pad 1 Y
+pad 82
+pad 1 R
+pad 42
+pad 1 R
+pad 73
+pad 1 r
+pad 17
+artifact 58 list
+mark tome-case
+pad 1 A
+pad 30
+artifact 58 front
+mark tome-front
+pad 1 X
+pad 20
+mark tome-opening
+pad 40
+artifact 58 leaf 0
+mark tome-blank
+pad 1 L
+pad 7
+mark tome-L-moving-1
+pad 13
+artifact 58 leaf 1
+mark tome-L-spread-1
+pad 1 L
+pad 7
+mark tome-L-moving-2
+pad 13
+artifact 58 leaf 2
+mark tome-L-spread-2
+pad 1 L
+pad 7
+mark tome-L-moving-3
+pad 13
+artifact 58 leaf 3
+mark tome-L-spread-3
+pad 1 L
+pad 7
+mark tome-L-moving-4
+pad 13
+artifact 58 leaf 4
+mark tome-L-spread-4
+pad 1 L
+pad 7
+mark tome-L-moving-5
+pad 13
+artifact 58 leaf 5
+mark tome-L-spread-5
+pad 1 L
+pad 7
+mark tome-L-moving-6
+pad 13
+artifact 58 leaf 6
+mark tome-L-spread-6
+pad 1 L
+pad 7
+mark tome-L-moving-7
+pad 13
+artifact 58 leaf 7
+mark tome-L-spread-7
+pad 1 L
+pad 7
+mark tome-L-moving-8
+pad 13
+artifact 58 leaf 8
+mark tome-L-spread-8
+pad 1 L
+pad 7
+mark tome-L-moving-9
+pad 13
+artifact 58 leaf 9
+mark tome-L-spread-9
+pad 1 L
+pad 17
+artifact 58 leaf 9
+pad 1 R
+pad 7
+mark tome-R-moving-8
+pad 13
+artifact 58 leaf 8
+mark tome-R-spread-8
+pad 1 R
+pad 7
+mark tome-R-moving-7
+pad 13
+artifact 58 leaf 7
+mark tome-R-spread-7
+pad 1 B
+pad 15
+mark tome-closing
+pad 15
+artifact 58 front
+mark tome-shut
+pad 1 B
+pad 32
+pad 1 B
+pad 46
+falls 0
+face 0
+walk 12.5
+mark globe-ladder
+pad 134 u
+mark globe-attic
+falls 0
+press 512:27 32:50
+check d0
+door globe
+falls 0
+mark return-globe
+wall 0 open
+press 256:27 16:10 256:27 129:10 0:60 129:10 0:15 129:10 0:28
+check d1
+door library_interior
+falls 0
+mark hallway-return
+wall 0 open
+press 256:27 32:10 256:27
+check d1
+door zu_library
+falls 0
+mark return-library
+press 256:27 16:216 129:10 16:25 1:15 0:60 16:42
+falls 0
+check d2
+mark library-secret
+door zu_city_ruins
+falls 0
+mark return-to-zu

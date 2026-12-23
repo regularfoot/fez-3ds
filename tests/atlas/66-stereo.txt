@@ -1,0 +1,223 @@
+pad 1 A
+screen 10
+pad 60
+mark third-menu
+plus menu
+pad 1 A
+screen 29
+plus begin
+pad 1560
+screen 0
+idle
+falls 0
+press 16:28
+check d0
+door village
+idle
+falls 0
+mark classic-village
+press 16:24 17:38 64:22 32:24 33:20 64:22 17:38 16:11
+check d3
+door parlor2d
+falls 0
+mark classic-parlor
+check d0
+door village
+falls 0
+press 17:20 64:44 17:38 64:22 0:34 16:92
+check d4
+door geezer2d
+falls 0
+mark classic-geezer
+check d0
+door village
+falls 0
+press 32:96 33:38 64:22 33:20 64:16 32:24 129:10 32:46
+check d1
+door school2d
+falls 0
+mark classic-school
+check d0
+door village
+falls 0
+press 16:24 17:38 96:17 32:24 17:20 64:22 0:19
+check d2
+door kitchen2d
+falls 0
+mark classic-kitchen
+check d0
+door village
+falls 0
+walk 20.5
+mark stereo-top
+
+walk 24
+reach
+at village 0 43
+mark stereo-last-roof
+walk 25.5
+jump 28.7
+at village 0 45
+walk 29.6
+jump 32.65
+at village 0 47
+mark stereo-sky-step
+walk 32.45
+jump 30.15
+at village 0 49
+
+mark stereo-ridge
+walk 25
+pad 18 Al
+pad 19 l
+act 1
+read stereo-elder
+act 2
+pad 48
+mark stereo-warp-1
+pad 220
+mark stereo-warp-2
+pad 315
+mark stereo-warp-3
+pad 220
+mark stereo-warp-4
+pad 273
+mark stereo-warp-5
+pad 261
+mark stereo-warp-6
+act 3
+pad 23
+mark stereo-arrive
+pad 214
+mark stereo-rise
+act 4
+read stereo-hello
+act 5
+pad 94
+mark stereo-beam-start
+pad 243
+mark stereo-beam
+pad 88
+mark stereo-beam-lift
+act 6
+pad 52
+mark stereo-matrix-start
+pad 328
+mark stereo-matrix
+pad 72
+mark stereo-matrix-trails
+pad 125
+mark stereo-matrix-peak
+pad 174
+mark stereo-matrix-end
+act 7
+read stereo-gift
+act 8
+pad 77
+mark stereo-vanish
+act 9
+pad 186
+mark stereo-grow
+act 10
+pad 35
+mark stereo-hat-0
+pad 230
+mark stereo-hat-1
+pad 237
+mark stereo-hat-2
+pad 179
+mark stereo-hat-3
+pad 171
+mark stereo-hat-4
+plus descending
+pad 132
+mark stereo-hat-5
+pad 78
+mark stereo-hat-6
+pad 65
+mark stereo-hat-7
+pad 26
+mark stereo-hat-8
+pad 7
+mark stereo-hat-contact
+act 11
+mark stereo-flash
+plus contact
+pad 12
+mark stereo-burst
+pad 71
+mark stereo-rays
+pad 69
+mark stereo-award
+act 12
+pad 16
+mark stereo-yay
+act 13
+pad 190
+mark stereo-prompt
+plus stereo
+pad 1 R
+pad 12
+mark stereo-first-turn
+pad 16
+mark stereo-facing
+pad 49
+mark stereo-hexa-up
+pad 1 R
+pad 14
+mark stereo-turning
+pad 41
+mark stereo-hexa-down
+pad 1 R
+pad 55
+pad 1 R
+pad 15
+mark stereo-spin
+pad 42
+mark stereo-spin-light
+act 14
+pad 30
+mark stereo-shatter
+pad 181
+mark stereo-bits
+pad 255
+mark stereo-broken
+pad 315
+mark stereo-glitch
+act 15
+pad 160
+mark stereo-crash
+screen 2
+screen 6
+pad 86
+mark stereo-again
+pad 1 A
+screen 29
+pad 221
+mark stereo-reboot-flight
+screen 8
+pad 315
+mark stereo-reboot-zoom
+screen 0
+pad 165
+mark stereo-with-fez
+walk -12.5
+pad 1 u
+act 16
+pad 6
+mark stereo-dot-arrives
+pad 42
+mark stereo-dot-sky
+pad 150
+mark stereo-dot-spiral
+pad 152
+mark stereo-dot-lower
+act 17
+read stereo-dot
+act 0
+mark stereo-world
+at world 0 22
+gold 138
+falls 0
+collection 3 4
+bag 256 0 32 9

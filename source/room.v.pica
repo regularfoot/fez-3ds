@@ -1,5 +1,13 @@
 .fvec transform[4]
 .fvec eye
+.fvec starScale
+.bool vertexEffect
+.bool orthoEye
+.bool dolly
+.bool litShards
+.fvec faceLight[6]
+.fvec haloUV
+.bool projectHalo
 .constf white(1.0, 1.0, 1.0, 1.0)
 .constf decode(0.015625, 0.00006103515625, 0.003921569, 1.0)
 .alias positionIn v0
@@ -8,25 +16,61 @@
 .out positionOut position
 .out colorOut color
 .out uvOut texcoord0
+.out lightOut texcoord1
 .proc main
     mul r3, decode.xxxx, positionIn
     dp4 r0.x, transform[0], r3
     dp4 r0.y, transform[1], r3
     dp4 r0.z, transform[2], r3
     dp4 r0.w, transform[3], r3
-    ; Orthographic stereo. eye.x is Gomez's depth, eye.y converts depth
-    ; to signed LCD pixels. On a tilted target the horizontal axis is Y.
-    add r2.x, -eye.x, r0.z
-    mul r2.x, eye.y, r2.x
-    min r2.x, eye.z, r2.x
-    max r2.x, -eye.z, r2.x
-    mul r2.x, eye.w, r2.x
-    add r0.y, r0.y, r2.x
+    ; At the eye point disparity is already in the off-axis projection.
+    ; Only the transition still carries orthographic parallax.
+    ifu dolly
+        add r2.x, eye.x, -r0.w
+        mul r2.x, eye.y, r2.x
+        mul r2.y, eye.z, r0.w
+        min r2.x, r2.y, r2.x
+        max r2.x, -r2.y, r2.x
+        mul r2.x, eye.w, r2.x
+        add r0.y, r0.y, r2.x
+    .end
+    ifu orthoEye
+        add r2.x, -eye.x, r0.z
+        mul r2.x, eye.y, r2.x
+        min r2.x, eye.z, r2.x
+        max r2.x, -eye.z, r2.x
+        mul r2.x, eye.w, r2.x
+        add r0.y, r0.y, r2.x
+    .end
     mov positionOut, r0
-    mul colorOut, decode.zzzz, lightIn
-    ; XNB rows start at the top. PICA texture coordinates start at the bottom.
-    mul r1, decode.yyyy, uvIn
-    add r1.y, white.y, -r1.y
+    ; Keep the common terrain path free of additional branches.
+    ifu vertexEffect
+        ifu litShards
+            ; Each shard vertex belongs to just one axial face.
+            mova a0.x, lightIn.x
+            mov colorOut, faceLight[a0.x]
+            mul r1, decode.yyyy, uvIn
+            add r1.y, white.y, -r1.y
+        .else
+            ; The star field wraps at projected LCD coordinates.
+            mul r1.xy, starScale.xy, r0.yx
+            mul colorOut, decode.zzzz, lightIn
+        .end
+    .else
+        mul colorOut, decode.zzzz, lightIn
+        mul r1, decode.yyyy, uvIn
+        add r1.y, white.y, -r1.y
+    .end
     mov uvOut, r1
+    ; Unit 1 can stay bound across draws. Always write its coordinates
+    ; after UV0, including in the unlit, shard and star paths.
+    mul r2, haloUV.xyxy, r0.yxyx
+    ifu projectHalo
+        ; Bound W before reciprocal even for vertices behind the eye.
+        max r1.x, decode.x, r0.w
+        rcp r1.x, r1.x
+        mul r2, r2, r1.xxxx
+    .end
+    add lightOut, haloUV.zwzw, r2
     end
 .end

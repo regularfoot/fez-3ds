@@ -1,0 +1,132 @@
+press 16:26 64:110 512:27 33:20 32:9 64:22 33:20 64:22 0:34 512:27 96:38 32:22
+check p 25.3 24 21.5 0 .45
+falls 0
+pad 1 X
+pad 130
+mark red-pivot
+falls 0
+press 16:13 80:19 16:13 256:27 16:13 80:19 16:26 80:19 64:110 512:27 16:7
+check p 19.3 29 21.5 0 .45
+falls 0
+pad 1 X
+pad 130
+mark second-triple-pivot
+falls 0
+press 32:13 256:27 64:110 512:27 96:53
+check p 13.3 34 21.5 0 .45
+falls 0
+pad 1 X
+pad 130
+mark third-triple-pivot
+falls 0
+press 32:10 33:20 32:15 512:27 32:15 1:15 64:6
+check y 0 38 0 -1 1
+falls 0
+press 33:20 64:22 0:19
+check y 0 41 0 -1 1
+falls 0
+press 17:20 64:22 0:19
+check y 0 44 0 -1 1
+falls 0
+mark stairs-aligned
+press 256:27 17:13
+check i0
+idle
+falls 0
+mark last-bit-of-eleven
+press 32:48 256:27 16:10 256:27 16:24 33:6
+check i1
+idle
+falls 0
+press 16:24 256:27 32:14 256:27 32:20 256:27 32:15 512:27 16:16 32:6 1:15 64:22 32:14
+check p 13.95 45 21.5 0 1.05
+falls 0
+mark last-tower
+press 33:20 64:22 32:6
+check y 0 47 0 -1 1
+falls 0
+press 256:27 16:25
+check d1
+door spinning_plates
+falls 0
+mark plate-hall
+face 2
+walk -10.5
+pad 90 Au
+pad 30
+falls 0
+press 16:24 32:24 17:20 64:22 33:20 80:17 1:15 128:18 32:11
+check y 0 22 0 -1 1
+falls 0
+walk -13.6
+mark wheel-base
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+falls 0
+mark last-screw
+at spinning_plates 0 28
+press 33:20 64:22 0:19
+check y 0 31 0 -1 1
+falls 0
+mark first-plates
+press 17:20 64:22 0:19
+check y 0 34 0 -1 1
+falls 0
+mark plates-34
+press 32:10 33:20 64:22 32:6
+check y 0 36 0 -1 1
+falls 0
+mark spinning-platform
+press 512:27 17:20 32:15 64:22 0:19
+check y 0 39 0 -1 1
+falls 0
+mark pillar-of-three
+press 16:24 1:15 64:22 32:10
+check i0
+press 32:10
+check y 0 39 0 -1 1
+falls 0
+idle
+falls 0
+mark plate-bit
+press 32:10 1:15 64:44 32:24 33:20 64:22 32:6
+check y 0 41 0 -1 1
+falls 0
+mark upper-spinner
+press 512:27 16:10 17:38 64:38 0:18
+check y 0 43 0 -1 1
+falls 0
+press 17:20 16:15 64:22 1:15 64:22 256:27 32:7
+check y 0 46 0 -1 1
+falls 0
+mark first-rotating-plate
+press 33:20 32:30 1:15 128:18 32:11
+check y 0 50 0 -1 1
+falls 0
+mark opposed-plates
+press 33:20 256:27 16:15 256:27 64:22 32:24 17:20 64:22 0:19
+check y 0 55 0 -1 1
+falls 0
+mark plate-balcony
+press 16:24 17:38 64:22 0:34 1:15 0:269
+check i1
+idle
+falls 0
+bag 98 0 8 5
+mark plates-gold
+pad 49
+pad 1 u
+pad 744
+falls 0
+face 3
+at industrial_hub 3 71
+mark fourth-arch
+face 0
+walk 32
+pad 17
+pad 1 u
+pad 182
+mark nature-portal
+pad 260
+mark nature-approach
+pad 205
+falls 0

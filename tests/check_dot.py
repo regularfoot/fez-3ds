@@ -60,15 +60,19 @@ def verify(path,track=Path('build/test-objects/dot.csv'),paced=False):
         events={r['event']:r for r in csv.DictReader(f)}
     keys={name:f'stop-{i:03d}' for i,name in enumerate(names,1)}
     assert len(samples)>(1800 if paced else 5000) and len(samples)==max(samples)-min(samples)+1
-    assert min(samples)<=round(296/.017)<=max(samples)
+    # Dot follows the localized prologue, whose page durations differ.
+    # Anchor the checks to the captured entrance and first camera pan.
+    arrival=int(events[keys["dot-arrives"]]["frame"])
+    assert min(samples)<=arrival<=min(samples)+10
     if paced:
         assert (path/'fez-run.bin').read_bytes()==track.with_suffix('.bin').read_bytes()
         assert names==track.with_suffix('.bin.txt').read_text().splitlines()
         assert events['stable']['level']=='2' and events['stable']['falls']=='0'
         pages={int(s['page']) for s in samples.values() if s['page']>=0}
-        assert len(pages)==33
+        assert len(pages) in (32,33) and max(pages)-min(pages)+1==len(pages)
     else:
-        assert samples[round(341/.017)]['act']==19
+        first_flight=next(k for k in keys if k.startswith("dot-flight-"))
+        assert samples[int(events[keys[first_flight]]['frame'])-1]['act']==19
     check_descent(samples)
     greatest=0
     pans=0

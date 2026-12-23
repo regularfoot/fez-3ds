@@ -1,0 +1,69 @@
+pad 1
+night
+mark visitor-night
+pad 15
+press 17:38 96:17 17:20 512:27 32:30 17:38 80:17 16:10 17:20 0:28
+check night-owl
+mark visitor-owl
+pad 1 B
+pad 5
+conversation approach
+mark visitor-step
+pad 70
+conversation speak
+mark visitor-speech
+idle
+owls 2
+pad 33
+mark visitor-departure
+pad 105
+falls 0
+pad 105
+mark visitor-far
+face 3
+walk 30.15
+pad 9 l
+pad 25 Al
+pad 11 l
+pad 32 r
+pad 10
+mark visitor-jaw
+face 0
+pad 12
+pad 9
+pad 10
+pad 12
+falls 0
+pad 29
+pad 16
+pad 12
+falls 0
+mark visitor-lift
+pad 34
+pad 16 l
+pad 28 Alu
+pad 18 lu
+pad 16 u
+falls 0
+mark visitor-hanging
+pad 26
+press 256:27 17:20 64:22 1:15 0:265
+check i0
+idle
+falls 0
+bag 214 1 30 8
+mark visitor-cube
+pad 44
+pad 1 u
+pad 62
+mark visitor-spin
+pad 127
+mark visitor-beams
+pad 210
+mark visitor-warp
+pad 225
+falls 0
+mark visitor-descent
+pad 110
+falls 0
+mark returning-to-zu

@@ -17,6 +17,7 @@ walk 28.5
 mark front
 face 3
 idle
+pad 26
 mark side
 pad 46
 mark blade-1

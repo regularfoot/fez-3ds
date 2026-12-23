@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import struct
 import sys
-import zlib
+from save_record import FOUR_WRITES, record
 
 from check_four import Recording
 
@@ -53,7 +53,7 @@ def make_tape(folder):
         (folder/(name+".bin.txt")).write_text("\n".join(labels)+"\n")
 
 
-def journal(folder,initial):
+def journal(folder,initial,*,four=True):
     with (folder/"fez-trace.csv").open() as f:
         rows=[r for r in csv.DictReader(f) if r["event"].startswith("save-")]
     assert rows and not any(r["event"]=="save-error" for r in rows)
@@ -62,16 +62,18 @@ def journal(folder,initial):
     indexes=[]
     for suffix in ("a","b"):
         data=(folder/"fez-replay"/("slot1."+suffix)).read_bytes()
-        assert len(data)==2400
-        magic,serial,slot=struct.unpack_from("<4sII",data)
-        assert magic==b"F3S2" and slot==0 and serial%2==(suffix=="a")
-        assert struct.unpack_from("<I",data,len(data)-4)[0]==zlib.crc32(data[:-4])
-        fields=struct.unpack_from("<5I5f3I",data,len(data)-56)
+        serial,slot,fields=record(data)
+        assert slot==0 and serial%2==(suffix=="a")
         flags,level,_,side=fields[:4]
-        assert flags&31==31 and fields[-3:]==(32,0,0),fields
-        assert (level,side)==((21,3) if serial==last else (13,1)),fields
-        if serial==last:
-            assert fields[5:8]==(20.5,16.,21.)
+        # Reading the letter is optional on the third start after both
+        # endings. The short route explicitly reads it before the summit.
+        required=31 if four else 29
+        assert flags&required==required,fields
+        if four:
+            assert fields[-3:]==(32,0,0),fields
+            assert (level,side)==((21,3) if serial==last else (13,1)),fields
+            if serial==last:
+                assert fields[5:8]==(20.5,16.,21.)
         indexes.append(serial)
     assert sorted(indexes)==[last-1,last]
     return rows,last
@@ -91,7 +93,7 @@ def verify(full,continued,host_log=None):
     first=Recording(full)
     before,serial=journal(full,0)
     assert first.end["level"]=="21" and first.end["bits"]=="32"
-    assert serial==104
+    assert serial==FOUR_WRITES
     assert before[0]["bits"]=="0" and before[-1]["bits"]=="32"
     print(f"OK: {serial} verified saves in the full 3DS route, last on tick {int(before[-1]['frame'])+1}")
     if host_log:

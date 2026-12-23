@@ -1,7 +1,7 @@
 """Lighting on the trixel grid and animated sky shadow masks."""
 import struct
 from fez_content import check
-from math import floor, sqrt
+from math import floor
 from world import blocks
 
 
@@ -46,17 +46,16 @@ class Lighting:
     def __init__(self, data, tileset):
         level = data.level
         self.outside = data.outside
-        self.room = data.anchor()
         self.sky = level.sky.upper()
         self.ambient = level.ambient
         self.diffuse = level.diffuse
+        if not self.outside:
+            return
         self.cache = {}
         self.solid = {(floor(x+.5),floor(y+.5),floor(z+.5)) for tile in blocks(level)
                       for model in [tileset.tiles[tile.id]] for x,y,z in [tile.position]
                       if model.mesh.indices and not model.immaterial and not model.thin and
                       not (model.see_through and data.outside) and not data.tile.get(id(tile))}
-        self.lights = [obj.position for obj in level.arts.values()
-                       if any(name in obj.name.upper() for name in ("FIREPLACE", "BOILERAO","LAMP","TORCH"))]
 
     def sample(self, pos, normal):
         x,y,z = pos
@@ -84,13 +83,17 @@ class Lighting:
                 result = self.rgb(ao*(sun-.31*shade),1.04-.105*shade,1.02-.04*shade,1+.065*shade)
             self.cache[key] = result
             return result
-        cx,cy,cz = self.room
-        # The window light is high and warm. Preserve the painted backgrounds
-        # and place an extra local source at each fireplace or boiler.
-        shadow = min(1.,.07*abs(y-cy-1.6)+.02*abs(x-cx)+.027*abs(z-cz))
-        glow = max((max(0,1-sqrt((x-a)**2+(y-b)**2+(z-c)**2)/5.5) for a,b,c in self.lights),default=0)
-        base = (1-(1-self.ambient)*shadow)*(.97-.025*nx+.02*nz+.03*ny)
-        return self.rgb(base,1.04+.36*glow,1+.13*glow,.97-.08*glow)
+        # Static rooms skip the sky post-process. The material shader
+        # still uses the face normal and the level's ambient and diffuse
+        # terms for both the wall planes and the foreground geometry.
+        key = min(1.,max(0.,nx+ny+nz))
+        if nz<-.01:
+            key-=.6*nz
+        if nx<-.01:
+            key-=.3*nx
+        level = self.diffuse*min(1.,self.ambient+(1-self.ambient)*key)
+        value = min(255,max(0,int(255*level+.5)))
+        return (value,value,value,255)
 
     def rgb(self, value, r,g,b):
         value *= .88+.12*self.diffuse

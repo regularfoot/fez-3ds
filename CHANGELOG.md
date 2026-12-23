@@ -1,8 +1,36 @@
-# FEZ³DS v0.1.0-alpha · Four Cubes
+# FEZ³DS 1.0.0
+
+- Includes a public Mini CIA for HOME Menu and a 3DSX for Homebrew Launcher. Both require a local import from FEZ 1.12.
+- Updated movement timing, camera transitions, touch controls and the two endings. The latest visual adjustments to the 32-cube ending still need hardware verification.
+
+- B41 adds a hand-drawn loading illustration and a light progress meter. Both endings use the revised summit camera. The 32-cube finale now reveals a cyan cube inside the white shell. Later color transitions still differ from the Mac version.
+- Startup progress follows the loading stages. Format 14 batches scene headers in `boot.bin` and stores distant views in `vistas.bin`. The loader also accepts formats 12 and 13.
+- Options now include a world scale from 1× to 2× in 0.25× steps. The initial setting is 1.5×. Indoor and scripted framing stay fixed. Bottom-screen counters start in the same position they occupy beside the map.
+- Dark scenes use a dithered light around Gomez and his guide. Cloud layers, liquid surfaces, animated planes, door tints and sky lighting have been revised using comparisons with the Mac version.
+- Offline reports cover 156 locations at four times of day. The optional screen comparison covers all five scales, both eyes, the first-person camera and turns.
+- The campaign replay now reaches all 138 gold map nodes, both endings, New Game Plus and the Temple of Love reboot.
+- The importer reads the 156 scene files, including three without a known entrance from the campaign. The earlier preview requires a fresh import.
+- F3S2 slots are read on upgrade. Back up your saves before the first F3S3 write if you plan to use the previous version again.
+- Character checks cover 65 residents, 304 animals and 9 owls. The importer keeps their original animation frames, timings, motion settings and sound assignments.
+- Gomez steps into reading position before a close conversation. The replay checks speech timing at the school and at four owl roosts.
+- Entry scripts now set the hour in six scenes, correct the tree orientation in TREE_OF_DEATH and position the screw lifts when returning from above.
+- The upper LAVA checkpoint waits for safe ground. A second rise starts after two seconds, and a submerged respawn point triggers a fade and checkpoint restart.
+- The 32-cube ending uses the original boot image from the opening atlas. This fixes an invalid sprite lookup in HEX_REBUILD on Old 3DS.
+- The sound mixer adapts to available memory. Short effects stay in RAM and all other sounds use the existing stream cache.
+- The full-run save ledger checks the source of every gold cube and anti-cube, including shared QR rewards. The mixer test replays the same inputs with the handheld buffer size.
+- Data format 13 adds a private, locally generated perspective bundle. First-person mode uses a rectilinear stereo projection and meshes for horizontal surfaces. Reimport to see the new geometry.
+- The menu and inventory animate focus changes. The two FEZ title sequences use GPU geometry. The ceremony, the handoff to the hat and the village flyover have updated lighting and depth.
+- Gomez can traverse adjoining vines, stays visible against grass at a ledge and keeps his depth during turns. Rain impacts use the actual extents of the supporting surfaces.
+- Indoor movement now accounts for furniture collision masks. First-person views use the original eye height and keep walls and floor decals visible while turning. Existing format 13 data works without another import.
+- The glasses use an independent antialiasing budget. The first regular frame restores the previous quality in 2D and stereo. Both eye-specific terrain lists stay in memory while looking around when the full pool fits. Reopening the glasses in the same room reuses the loaded geometry.
+- Dynamic antialiasing and overlapping stereo submissions target the refresh rate of Old 3DS. First-person views and complex outdoor scenes can still drop frames. The diagnostic build includes frame timing, title, first-person, grip and selection tests.
+- An earlier ARM test client passed all four scenarios in Azahar and on a physical Old 3DS over Wi-Fi. The accelerated hardware run matched 1,968 campaign checkpoints. Real-time device playtesting and scene-by-scene visual comparison remain ongoing. See [test coverage](docs/testing.md).
+
+## FEZ³DS v0.1.0-alpha · Four Cubes
 
 The first public preview covers the opening of the game through the four-cube door. Explore 33 scenes, collect cube bits and use the fez to rotate the world. The full story and all puzzles are still in development.
 
-## Download and play
+### Download and play
 
 Download **fez-3ds-v0.1.0-alpha.zip** and extract it on your computer. Read **README.md** or **README.ru.md** inside. You need your own installed PC copy of FEZ 1.12, Python 3.9+, FFmpeg and bsdtar.
 
@@ -10,13 +38,13 @@ Run `python3 import.pyz` or `py -3 import.pyz` on Windows. Select the game folde
 
 The archive contains no game data. The accompanying `SHA256SUMS` covers the release ZIP.
 
-## Included
+### Included
 
 - Native ARM11 build with stereoscopic rendering during movement and rotation.
 - Three save slots, lower-screen counters, world map and treasure map views.
 - Desktop importer with folder selection, command-line mode and file verification.
 
-## Known issues
+### Known issues
 
 - Lighting during the fez descent still needs adjustment.
 - The title glitch after gaining powers differs from the original.

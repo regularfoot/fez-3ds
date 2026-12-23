@@ -1,0 +1,109 @@
+press 16:106 129:10 32:15 0:60 32:24 128:18 129:10 0:23
+check d1
+door observatory
+falls 0
+mark enter-observatory
+press 32:24 33:20 0:60 256:27 16:24 256:27 16:10 32:24 33:20 64:22 0:34 32:10 1:15 0:36
+check y 0 11 0 -1 1
+falls 0
+mark observatory-base
+press 256:27 32:13 256:27 16:2
+check p 43.5 11 9.5 0 .58
+falls 0
+mark tower-crank
+walk 42.24
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+mark telescope-wind-one
+falls 0
+pad 110
+mark telescope-stair-one
+falls 0
+press 256:27 33:20 64:43 32:24
+check c 39.5 13 14.5 1 1.38
+mark first-rotating-grip
+falls 0
+pad 90 u
+falls 0
+mark first-vine-top
+press 32:24 96:38 32:26
+check c 38.5 15 16 1 .81
+mark first-observatory-walk
+pad 270 lu
+mark upper-midway
+falls 0
+pad 35 l
+mark observatory-around
+press 128:18 1:15 512:27 32:15 256:27 64:16 0:25
+check y 0 17 0 -1 1
+mark astronomer-floor
+falls 0
+press 512:27 96:76 32:13
+check p 10.1 18 42 0 .50
+falls 0
+mark sky-switch
+walk 11.23
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+mark telescope-wind-two
+falls 0
+pad 73
+mark telescope-stair-two
+press 16:24 17:20 64:1
+check c 14.5 20.25 39.5 0 1.15
+mark astronomer-grip
+pad 112 u
+mark higher-grip
+falls 0
+pad 133 r
+mark second-traverse
+pad 17 Ar
+pad 60 u
+mark upper-traverse
+falls 0
+pad 65 r
+mark second-traverse-end
+press 128:36 1:15 256:27 16:15 256:27 32:3
+check y 0 27 0 -1 1
+mark observatory-center
+falls 0
+walk -39.79
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+mark telescope-wind-three
+falls 0
+pad 75
+mark telescope-stair-three
+press 16:72 96:17
+check c 33.5 26.4 12.5 2 1.33
+mark last-observatory-start
+pad 33 u
+mark last-observatory-grip
+falls 0
+press 80:175 17:20 64:43 17:20 64:22
+mark high-observatory
+pad 18 u
+mark fourth-vine-top
+falls 0
+pad 91 r
+mark last-observatory-leap
+press 512:27 65:25 256:27
+check c 17.5 33 12.5 2 .8
+mark last-grab
+pad 73 u
+mark observatory-crown
+falls 0
+press 17:20 64:22 0:19
+check y 0 39 0 -1 1
+mark observatory-landing
+falls 0
+press 256:27 32:10 33:38 256:27 33:20 96:17 1:15 0:265
+check i0
+idle
+falls 0
+mark observatory-gold
+bag 206 1 28 8
+press 129:10 16:58 1:15 0:60 17:20 0:60 16:106 1:15 0:60 32:23
+check d0
+falls 0
+mark observatory-door
+door telescope
+falls 0
+mark telescope-room

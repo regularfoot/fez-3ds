@@ -1,0 +1,135 @@
+mark scope-return
+press 129:10 256:27 32:121 0:60 32:10 128:18 129:10 0:15 129:10 0:23
+check d2
+door visitor
+falls 0
+mark visitor-entrance
+press 32:10 256:27 32:10 128:18 33:20 32:15 64:22 0:29
+check y 0 17 0 -1 1
+mark visitor-17
+falls 0
+pad 18 l
+pad 15 Al
+pad 35 l
+pad 20
+falls 0
+mark visitor-19
+press 32:72 1:15 0:29
+check y 0 21 0 -1 1
+mark visitor-21
+falls 0
+press 256:27 33:20 128:18 16:15 64:16
+pad 1
+pad 25 Au
+pad 27 u
+pad 13
+falls 0
+mark visitor-vine
+press 65:25 32:24 96:38 32:24 96:38 32:9
+check c 25 25 12 2 1
+press 256:27 17:20 256:27 64:22 256:27 16:24 256:27 33:20 64:16 17:20 256:27 512:27 64:22 33:20 512:27 32:15 64:16 17:20 256:27 64:22 33:20 64:22 0:19
+check y 0 34 0 -1 1
+falls 0
+mark visitor-landing
+press 512:27 32:37
+check d0
+door code_machine
+mark code-visit
+falls 0
+press 16:10 512:27 17:20 16:30 64:22 0:29
+check y 0 34 0 -1 1
+mark machine-34
+falls 0
+press 256:27 33:20 16:28
+check y 0 36 0 -1 1
+mark machine-36
+falls 0
+press 33:38 32:10
+check y 0 38 0 -1 1
+mark machine-38
+falls 0
+press 256:27 16:24 17:38 32:10
+check y 0 40 0 -1 1
+mark machine-40
+falls 0
+walk 18.27
+pad 4
+mark machine-input-a
+falls 0
+pad 1 u
+pad 13
+mark machine-U-rise
+pad 19
+mark machine-U-on
+pad 118
+mark machine-U-fade
+pad 45
+falls 0
+pad 1 d
+pad 13
+mark machine-D-rise
+pad 19
+mark machine-D-on
+pad 118
+mark machine-D-fade
+pad 45
+falls 0
+pad 1 l
+pad 13
+mark machine-H-rise
+pad 19
+mark machine-H-on
+pad 118
+mark machine-H-fade
+pad 45
+falls 0
+pad 1 r
+pad 13
+mark machine-E-rise
+pad 19
+mark machine-E-on
+pad 118
+mark machine-E-fade
+pad 45
+falls 0
+pad 1 L
+pad 13
+mark machine-L-rise
+pad 19
+mark machine-L-on
+pad 118
+mark machine-L-fade
+pad 45
+falls 0
+pad 1 R
+pad 13
+mark machine-R-rise
+pad 19
+mark machine-R-on
+pad 118
+mark machine-R-fade
+pad 45
+falls 0
+pad 1 A
+pad 13
+mark machine-A-rise
+pad 19
+mark machine-A-on
+pad 118
+mark machine-A-fade
+pad 45
+falls 0
+mark machine-out
+press 0:6 64:2 0:3 1:2 0:3 256:30 0:1 512:30 0:1 1:2 0:3 128:2 0:3 512:30 0:1 256:30 0:1
+pad 134
+mark machine-anti
+press 129:10 32:106 1:15 0:264
+check i0
+idle
+falls 0
+bag 206 1 30 8
+mark machine-gift
+press 512:27 16:73 256:27 16:25 512:27 16:10 512:27 32:73 256:27 16:36
+check d0
+door visitor
+falls 0

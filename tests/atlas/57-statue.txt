@@ -1,0 +1,75 @@
+press 32:34 33:38 512:27 64:22 17:20 64:22 0:34 512:27 32:19
+check i4
+idle
+falls 0
+mark gate-amber
+press 512:27 32:24 1:15 64:44 16:13
+check d2
+door owl
+falls 0
+mark owls-arrival
+owls 4
+pad 80
+mark owls-perch
+pad 72
+mark owl-statue
+pad 112
+mark owl-open
+falls 0
+press 129:10 128:18 129:10 128:18 129:10 32:15
+check i0
+idle
+falls 0
+mark owl-low
+press 32:10 33:20 0:60 16:24 17:20 64:22 17:20 16:13 64:22 0:19
+check d0
+door big_owl
+falls 0
+mark owl-giant
+press 33:6
+check i0
+idle
+falls 0
+mark owl-feather
+press 512:27 33:20 512:27 32:15 256:27 64:16 512:27 129:10 80:17
+mark owl-vines
+pad 37 u
+pad 15 Au
+pad 46
+falls 0
+check y 0 16 0 -1 1
+mark owl-16
+falls 0
+press 1:15 64:22 32:15 256:27 64:16 0:25
+check y 0 18 0 -1 1
+mark owl-18
+falls 0
+press 33:20 64:22 512:27 32:1
+check y 0 21 0 -1 1
+mark owl-21
+falls 0
+press 16:24 17:20 16:15 64:22 256:27 16:24 1:15 64:22 16:7
+check y 0 24 0 -1 1
+mark owl-24
+falls 0
+press 512:27 32:24 1:15 64:22 32:7
+check y 0 26 0 -1 1
+mark owl-26
+falls 0
+press 256:27 16:24 17:20 64:22 0:271
+check i1
+idle
+falls 0
+bag 219 1 31 8
+mark giant-owl-prize
+press 256:27 16:24 129:10 128:18 32:5 129:10 128:18 32:15 16:24 32:10 16:3 129:10 32:15 64:22 32:24 16:24 129:10 256:27 512:27 129:10 128:18 32:3
+check d0
+door owl
+falls 0
+owls 4
+mark owl-return
+press 256:27 16:24 256:27
+check d1
+door graveyard_gate
+falls 0
+mark cemetery-return

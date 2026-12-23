@@ -1,0 +1,39 @@
+press 256:27 33:8 64:35
+check p 15.92 59 37.5 0 .30
+mark low-mushroom
+pad 55
+pad 27 r
+pad 56 r
+pad 18 r
+pad 20 r
+pad 31 r
+pad 24 r
+pad 24 ur
+pad 50
+falls 0
+mark cabin-roof
+press 16:10 1:15 64:22 96:17 16:16
+check p 29 64 13 0 1
+falls 0
+pad 1
+night
+mark forest-night
+pad 15
+check night-owl
+mark forest-owl
+pad 1 B
+pad 5
+conversation approach
+mark forest-step
+pad 70
+conversation speak
+mark forest-speech
+idle
+owls 1
+pad 33
+mark forest-departure
+pad 12 r
+pad 1
+pad 6 l
+pad 86
+falls 0

@@ -449,15 +449,11 @@ door core
 at core 0 48
 face 3
 walk 24.5
-door pivot_watertower
-mark pivot-in
-face 2
-mark pivot-back
-face 3
-mark pivot-left
-face 0
-mark pivot-front
-face 1
-door core
+# Discover this passage from the tower first (atlas/05-towers).
+passage closed
+pad 60 u
+pad 72
 at core 3 48
+passage closed
+mark tower-passage-closed
 falls 0

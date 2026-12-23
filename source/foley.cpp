@@ -38,6 +38,20 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
             default: break;
         }
     }
+    // Coalesce a column of simultaneous wall explosions into one hit.
+    if (g.soundSequence-worldSequence>Game::CueCapacity)
+        worldSequence=g.soundSequence-Game::CueCapacity;
+    while (worldSequence!=g.soundSequence) {
+        const auto& cue=g.sounds[worldSequence++%Game::CueCapacity];
+        if (next!=Screen::Play || ui.paused) continue;
+        unsigned i=0;
+        while (i<msg.count && msg.events[i].sound!=cue.id) ++i;
+        if (i==msg.count) msg.cue(cue.id,cue.gain,cue.pan);
+        else if (msg.events[i].level<cue.gain) {
+            msg.events[i].level=cue.gain;
+            msg.events[i].pan=cue.pan;
+        }
+    }
     if (next!=Screen::Play && !ui.paused) {
         if (changed) {
             if (next==Screen::Polytron) msg.cue(S::Polytron,.71f);
@@ -48,9 +62,13 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
             if (next==Screen::Zoom) msg.cue(S::ZoomIn,.82f);
         }
         if (next==Screen::Trixel && last<2 && ui.time>=2) msg.cue(S::TrixelOut,.74f);
-        if (next==Screen::Fez && ui.fake && (changed || int(last/1.43f)!=int(ui.time/1.43f)))
-            msg.cue(S(unsigned(S::Glitch1)+int(ui.time/1.43f)%3),.66f);
-        if (!ui.fake && (next==Screen::Fez || next==Screen::Stars || ui.menu()))
+        if (logoPulse!=ui.logo.sequence) {
+            logoPulse=ui.logo.sequence;
+            if ((next==Screen::Fez || next==Screen::Stars) && ui.glitch())
+                for (unsigned i=0;i<3;++i) if (ui.logo.sounds&(1u<<i))
+                    msg.cue(S(unsigned(S::Glitch1)+i),.66f);
+        }
+        if (!ui.fake && !ui.finalCredits && (next==Screen::Fez || next==Screen::Stars || ui.menu()))
             stem(S::Title,.55f);
         active=false;
         return;
@@ -61,9 +79,69 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
     }
     if (ui.paused) duck=.35f;
     else if (treasureVolume<1 || g.effect==Reward::Chest) duck=treasureVolume;
+    if (!ui.paused) {
+        const auto& r=g.room();
+        const auto& a=g.machines;
+        if (g.atWaterfall()) {
+            float blend=bounded(g.waterfall/6);
+            float dx=r.across(p.pos)-r.across({16,14,10});
+            float vol=bounded(1-(hypotf(dx,p.pos.y-14)-5)/20)*bounded(g.elapsed*.5f)*duck;
+            stem(S::BigWaterfallClosed,(1-blend)*vol);
+            stem(S::BigWaterfallOpen,blend*vol);
+        }
+        const auto& e=g.ending;
+        if (e.stage==Finale::Summit || e.stage==Finale::Capture) {
+            float gain=bounded(1-(fabsf(e.origin.y-p.pos.y)-3)/20);
+            if (e.stage==Finale::Capture) {
+                gain*=bounded(1-e.time/1.5f);
+                duck*=bounded(1-e.time/5);
+            }
+            stem(S::MotherDrone,gain);
+        }
+        if (e.rebuild() && g.act!=Act::Restart) {
+            if (e.stage==Finale::Zoom)
+                stem(S::HexDrone,1-cosf(bounded(e.time/11)*float(M_PI/2)));
+            else if (!e.hex) stem(S::HexDrone,.625f);
+            else stem(S::HexAku,e.stage==Finale::Shine ? bounded(1-e.time/2) : 1);
+        }
+        if (e.stage==Finale::LastVillage) {
+            if (e.film==Finale::ZoomOut) duck=1-.9f*bounded(e.time/33);
+            if (e.film==Finale::Pixelizer) duck=1-.9f*bounded(e.time/57)*bounded(e.time/57);
+            if (e.film==Finale::Dots && e.time>=29) stem(S::TvNoise,bounded((e.time-29)/7));
+            if (e.film==Finale::Noise) stem(S::TvNoise,1);
+        }
+        if (g.location==AreaClock && g.puzzle.ticking>0) stem(S::TickTockLoop,.65f*duck*g.puzzle.ticking);
+        if (a.hand.phase==Handling::Pushing && p.clip==Push) {
+            stem(S::GomezPush,.78f*duck);
+            if (a.hand.index>=0 && fabsf(r.across(a.poses[a.hand.index].velocity))>.05f)
+                stem(S::PushPickup,.8f*duck);
+        }
+        for (unsigned i=0;i<r.bodyCount;++i) {
+            const auto& b=r.bodies[i];
+            const auto& m=a.poses[i];
+            if (m.hidden) continue;
+            S id;
+            float gain=1;
+            if (b.actor==Rail && m.stage==1) id=S::RailIdle;
+            else if (b.actor==Watcher && m.stage==2) id=S::WatcherMove;
+            else if (b.actor==Watcher && m.stage==4) id=S::WatcherWithdraw;
+            else if (b.actor==Timeswitch && m.amount>0 && a.handle!=int(i))
+                id=S::TimeSwitchWindBack;
+            else if (b.actor==Geyser && m.displacement.y>.01f) {
+                id=S::GeyserLoop;
+                gain=.8f*bounded(m.displacement.y*.5f);
+            } else if (b.actor==SuckBlock && (m.stage==1 || m.stage==2)) id=S::SuckBlockSuck;
+            else continue;
+            auto at=m.center(b);
+            float dx=r.across(g.camera)-r.across(at);
+            float level=gain*duck*attenuation(dx,g.camera.y-at.y);
+            auto& out=msg.stems[unsigned(id)-Effects];
+            out=fmaxf(out,level);
+        }
+    }
     const auto& warp=g.warp;
     if (warp.travelling) {
-        float volume=warp.phase==LesserWarp::Arriving ? bounded(warp.time/2.5f) :
+        float volume=warp.phase==LesserWarp::Arriving ? bounded(warp.time/warp.fadeDuration()) :
                      warp.phase==LesserWarp::Accelerating ? bounded(1-warp.time/3) : 0;
         duck=volume;
     }
@@ -81,12 +159,30 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
                 auto level=g.ritual.turns>4 ? 4 : g.ritual.turns;
                 stem(S(unsigned(S::Drone1)+level),.55f*g.hexOpacity());
             }
-        } else {
+        } else if (g.ending.stage==Finale::LastVillage && !g.ending.full &&
+                   g.ending.film>=Finale::GridWait && g.ending.film<=Finale::DrumZoom) {
+            // Keep the film clock across the room reset before the drum solo.
+            msg.score={Film32Plan,12,0,.65f,0};
+        } else if (!g.ending.rebuild() && (g.ending.stage!=Finale::LastVillage ||
+                   g.ending.film==Finale::ZoomOut || g.ending.film==Finale::Wait ||
+                   g.ending.film==Finale::Pixelizer)) {
             msg.score={plan,float(g.sun.hour),p.pos.y+.46875f,duck*.65f,
                        (outside ? .73f : .47f)*(ui.paused ? .35f : 1)};
         }
     }
     if (ui.paused) return;
+    if (g.heart.phase==Game::Heart::Shine) {
+        msg.score.music*=bounded(1-g.heart.time/4);
+        msg.score.ambience=0;
+    }
+    if (g.location==IndustrialCity && g.air.flash) msg.score.ambience=0;
+    if (g.holes.enabled && g.holes.buzz>0) stem(S::BlackHoleBuzz,g.holes.buzz*duck);
+    if (g.puzzle.fork>=0) {
+        stem(S::ForkRumble,g.puzzle.volume*duck);
+        msg.forkPan=g.puzzle.pan;
+        msg.score.music*=g.puzzle.music;
+        msg.score.ambience*=g.puzzle.music;
+    }
     if (warpPhase!=warp.phase) {
         if (warp.phase==LesserWarp::Rising) msg.cue(S::LesserRise);
         if (warp.phase==LesserWarp::Lowering) msg.cue(S::LesserLower);
@@ -100,8 +196,7 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
             const auto& r=g.room();
             Vec3 d=g.floatingItem(unsigned(g.collector.shining));
             float x=r.across(d)-r.across(g.camera),y=d.y-g.camera.y;
-            float gain=bounded(1-sqrtf(x*x+y*y)/24);
-            if (gain>0) msg.cue(S::BitChime,gain,fmaxf(-1,fminf(1,x/12)));
+            msg.cue(S::BitChime,attenuation(x,y),fmaxf(-1,fminf(1,x*g.zoom()/25)));
         }
     }
     if (p.clip==Tread) stem(S::Treading,1);
@@ -168,7 +263,7 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
         const auto& song=mixer.bank[plan-1].header;
         switch (g.effect) {
             case Reward::Bit:
-                msg.cue(S(song.notes[(g.inventory.bits-1)%8]),1.2f);
+                msg.cue(S(song.notes[(g.inventory.bits-1)%8]));
                 break;
             case Reward::Key: msg.cue(S::Key); break;
             case Reward::OpeningDoor: msg.cue(S::TurnAway); break;
@@ -229,7 +324,8 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
         if (g.act==Act::Burst) msg.cue(S::Rays,.69f);
         if (g.act==Act::FirstTurn) msg.cue(S::Award,.79f);
         if (g.act==Act::DotSpiral && !g.room().hiddenDot()) msg.cue(S::DotHello);
-        if (act==unsigned(Act::DotTour) && g.act==Act::Free) msg.cue(S::DotHide,.67f);
+        if ((act==unsigned(Act::DotTour) || act==unsigned(Act::DotPan)) && g.act==Act::Free)
+            msg.cue(S::DotHide,.67f);
     }
     if (g.act==Act::Restart && g.actTime>=3) {
         if (!reboot) msg.cue(S::Reboot,.66f);
@@ -246,15 +342,24 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
     unsigned tip=g.tutorial.shown==Label::None || g.tutorial.closing ? 0 : unsigned(g.tutorial.shown);
     if (tip!=scroll) msg.cue(tip ? S::ScrollOpen : S::ScrollClose,.75f);
     scroll=tip;
+    const auto* actor=g.speaker>=0 && unsigned(g.speaker)<g.room().info.sprites ?
+                      &g.room().sprites[g.speaker] : nullptr;
+    bool local=actor && (actor->voice() || actor->ghost() || actor->owl());
+    if (local && g.speech() && !ui.paused && !actor->owl()) {
+        // A talk loop belongs to a source speech line, not to the parity of
+        // a page number. Allow the same 100 ms ease out after the final glyph.
+        float remain=.2f+.075f*g.speech()->spokenLength()-g.pageTime;
+        if (remain>0) stem(actor->ghost() ? S::GhostTalk :
+                          S(unsigned(S::ZuMan)+actor->voice()-1),bounded(remain*10)*.9f);
+    }
     if (page!=g.page) {
         msg.quietVoice=true;
         if (auto* line=g.speech()) {
             bool reading=line->group==Letter || line->group==Sign;
             msg.cue(line->group==Letter ? S::TurnAway : reading && page<0 ? S::ScrollOpen : S::Next,.85f);
-            if (!reading) {
-                S voice=line->zu() ? S::HexVoice : dotSpeech(line->group) ? S::DotVoice :
-                        line->group<100 || g.location==GeezerHouse ? S::Geezer :
-                        (line->group&1 ? S::Boy : S::Girl);
+            if (local && actor->owl()) msg.cue(S::OwlHoot);
+            if (!reading && !local) {
+                S voice=line->zu() ? S::HexVoice : dotSpeech(line->group) ? S::DotVoice : S::Geezer;
                 msg.cue(voice,line->zu() ? .55f : .94f,0,470+line->topLines*210,(g.page*307)%2870);
             }
         } else if (page>=0 && g.story.pages[page].group==Letter) msg.cue(S::TurnBack,.83f);
@@ -270,8 +375,8 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
         phase==Playing && !direction && falls==g.falls) {
         if (p.clip==Jump && p.vertical>0 && (ground || clip!=Jump)) msg.cue(S::Jump,1.32f);
         if (p.clip==Jump && clip!=Jump && p.vertical<0) msg.cue(S::Drop,.7f);
-        if (!ground && p.grounded && p.climbing<0)
-            msg.cue(freefall>.95f ? S::HardLand : S::Land,freefall>.95f ? .84f : 1.66f);
+        if (p.clip==Die && clip!=Die) msg.cue(S::HardLand,.84f);
+        else if (!ground && p.grounded && p.climbing<0) msg.cue(S::Land,1.66f);
         if (clip!=p.clip || cel!=p.frameIndex) {
             unsigned i=p.frameIndex;
             switch (p.clip) {
@@ -312,7 +417,8 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
         }
         if (p.pulling() && clip!=p.clip) msg.cue(S::Hoist);
         if (p.hanging>=0 && hanging<0) msg.cue(S::Grab);
-        if ((p.clip==ShimmyBack || p.clip==ShimmyFront) && clip!=p.clip) msg.cue(S::Shimmy);
+        if ((p.clip==ShimmyBack || p.clip==ShimmyFront) && p.frameIndex==2 && (clip!=p.clip || cel!=2))
+            msg.cue(S::Shimmy);
         if (p.climbing>=0) {
             bool vine=g.room().climbs[p.climbing].vine();
             if (climbing<0) { msg.cue(vine ? S::GrabVine : S::GrabLadder); climb=0; }
@@ -329,15 +435,7 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
                 ++footsteps;
             }
         } else path=.51f;
-        if ((p.clip==Jump || p.clip==AirPanic) && p.vertical<0) {
-            if (freefall<.84f && freefall+dt>=.84f) msg.cue(S::Air,.47f);
-            freefall+=dt;
-        } else freefall=0;
-        if (outside && g.location!=Core && (chirp-=dt)<0) {
-            msg.cue(g.location==Tower ? S::Gull : event%3==0 ? S::Bird : event%3==1 ? S::Chirp : S::Whistle,
-                    .72f,event%2 ? -.58f : .55f);
-            chirp=6.75f+(event++*7%5);
-        }
+        if (p.clip==AirPanic && clip!=AirPanic) msg.cue(S::Air,.47f);
     }
     page=g.page; climbing=p.climbing; direction=g.turnDir; act=unsigned(g.act);
     clip=unsigned(p.clip); cel=p.frameIndex; phase=unsigned(g.phase); falls=g.falls;

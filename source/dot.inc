@@ -109,7 +109,7 @@ void drawDot(const View& v,const Game& g,Vec3 center,float time,float scale,cons
     shell(false);
     if (keyDoor) {
         textured();
-        C3D_TexBind(0,&meshes[keyDoor->outside()].texture(*keyDoor));
+        C3D_TexBind(0,&meshes[keyDoor->info.atlas==1024].texture(*keyDoor));
         float side=.75f*bounded(scale);
         base=center;
         base.y-=side*.5f;

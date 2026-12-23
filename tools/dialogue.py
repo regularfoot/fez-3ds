@@ -3,7 +3,7 @@ from collections import Counter
 import re
 import struct
 from fez_content import check
-from levels import NAMES as LEVELS
+from levels import NAMES as LEVELS, SIDES
 
 # Group source lines into the same short bursts as the Zu speaker.
 # The alien dialogue is only encoded for the Zu font.
@@ -90,6 +90,12 @@ def compile_story(content, font, zu, intro, world, output):
         if key=="GEEZER_LETTER":
             # The full letter uses the original sheet of paper in panel.bin.
             pages.append((group,name,focus,[raw.splitlines()[0]]))
+        elif group&0x4000:
+            # Majesty speakers use the raw string and the Zu typeface.
+            # Preserve the authored line breaks, including short lines.
+            top=wrap(raw,symbols,322)
+            for start in range(0,len(top),4):
+                pages.append((group,name,focus,top[start:start+4]))
         elif key.startswith("HEX_"):
             rows = raw.splitlines()
             for n in HEX[key[-1]]:
@@ -163,18 +169,60 @@ def compile_story(content, font, zu, intro, world, output):
             view=("Front","Right","Back","Left").index(action.args[0])
         elif action.operation=="Say":
             add(18,"Точка",action.args[0],view)
-    for name in ("SCHOOL","SCHOOL_2D","GEEZER_HOUSE"):
+    holes = [[] for _ in LEVELS]
+    for index,name in enumerate(LEVELS):
+        if name in (intro.name,world.name):
+            continue
         level=content.open("levels/"+name).level()
+        for volume in level.volumes.values():
+            if getattr(volume, "flags", (False,))[0]:
+                check(all(a<b for a,b in zip(volume.start,volume.end)), name+": black hole bounds")
+                holes[index].append((*volume.start,*volume.end))
         for i,npc in level.npcs.items():
-            for index,(key,_) in enumerate(npc.speech):
-                add(300+16*LEVELS.index(name)+i,NAMES[npc.name],key,index)
+            if not npc.speech:
+                continue
+            zuish=level.song=="Majesty"
+            check(i<(64 if zuish else 16),name+": speech group")
+            group=0x4000+64*index+i if zuish else 300+16*index+i
+            actor="Зу" if zuish else {**NAMES,"Ghost":"Призрак","Owl":"Сова"}[npc.name]
+            for line,(key,_) in enumerate(npc.speech):
+                # Owls and ghosts finish the whole exchange before leaving.
+                add(group,actor,key,0 if npc.actor in (38,76) else line)
+    # Dot deliberately skips E when introducing the first black hole.
+    for letter in "ABCDF":
+        add(22,"Точка","DOT_BLACKHOLE_"+letter)
+    # Read the trigger, facing, camera destination and order of each
+    # exchange from the scripts (including the extra line at door 64).
+    gates,targets=[],[]
+    for group,(name,index) in enumerate((("zu_city",10),("water_pyramid",5),
+                                         ("fractal",6),("arch",5)),23):
+        level=content.open("levels/"+name).level()
+        script=level.scripts[index]
+        if group<25:
+            trigger=script.triggers[0]
+            check(trigger.entity[0]=="Volume" and trigger.event=="Enter",name+": Dot trigger")
+            v=level.volumes[trigger.entity[1]]
+            check(len(v.faces)==1,name+": Dot direction")
+            gates.append((*v.start,*v.end,SIDES.index(v.faces[0])))
+        remote=False
+        for action in script.actions:
+            if action.operation=="MoveDotWithCamera":
+                targets.append(center(level.volumes[action.entity[1]]))
+                remote=True
+            if action.operation=="Say":
+                check(action.entity[0]=="Dot" and (action.args[1]=="False")==remote,
+                      name+": Dot speech position")
+                add(group,"Точка",action.args[0],int(remote))
+        check((group>=25)==remote,name+": missing Dot pan")
+    check(len(gates)==len(targets)==2,"Dot destinations")
+    check(sum(map(len,holes))<=256 and max(map(len,holes))<=16,"too many black holes")
     check(0 < len(pages) <= 384, "too many speech pages")
     with (output/"story.bin").open("wb") as file:
         sanctuary=content.open("levels/elders").level()
         origin=next(obj.position for obj in sanctuary.arts.values() if obj.name=="NEW_HEXAO")
         middle=tuple(sum(t.position[k] for t in world.triles.values())/len(world.triles)
                      for k in range(3))
-        file.write(struct.pack("<4sII", b"FZB6", len(pages), elder))
+        file.write(struct.pack("<4sII", b"FZB8", len(pages), elder))
         for point in (box.start, box.end, top.start, top.end, cube, origin, sign.position,
                       *sights, world.size, middle):
             file.write(struct.pack("<3f", *point))
@@ -194,5 +242,13 @@ def compile_story(content, font, zu, intro, world, output):
                 file.write(encode_line(line,48))
         import navigation
         nodes=navigation.build(content,output,file)
-    return dict(pages=len(pages), keys=manifest, groups=dict(Counter(p[0] for p in pages)),nodes=nodes,
+        for group in holes:
+            file.write(struct.pack("<B",len(group)))
+            for bounds in group:
+                file.write(struct.pack("<6f",*bounds))
+        for gate in gates:
+            file.write(struct.pack("<6fI",*gate))
+        for point in targets:
+            file.write(struct.pack("<3f",*point))
+    return dict(pages=len(pages), holes=sum(map(len,holes)), keys=manifest, groups=dict(Counter(p[0] for p in pages)),nodes=nodes,
                 summit=trigger.entity[1], mailbox=mail.triggers[0].entity[1], actor=elder)

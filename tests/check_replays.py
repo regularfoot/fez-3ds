@@ -9,8 +9,8 @@ ROUTES = ("prologue expedition rotor facades shadow rearjump pace-0 pace-2 "
           "gold turnpiece four three mixed continue roof-save roof-resume").split()
 
 
-def verify(host, report):
-    name = report.name
+def verify(host, report, route=None, *, telemetry_only=False):
+    name = route or report.name
     route = name
     tape = (host / f"{route}.bin").read_bytes()
     labels = (host / f"{route}.bin.txt").read_bytes()
@@ -19,6 +19,12 @@ def verify(host, report):
     magic, steps = struct.unpack_from("<4sI", tape)
     assert magic in (b"FZK1", b"FZK2", b"FZK3") and len(tape) == 8+4*steps, name
     mode = (report / "fez-test.cfg").read_text().strip()
+    if telemetry_only:
+        assert mode in ("world-marks-log", "world-save-log"), (name, mode)
+        assert not next(report.glob("fez-*.raw"), None), "Unexpected framebuffer in telemetry mode"
+        mode = mode[:-4]
+    else:
+        assert not mode.endswith("-log"), "This report has no framebuffer captures"
     # probe::skipDraw keeps frame zero and the 180 steps before filming.
     start = 1
     if mode.startswith("world-skip-"):
@@ -30,19 +36,42 @@ def verify(host, report):
         rows = list(csv.DictReader(source))
     stops = [(int(r["frame"]), r["event"]) for r in rows if r["event"].startswith("stop-")]
     assert expected and stops == expected, f"{name}: stop frame mismatch"
-    assert rows[-1]["event"] == "stable" and rows[-1]["falls"] == "0", name
+    expected_falls = "1" if name == "holes" else "0"
+    assert rows[0]["event"] == "start" and rows[0]["frame"] == "0", name
+    assert not any("error" in row["event"] for row in rows), name
+    assert rows[-1]["event"] == "stable" and rows[-1]["falls"] == expected_falls, name
     assert not (report / "fez-stall.log").exists(), name
     screens = (("", "", 400), ("", "-right", 400), ("bottom-", "", 320))
-    for _, mark in stops:
+    for _, mark in (() if telemetry_only else stops):
         for prefix, eye, width in screens:
             path = report / f"fez-{prefix}{mark}{eye}.raw"
             assert path.stat().st_size == 240*width*3, path
     # One last stereo frame is rendered at the end of the tape.
     render = dict(x.split("=") for x in (report / "fez-render.log").read_text().split() if "=" in x)
-    assert int(render["frames"]) == steps - (start-1) + 1, name
+    if mode == "world-marks":
+        # Each page ends with twelve frames of pre-roll. Also draw both
+        # real stereo transfers at every requested stop, including overlaps.
+        windows = {i for m, _ in marks for i in range(max(0, m-12), min(steps, m+2))}
+        windows.update(range(min(13, steps)))
+        for end in (*range(2048, steps, 2048), steps):
+            windows.update(range(max(0, end-12), end))
+        assert int(render["frames"]) == len(windows)+1, (name, render["frames"], len(windows))
+    else:
+        assert int(render["frames"]) == steps - (start-1) + 1, name
+    assert int(render["peak"]) < int(render["capacity"]), name
     assert render["frames"] == render["stereo"] and render["fallbacks"] == "0", name
+    if telemetry_only or name in ("atlas", "holes"):
+        assert render["lostTriangles"] == render["skyClipped"] == "0", name
+        for field in ("holeClipped", "quantumClipped"):
+            assert render.get(field, "0") == "0", (name, field)
+        assert int(render["linear"]) > 0, name
     audio = (report / "fez-audio.txt").read_text().splitlines()[0].split()
-    for field in ("setup", "underruns", "dropped", "readErrors", "discarded", "limited"):
+    if telemetry_only or name in ("atlas", "holes"):
+        assert int(dict(x.split("=") for x in audio)["buffers"]) > 0, name
+    # A sampled replay queues multiple cues between draws. Test channel
+    # limiting on real-time replays, never on a compressed soundtrack.
+    counters = ("setup", "underruns", "dropped", "readErrors", "discarded")
+    for field in counters + (() if mode == "world-marks" else ("limited",)):
         assert f"{field}=0" in audio, (name, field)
     return steps, len(stops)
 

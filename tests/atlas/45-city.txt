@@ -1,0 +1,26 @@
+bag 188 1 24 7
+mark visitors-street
+press 16:58 256:27 16:34 256:27 64:66 17:20 80:17 1:15 0:28
+check y 0 50 0 -1 1
+falls 0
+mark ruins-tower
+press 17:20 64:22 0:34 1:15 0:36
+check y 0 54 0 -1 1
+press 1:15 512:27 32:15 0:60 33:20 64:44 33:38 96:34 33:38 64:22 0:19
+check p 33 56 45 0 2.1
+falls 0
+mark last-ruin
+face 3
+walk 43.45
+pad 49 r
+pad 37 Ar
+pad 36 r
+pad 32
+falls 0
+mark ruins-last-jump
+press 256:27 16:19 1024:1 0:470
+check i0
+idle
+bag 188 1 24 8
+mark eighth-map
+falls 0

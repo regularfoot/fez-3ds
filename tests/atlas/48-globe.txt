@@ -1,0 +1,53 @@
+face 3
+mark bookcase-closed
+wall 0 closed
+pad 1 X
+pad 76
+mark bookcase-turn
+wall 0 closed
+pad 61
+mark bookcase-open
+wall 0 open
+falls 0
+door globe
+falls 0
+mark globe-entry
+press 17:20 32:15 256:27 96:17 33:20 128:18 512:27 32:25 256:27 17:20 512:27 32:15 64:22 0:31
+check y 0 25 0 -1 1
+mark globe-side
+press 512:27 17:20 0:60 16:13 80:38 16:25
+check p 23.2 27.5 19 0 .45
+falls 0
+mark first-globe-handle
+wall 0 closed
+pad 1 X
+pad 82
+mark globe-opening
+wall 0 closed
+pad 64
+mark globe-open
+wall 0 open
+falls 0
+press 17:20 32:12 64:22 33:20 32:6
+check i0
+idle
+falls 0
+mark globe-shard
+press 16:24 1:15 0:33
+check y 0 29 0 -1 1
+falls 0
+mark to-globe
+press 33:20 64:22 0:34 512:27 32:55
+check d0
+mark gate-of-globe
+falls 0
+door globe_int
+mark globe-chamber
+falls 0
+press 129:10 128:18 32:15 1024:1 0:470
+check i0
+idle
+falls 0
+collection 2 2
+mark second-artifact
+

@@ -4,25 +4,35 @@
 
 [Русская инструкция](README.ru.md) · [Controls](#controls) · [Build from source](#build-from-source)
 
-An unofficial native C++ port of FEZ for Nintendo 3DS. Explore the village, earn the fez, rotate the world and open the four-cube door. Stereoscopic 3D works during regular play and turns. The lower screen shows your progress, map information and treasure maps.
+An unofficial native C++ port of FEZ for Nintendo 3DS. Stereoscopic 3D works during regular play, turns and first-person exploration with the sunglasses. The lower screen shows your progress, map information and treasure maps.
 
-**v0.1.0-alpha · Four Cubes** covers 33 scenes. The full story, later puzzles and endings are still in development. See [known issues](CHANGELOG.md).
+**Version 1.0.0 · 64 cubes.** A continuous controller replay reaches both endings, collects 32 cubes, 32 anti-cubes, 3 heart pieces, 4 artifacts and 9 maps, and turns all 138 map nodes gold. The clock tower test simulates time with the lid closed.
+
+An earlier build passed four tests on a physical Old 3DS, including all 1,968 checkpoints in the accelerated Russian campaign. Hardware performance varies by scene and stereo setting. The full replay in Azahar renders every frame and compares autosaves byte for byte. Visual comparisons with the original are ongoing. See [test coverage](docs/testing.md) and [known issues](CHANGELOG.md).
+
+The controller replay visits 153 scenes. Three additional scenes in the source data have no known incoming route and are loaded separately. The [local coverage report](docs/testing.md#сводка-по-локациям) lists each scene, its rewards and the evidence collected for it.
+
+Version 1.0.0 reads F3S2 slots and writes F3S3. Keep a backup for use with earlier versions.
 
 **Bring your own PC copy of FEZ 1.12.** The executable and desktop importer ship without game data. Conversion runs locally on your computer. Keep both the original packs and the converted files private.
 
 ## Install
 
-1. Download `fez-3ds-v0.1.0-alpha.zip` from **Releases** and extract it on your computer. GitHub’s automatic source archives are for developers.
-2. Open your FEZ installation. Its `Content` directory must contain `Essentials.pak`, `Updates.pak`, `Other.pak` and `Music.pak`. Keep `Sounds/SoundLevels.sdl` if present for the original mix. The importer uses the default text table from your copy. This alpha was tested with the Russian PC 1.12 data set.
+[Download v1.0.0](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.0). Extract the ZIP for the importer and 3DSX. For HOME Menu, install the separate `FEZ-Mini.cia` with FBI and use the same importer. Both launchers use `/3ds/fez/data` on your SD card and share save slots.
+
+**Upgrading a development build.** Back up `3ds/fez` and import again with the included tool. Data format 14 includes `boot.bin` for faster loading and the original light mask, plus `vistas.bin` for distant islands. Formats 12 and 13 still load. To use the new effects and faster startup, run the matching importer. The progress bar tracks the files checked and loaded. Keep the files in `3ds/fez` that hold your saves.
+
+1. Use the executable and importer from the same release archive or [build both from source](#build-from-source). The published **v0.1.0-alpha** ends at the four-cube door. Back up `3ds/fez` and reimport the data when upgrading from that release.
+2. Open your FEZ installation. Its `Content` directory must contain `Essentials.pak`, `Updates.pak`, `Other.pak` and `Music.pak`. Keep `Sounds/SoundLevels.sdl` if present for the original mix. The importer uses the default text table from your copy. Tested with the Russian Windows and English macOS copies. On macOS, look inside FEZ.app under `Contents/MacOS/Content`.
 3. Install **Python 3.9+**, **FFmpeg** and **bsdtar** with CAB support. Make sure the commands are on your PATH. The window uses Tkinter. If Tkinter is unavailable, use the [command line](#command-line). No pip packages or 3DS SDK are needed to play.
-4. Close the game and insert the SD card into your computer. Allow **350 MiB free** for a fresh conversion, including when updating. Open a terminal in the extracted release folder and run the command for your system.
+4. Close the game and insert the SD card into your computer. Allow **1.5 GiB free** for a fresh conversion, including when updating. Open a terminal in the extracted release folder and run the command for your system.
 
    | System | Open the importer |
    | --- | --- |
    | Windows | `py -3 import.pyz` |
    | macOS or Linux | `python3 import.pyz` |
 
-5. Choose the **FEZ installation** or its **Content** directory in the first field. In the second, select the **SD card root**. Click **Import** and wait for **Verified 74 files**. Conversion can take several minutes.
+5. Choose the **FEZ installation** or its **Content** directory in the first field. In the second, select the **SD card root**. Click **Import** and wait for **Verified 327 files**. Conversion can take several minutes.
 6. Copy just `3ds/fez/fez.3dsx` from the release into the matching folder on the card. Preserve your existing `3ds` folder. Eject the card safely, put it back in the console and open **FEZ³DS** in Homebrew Launcher.
 
 The resulting layout should look like this.
@@ -35,6 +45,9 @@ SD/
         └── data/
             ├── manifest.f3d
             ├── audio.bin
+            ├── boot.bin
+            ├── vistas.bin
+            ├── perspective.bin
             ├── room.bin
             └── … other converted files
 ```
@@ -59,9 +72,15 @@ python3 import.pyz "/path/to/FEZ/Content" --sd "/path/to/SD"
 python3 import.pyz --verify --sd "/path/to/SD"
 ```
 
-On Windows the importer can also use a libarchive-compatible `tar.exe`. GNU tar cannot decode the required CAB streams. On macOS, `/usr/bin/bsdtar` is suitable. On Debian or Ubuntu, the relevant packages are `python3`, `python3-tk`, `ffmpeg` and `libarchive-tools`. Optional liblz4 reduced the tested installation from 287 to 168 MiB.
+On Windows the importer can also use a libarchive-compatible `tar.exe`. GNU tar cannot decode the required CAB streams. On macOS, `/usr/bin/bsdtar` is suitable. On Debian or Ubuntu, the relevant packages are `python3`, `python3-tk`, `ffmpeg` and `libarchive-tools`. With liblz4, the tested data packs occupy about 441 MiB. Without this optional library, the importer stores larger uncompressed blocks.
 
 ## Updates and troubleshooting
+
+### Updating an existing SD card
+
+Back up the entire `3ds/fez` folder before updating. For B40 with verified format 14 data, replace only `3ds/fez/fez.3dsx`. When upgrading from Four Cubes, use the importer in this archive to rebuild the data from your copy of FEZ. Keep your original saves backed up until you have checked your progress in the new build.
+
+### Troubleshooting
 
 - **Game data required** — check the directory above. Choosing `3ds/fez` as the SD root creates a second nested path. Raw PAK files cannot be loaded by the console.
 - **Incomplete data or version mismatch** — run **Verify SD** or `--verify`, then import again with the matching release. The console checks the index and sizes at startup. The desktop verifier checks all contents.
@@ -76,13 +95,18 @@ On Windows the importer can also use a libarchive-compatible `tar.exe`. GNU tar 
 | Move, climb, enter a door | Circle Pad or D-pad, Up at a door |
 | Jump or drop through a platform | A or Down + A |
 | Talk, read a sign, advance dialogue | B |
-| Interact or read mail | X |
+| Interact, read mail, use telescope, lift or throw a block | X |
 | Finish typing a letter, then dismiss | A or B, pressed separately |
 | Rotate after receiving the fez | L / R |
-| Look around on New 3DS | C Stick, ZR to recenter |
+| Look around | Drag and hold on the touch screen. On New 3DS you can also use the C Stick and press ZR to recenter |
 | Inventory | Y, L / R to rotate |
-| World map after the tutorial | SELECT, ZL / ZR or X / A to zoom |
+| Inspect an item, open the book, turn pages, return | A, then X for the cover, L / R for pages, B to return |
+| First-person view once unlocked | Press B to toggle the glasses. Step away from people and signs first. New 3DS also supports ZL. Drag to look around or use the Circle Pad or C Stick |
+| World map after the tutorial | SELECT to open, Circle Pad to pan, drag horizontally to rotate or vertically to tilt on the touch screen. The C Stick also rotates and tilts. ZL / ZR or X / A to zoom |
 | Pause | START |
+| World scale | Settings → World Scale. Use Left / Right or A, then back out with B. |
+
+The five steps from 1× to 2× control outdoor gameplay. The default is 1.5×. At 1× and 2×, one source pixel spans one and two LCD pixels per axis respectively in a straight view. Interiors, fixed cameras and scripted zooms keep their own framing. The lower-screen counters stay on the left before and after the map tutorial.
 
 ## Build from source
 

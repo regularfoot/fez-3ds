@@ -5,6 +5,8 @@
 #include "render.hpp"
 #include "panel.hpp"
 #include "probe.hpp"
+#include "benchmark.hpp"
+#include "frame_budget.hpp"
 #include "storage.hpp"
 #include "audio.hpp"
 #include "watch.hpp"
@@ -16,11 +18,13 @@ Panel panel;
 
 const char* start() {
     if (!gomez.load(FEZ_DATA_DIRECTORY)) return "gomez.bin";
+    storage::loading(6);
     FILE* f=fopen(FEZ_DATA_DIRECTORY "/panel.bin","rb");
     if (!f) return "panel.bin";
     bool ok=panel.read(f);
     fclose(f);
     if (!ok) return "panel.bin";
+    storage::loading(9);
     game.letterText=panel.text(Label::GEEZER_LETTER);
     return startRenderer(game);
 }
@@ -60,8 +64,13 @@ static float axis(s16 value) {
 
 int main() {
     gfxInitDefault();
+    bool newHardware=false;
+    if (R_SUCCEEDED(APT_CheckNew3DS(&newHardware)) && newHardware)
+        osSetSpeedupEnable(true);
     const auto test=probe::requested();
-    auto data=storage::inspect(FEZ_DATA_DIRECTORY);
+    const bool showLoading=test==probe::Off || test==probe::Startup;
+    storage::beginLoading(showLoading);
+    auto data=storage::inspect(FEZ_DATA_DIRECTORY,storage::checked);
     while (data.status!=storage::Status::Ready) {
         if (test) {
             if (FILE* f=fopen("sdmc:/fez-error.txt","w")) {
@@ -80,7 +89,8 @@ int main() {
             gspWaitForVBlank();
         }
         if (!retry) { gfxExit(); return 0; }
-        data=storage::inspect(FEZ_DATA_DIRECTORY);
+        storage::beginLoading(showLoading);
+        data=storage::inspect(FEZ_DATA_DIRECTORY,storage::checked);
     }
     if (const char* error=start()) {
         storage::Result problem{storage::Status::LoadError,{}};
@@ -100,7 +110,7 @@ int main() {
     }
 
     if (test) {
-        if (FILE* f=fopen("sdmc:/fez-render.log","w")) { rendererStats(f); fclose(f); }
+        game.replayEpoch=604800;
     } else {
         mkdir("sdmc:/3ds",0777);
         game.flow.boot(FEZ_SAVE_DIRECTORY);
@@ -121,11 +131,33 @@ int main() {
     const bool diagnostic=test==probe::Capture || test==probe::Route || test==probe::Stress;
 
     if (test!=probe::Pages) audio::start(test!=probe::Off);
+    storage::loading(100);
+    // Leave a boot record on SD even if a diagnostic replay is interrupted.
+    // Replace it with the final GPU and timing counters before "stable".
+#ifdef FEZ_DIAGNOSTICS
+    auto writeStats=[]() {
+        if (FILE* f=fopen("sdmc:/fez-render.log","w")) {
+            rendererStats(f);
+            storage::timing(f);
+            fclose(f);
+        }
+    };
+    if (test) writeStats();
+#endif
+    aptHookCookie saveHook{};
+    if (!test) {
+        game.flow.startWriter();
+        aptHook(&saveHook,[](APT_HookType event,void*) {
+            if (event==APTHOOK_ONSUSPEND || event==APTHOOK_ONSLEEP || event==APTHOOK_ONEXIT)
+                game.flow.pollWrites(true);
+        },nullptr);
+    }
     watch::start(test!=probe::Off);
-    u64 last=osGetTime();
+    FrameClock display;
     float accumulator=0, angle=0, target=0;
     bool inspecting=false;
     Input input{};
+    TouchControls touchControls{};
     for (unsigned frame=0; aptMainLoop(); ++frame) {
         watch::frame(frame);
         watch::mark(watch::Input,game);
@@ -154,6 +186,7 @@ int main() {
             input.turn=(down&KEY_R) ? 1 : -1;
         }
         input.interact|=bool(down&KEY_X);
+        input.interactHeld=bool(held&KEY_X);
         if (diagnostic && (down&KEY_B) && !game.speech()) game.reset();
         else input.back|=bool(down&KEY_B);
         input.start|=bool(down&KEY_START);
@@ -171,11 +204,23 @@ int main() {
         float amount=length>25 ? bounded((length-25)/120)/length : 0;
         input.lookX=right.dx*amount;
         input.lookY=right.dy*amount;
+        if (!test) {
+            auto mode=TouchControls::Off;
+            if (game.overlay==Overlay::Map && !game.speech()) mode=TouchControls::Map;
+            else if (game.flow.screen==Screen::Play && game.phase==Playing &&
+                     !game.cinematic() && game.player.clip!=Die) mode=TouchControls::Look;
+            touchPosition touch{};
+            if (held&KEY_TOUCH) hidTouchRead(&touch);
+            touchControls.sample(input,mode,held&KEY_TOUCH,touch.px,touch.py);
+        }
         // The New 3DS C-stick lacks a click. ZR maps to ClampLook.
         if (game.overlay==Overlay::Map) {
             if (down&KEY_ZL) input.zoom=-1;
             if (down&KEY_ZR) input.zoom=1;
-        } else input.clampLook|=bool(down&KEY_ZR);
+        } else {
+            input.clampLook|=bool(down&KEY_ZR);
+            input.view|=bool(down&KEY_ZL);
+        }
         if (held&KEY_DLEFT) input.move=-1;
         if (held&KEY_DRIGHT) input.move=1;
         float climb=axis(circle.dy);
@@ -187,33 +232,42 @@ int main() {
             input.jump=true;
             input.drop=bool(held&KEY_DOWN);
         }
-        u64 now=osGetTime();
-        float dt=test==probe::Expedition || test==probe::Intro || test==probe::LightCheck || test==probe::Startup
-            ? Tick : test ? 1.f/60 : fminf(.1f,float(now-last)/1000);
-        last=now;
+        float dt=test==probe::Expedition || test==probe::Intro || test==probe::LightCheck || test==probe::Startup ||
+            test==probe::Endings || test==probe::Rooms || test==probe::Gateways || test==probe::Speed ||
+            test==probe::Glasses || test==probe::Selectors || test==probe::Survey || test==probe::Titles ||
+            test==probe::Grips || test==probe::ParlorView || test==probe::InteriorViews || test==probe::ViewReturn
+            ? Tick : test ? 1.f/60 : display.steps*(1.f/60);
         float step=dt*2.7f;
         angle+=fminf(step,fmaxf(-step,target-angle));
         if (angle==target && fabsf(angle)>=4) angle=target=fmodf(angle,4.f);
         inspecting=angle!=0 || target!=0;
-        accumulator+=dt;
+        if (test) accumulator+=dt;
+        unsigned updates=display.steps;
+        if (test) {
+            updates=0;
+            while (accumulator>=Tick) { accumulator-=Tick; ++updates; }
+        }
         bool advanced=false;
         watch::mark(watch::Update,game);
-        while (accumulator>=Tick) {
+        if (updates) audio::syncCrystals(game);
+        for (unsigned i=0;i<updates;++i) {
             if (!inspecting) game.tick(input);
             input.jump=input.drop=false;
             input.interact=input.back=input.start=false;
-            input.map=input.inventory=input.clampLook=false;
+            input.map=input.inventory=input.clampLook=input.view=false;
             input.code=0;
             input.turn=0;
             input.zoom=0;
+            input.dragX=input.dragY=0;
             input.climb=climb;
             advanced=true;
-            accumulator-=Tick;
         }
         if (advanced) input.climb=0;
         if (test==probe::Expedition && probe::skipDraw(frame)) continue;
+        bench::split(bench::Simulation);
         watch::mark(watch::Sound,game);
         audio::update(game,angle,dt);
+        if (test==probe::Survey || test==probe::InteriorViews) probe::survey(frame,game);
         if (test==probe::Pages) game.page=int(frame%(game.story.count+1))-1;
         if (test==probe::LightCheck && frame<240) game.sun.hour=frame*.1;
         if ((!test || test==probe::Startup || probe::journal()) && game.flow.screen==Screen::Play) {
@@ -224,15 +278,34 @@ int main() {
         watch::mark(watch::Lower,game);
         refreshLowerScreen();
         watch::mark(watch::WaitGPU,game);
+#ifdef FEZ_DIAGNOSTICS
+        if (test==probe::Speed) bench::wait();
+#endif
         if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)) continue;
+        // Preserve the simulation tick and the deterministic replay clock.
+        // Only the automatic benchmark measures the paced production path.
+        if (!test || test==probe::Speed) {
+            if (game.sight.active && game.flow.screen==Screen::Play &&
+                game.overlay==Overlay::None && !bench::samples() &&
+                display.needsSecondBlank(C3D_FrameCounter(0)))
+                C3D_FrameSync();
+            display.sync(C3D_FrameCounter(0));
+        }
+#ifdef FEZ_DIAGNOSTICS
+        if (test==probe::Speed) bench::begin();
+#endif
         if (test) probe::record(frame,test,game);
         watch::mark(watch::Scene,game);
         float slider=test ? probe::depth(frame,test) : bounded(osGet3DSliderState());
         if (!game.flow.store.stereo) slider=0;
-        bool ok=render(game,panel,angle,slider>.01f ? slider : 0.f,probe::reference());
+        bool ok=render(game,panel,angle,slider>.01f ? slider : 0.f,probe::reference(),
+                       !test || test==probe::Speed || test==probe::ViewReturn);
         if (test) probe::trackBuffer(game);
         watch::mark(watch::Submit,game);
         submitFrame();
+#ifdef FEZ_DIAGNOSTICS
+        if (test==probe::Speed) bench::end(gfxIs3D(),screenSamples());
+#endif
         watch::mark(watch::Idle,game);
         if (!ok) {
             consoleInit(GFX_BOTTOM,nullptr);
@@ -248,9 +321,16 @@ int main() {
     }
     watch::stop();
     if (test) {
-        if (FILE* f=fopen("sdmc:/fez-render.log","w")) { rendererStats(f); fclose(f); }
+        game.replayEpoch=604800;
+#ifdef FEZ_DIAGNOSTICS
+        writeStats();
+#endif
         probe::finish(game);
     } else if (game.flow.screen==Screen::Play) game.flow.checkpoint(game,true);
+    if (!test) {
+        aptUnhook(&saveHook);
+        game.flow.stopWriter();
+    }
     audio::stop();
     stopRenderer();
     gfxExit();

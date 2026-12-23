@@ -1,0 +1,54 @@
+face 2
+press 32:24 33:20 0:60 512:27 16:10 256:27 16:10 33:20 16:15 32:15 128:18 512:27 256:27 33:20 64:22 0:20
+check p 32 12 36.5 2 1.1
+press 17:20 32:15 512:27 64:22 0:19
+check y 0 15 0 -1 1
+falls 0
+mark first-altar
+press 16:10 17:20 0:28
+check y 0 17 0 -1 1
+mark throne-17
+falls 0
+press 256:27 32:10 16:10 17:38 256:27 64:22 512:27 16:24
+mark throne-vine
+pad 62 u
+press 1:15 512:27 32:15 256:27 32:3
+check y 0 23 0 -1 1
+mark throne-arch
+press 512:27 16:10 512:27 33:38 64:22 0:34 32:73
+check d4
+falls 0
+press 17:20 0:60 16:10 1:15 0:29
+check y 0 29 0 -1 1
+mark stone-ring-29
+falls 0
+press 1:15 0:29
+check y 0 31 0 -1 1
+mark stone-ring-31
+falls 0
+press 1:15 0:29
+check y 0 33 0 -1 1
+mark stone-ring-33
+falls 0
+press 33:20 32:15 256:27 64:22 0:19
+check y 0 36 0 -1 1
+mark stone-ring-36
+falls 0
+press 1:15 0:29
+check y 0 38 0 -1 1
+mark stone-ring-38
+falls 0
+press 17:12
+check i0
+idle
+falls 0
+bag 180 1 22 7
+mark throne-fragment
+press 512:27 16:24 0:60 32:24 0:60 16:23
+check d4
+door zu_unfold
+falls 0
+mark unfold-first
+press 512:27 33:20 32:15 64:16 0:25
+check y 0 57 0 -1 1
+falls 0

@@ -2,7 +2,7 @@
 """Check all three menu starts, actual LCD transfers and both journal pages."""
 import csv
 import re
-import struct
+from save_record import record
 import sys
 import zlib
 from pathlib import Path
@@ -41,11 +41,9 @@ def check(path):
         pages = []
         for suffix in "ab":
             data = (path / f"fez-startup/slot{mode+1}.{suffix}").read_bytes()
-            assert len(data) == 2400
-            magic, serial, index = struct.unpack_from("<4sII", data)
-            assert magic == b"F3S2" and index == mode and "ba"[serial % 2] == suffix
-            assert zlib.crc32(data[:-4]) == struct.unpack_from("<I", data, len(data)-4)[0]
-            location = struct.unpack_from("<I", data, len(data)-52)[0]
+            serial, index, fields = record(data)
+            assert index == mode and "ba"[serial % 2] == suffix
+            location = fields[1]
             pages.append((serial, location))
         assert abs(pages[0][0]-pages[1][0]) == 1 and max(pages)[1] == 1, pages
     stats = {k:int(v) for k,v in re.findall(r"(\w+)=(\d+)", (path / "fez-render.log").read_text())}

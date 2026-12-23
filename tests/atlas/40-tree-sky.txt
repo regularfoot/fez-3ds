@@ -1,0 +1,57 @@
+press 32:10 256:27 16:10 256:27 16:10 1:15 64:22 32:7
+check y 0 36.5 0 -1 1
+mark over-tree-36.5
+falls 0
+press 16:34 1:15 64:22 16:7
+check y 0 38.5 0 -1 1
+mark over-tree-38.5
+falls 0
+press 17:20 64:22 0:19
+check y 0 41.5 0 -1 1
+mark over-tree-41.5
+falls 0
+press 33:20 64:22 1:15 64:22 256:27 32:4
+check y 0 46 0 -1 1
+mark over-tree-46
+falls 0
+falls 0
+press 256:27 16:84
+check p 18.5 46 19.5 0 .45
+walk 18.4
+pad 15
+press 0:6 512:30 0:1 1:2 0:3 256:30 0:1 64:2 0:3 128:2 0:3 512:30 0:1 256:30 0:1 1:2 0:3
+pad 156
+press 16:10 33:20 64:22 0:34 1:15 0:262
+check i1
+idle
+falls 0
+mark cloud-cipher
+face 1
+press 32:10 33:20 32:25 64:22 0:19
+check p 20.5 52 23 1 1
+mark invisible-52
+press 16:10 33:20 32:5 64:22 0:19
+check p 20.5 55 23 1 1
+mark invisible-55
+press 16:10 33:20 32:5 64:22 0:19
+check p 20.5 58 23 1 1
+mark invisible-58
+falls 0
+press 16:24 512:27 256:27 1:15 32:19 64:21
+check p 20.5 58 18 1 1
+mark hidden-gap
+press 16:20 1:15 64:44 32:16
+check p 10 58 13.5 1 .8
+mark map-terrain
+press 512:27 32:24 33:20 16:15 64:22 16:18 1024:1 0:470
+check i0
+idle
+bag 179 1 22 7
+falls 0
+mark seventh-map
+press 256:27 16:24 129:10 32:15 128:18 129:10 128:18 32:12
+check d0
+falls 0
+door throne
+mark throne-arrival
+falls 0

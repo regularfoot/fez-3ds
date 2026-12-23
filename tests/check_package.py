@@ -7,6 +7,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from brand import banner
+from boot_art import make as public_cover
 from package import TITLE, importer
 
 
@@ -15,7 +16,7 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def executable(data):
+def executable(data, *, private_cover=None):
     require(len(data) >= 68 and data[:4] == b"3DSX", "invalid 3DSX header")
     header, reloc = struct.unpack_from("<HH", data, 4)
     require((header, reloc) == (44, 8), "unexpected 3DSX layout")
@@ -26,6 +27,11 @@ def executable(data):
     require(rw >= bss and code > 0 and end == offset, "unexpected payload before SMDH")
     require(size == 0x36c0 and offset+size == len(data), "unexpected payload after SMDH")
     require(len(data) <= 4*1024*1024, "unexpectedly large program, review before release")
+    if private_cover is None:
+        require(public_cover() in data[:offset], "private or unknown loading cover")
+    else:
+        require(len(private_cover)==400*240*3 and private_cover in data[:offset],
+                "expected private loading cover is missing")
     icon = data[offset:]
     require(icon[:4] == b"SMDH", "missing icon")
     require((TITLE+"\0").encode("utf-16le") in icon[:0x2008], "wrong title")
@@ -38,9 +44,9 @@ def executable(data):
         require(marker not in data, f"private or diagnostic content: {marker!r}")
 
 
-def verify(build):
+def verify(build, *, private_cover=None):
     image = (build / "fez.3dsx").read_bytes()
-    executable(image)
+    executable(image, private_cover=private_cover)
     with zipfile.ZipFile(build / "fez-sd.zip") as sd:
         path = "3ds/fez/fez.3dsx"
         require(sd.namelist() == [path] and sd.read(path) == image, "incorrect SD archive")
@@ -57,4 +63,9 @@ def verify(build):
 
 
 if __name__ == "__main__":
-    verify(ROOT / "build")
+    if len(sys.argv)==3 and sys.argv[1]=="--private-cover":
+        print("Checking a local build with private artwork. Do not publish.")
+        verify(ROOT / "build", private_cover=Path(sys.argv[2]).read_bytes())
+    else:
+        require(len(sys.argv)==1, "unexpected arguments")
+        verify(ROOT / "build")

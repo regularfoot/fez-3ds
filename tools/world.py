@@ -5,8 +5,8 @@ visibility problem. Work on the actual 1/16-unit grid, before atlas packing.
 """
 from collections import defaultdict
 
-from fez_content import check
-from village import GRID, NORMALS, Surface, front_faces, add_materials
+from fez_content import Record, check
+from village import GRID, NORMALS, Surface, front_faces, add_materials, neon
 
 
 def project(side, point):
@@ -60,7 +60,7 @@ def faces(content, level, tileset, rotate, trile_rotation, data, no_silhouette=N
         model = tileset.tiles[tile.id]
         x, y, z = tile.position
         door = data.tile.get(id(tile),0)
-        if door < 0:
+        if door < 0 or (level.quantum and door == 0):
             continue
         add(str(tile.id), model.mesh, tileset.texture, (x+.5, y+.5, z+.5),
             trile_rotation(tile.phi), door)
@@ -68,7 +68,6 @@ def faces(content, level, tileset, rotate, trile_rotation, data, no_silhouette=N
     for obj in level.arts.values():
         if data.art.get(id(obj),0)<0:
             continue
-        check(obj.scale == (1, 1, 1), f"non-unit art object {obj.name}")
         if obj.name not in props:
             props[obj.name] = content.open("art objects/" + obj.name).art()
         model = props[obj.name]
@@ -167,7 +166,7 @@ def compile_mesh(content, level, tileset, rotate, trile_rotation, data, atlas):
         if q.door or q.x1-q.x0!=12 or q.y1-q.y0!=30:
             return q
         match=openings.get((i,q.x0+q.x1,q.y0))
-        if not match or abs(q.z/GRID-match[1].depth)>.25:
+        if not match or abs(q.z/GRID-(match[1].depth+match[1].offset/32-.5))>.25:
             return q
         return Surface(q.material,q.x0,q.y0,q.x1,q.y1,q.z,q.uv0,q.uv1,64+match[0])
     visible = [(recess(q,i), i, mask | (0x200 if q.material.rpartition(':')[0] in no_silhouette else 0))
@@ -175,22 +174,33 @@ def compile_mesh(content, level, tileset, rotate, trile_rotation, data, atlas):
     add_materials(atlas, (q for q, _, _ in visible), materials)
     # Alpha-tested detail planes must not mask out any geometry behind them.
     for plane in level.planes.values():
-        if plane.animated:
+        if plane.animated or plane.lightmap or neon(plane) or plane.name.upper()=="MORIA_GLOW":
             continue
-        check(not plane.lightmap, plane.name)
         direction = rotate(plane.rotation, (0, 0, 1))
         if abs(direction[1]) > .99:  # Edge-on throughout a horizontal camera turn.
             continue
         key = "plane:" + plane.name
+        # A plane can share its source texture with an instance of a
+        # different colour or opacity. Bake each distinct material once.
+        tint=(*plane.color[:3],round(255*plane.opacity))
+        filtered=tint!=(255,255,255,255)
+        if filtered:
+            key+=":"+bytes(tint).hex()
         if key not in materials:
-            materials[key] = content.open("background planes/" + plane.name).texture()
-            atlas.add(key, materials[key], "wall")
+            tex=content.open("background planes/" + plane.name).texture()
+            if filtered:
+                tex=Record(w=tex.w,h=tex.h,pixels=bytes((c*tint[i%4]+127)//255
+                                                        for i,c in enumerate(tex.pixels)))
+            materials[key]=tex
+            atlas.add(key, tex, "wall")
         facing = next(i for i in range(4) if project(i, direction)[2] > .99)
         x, y, z = (round(a*GRID) for a in project(facing, plane.position))
         w, h = (round(a*b*GRID/2) for a,b in zip(plane.size[:2],plane.scale))
         # Painted planes (notably VILLAGE_DARK_A..H) lie exactly on
         # the AO mesh. Keep them in their own batches for depth bias.
         flags = 0x100 | (1 << facing) | (16 << facing) | (16 << ((facing+3) % 4))
+        if tint[3]<255:
+            flags|=0x400
         visible.append((Surface(key, x-w, y-h, x+w, y+h, z, (0, 0), (1, 1), data.motion_tag(plane)), facing, flags))
 
     counts = [2*sum(bool(mask & (1 << i)) for _, _, mask in visible) for i in range(8)]
@@ -239,18 +249,21 @@ def projections(level, tileset, rotate, trile_rotation, data):
     instances only supply the surface when a ray misses all deep triles.
     """
     supports, climbs, ranges = [], [], []
-    single = data.front if level.flat else None
+    # Flat locks free turns. A valve or a bolt (the totem in FRACTAL)
+    # still drives the camera by quarter turns while Gomez holds it.
+    driven = any(body[0] in (39,44,51,67) for body in data.bodies)
+    sides = {data.front} | {d.side for d in data.links}
     for side in range(4):
         begin, first = len(supports), len(climbs)
         stacks = defaultdict(list)
         blockers = {}
-        if single is None or single == side:
+        if not level.flat or driven or side in sides:
             for tile in blocks(level):
                 model = tileset.tiles[tile.id]
                 face = normal(side, trile_rotation(tile.phi), rotate)
                 x, y, z = project(side, tuple(t+.5 for t in tile.position))
                 kind = model.faces[face]
-                if kind in (0, 1, 2, 4) and not model.immaterial:
+                if (kind in (0, 1, 2, 4) or id(tile) in data.shaped) and not model.immaterial:
                     rot=trile_rotation(tile.phi)
                     ox,oy,oz=project(side,rotate(rot,model.offset))
                     sx,sy,sz=map(abs,project(side,rotate(rot,model.size)))
@@ -259,15 +272,16 @@ def projections(level, tileset, rotate, trile_rotation, data):
                     top=y+.5*(oy+sy)
                     if sx>0 and sy>0 and sz>0:
                         motion=data.moving.get(tile.position,0)
-                        # Rooms cut away foreground walls and use empty None
-                        # markers to mask the next room (e.g. the fireplace).
-                        # Outdoors, empty blocks act as walls for art objects.
+                        # Interior None blocks can have an empty mesh. Keep
+                        # them for wall contact and depth masking. They
+                        # cast no visible face when tracing decorations.
                         mask_only=(not data.outside and kind==2 and not
                                    model.mesh.indices and not model.force_hugging)
                         entry=(x+.5*(ox-sx),x+.5*(ox+sx),top,z+oz*.5,
-                               kind,model.surface,motion,round(16*sy),top,
-                               round(32*sz),int(model.thin) | int(model.force_hugging)<<1 | int(mask_only)<<2)
-                        if kind==2 and not motion:
+                               kind,model.surface | (128 if model.actor==20 else 0),motion,round(16*sy),top,
+                               round(32*sz),int(model.thin) | int(model.force_hugging)<<1 |
+                               int(mask_only)<<2 | data.shaped.get(id(tile),0)<<3)
+                        if kind==2 and model.actor!=20 and not motion and id(tile) not in data.shaped:
                             # A static non-supporting face can mask many
                             # more identical rectangles deeper in the level.
                             key=(*entry[:3],entry[7],model.thin)
@@ -277,7 +291,12 @@ def projections(level, tileset, rotate, trile_rotation, data):
                         else:
                             supports.append(entry)
                 if model.actor in (1, 15) and model.face == face:
-                    stacks[x-.5, z, model.actor].append(y-.5)
+                    # A moving grip keeps its original owner even when it
+                    # touches an adjacent ladder on a different mechanism.
+                    group = data.body_tiles.get(id(tile), -1) + 1
+                    motion = data.moving.get(tile.position, 0)
+                    owner = model.actor | motion << 8 | group << 12
+                    stacks[x-.5, z, owner].append(y-.5)
         for (x, z, actor), ys in sorted(stacks.items()):
             bottom = top = min(ys)
             for y in sorted(ys):
@@ -285,11 +304,11 @@ def projections(level, tileset, rotate, trile_rotation, data):
                     climbs.append((x, x+1, bottom, top, z, actor))
                     bottom = y
                 top = y+1
-            climbs.append((x, x+1, bottom, top-int(actor == 1), z, actor))
+            climbs.append((x, x+1, bottom, top-int((actor & 255) == 1), z, actor))
         supports.extend(blockers.values())
         # The prologue is locked to the front: collapse coincident street layers
         # there only. A 3D turn must retain the exact block Gomez is standing on.
-        if single == 0 and single == side:
+        if level.name=="VILLAGEVILLE_2D" and side==0:
             layers = {}
             for entry in supports[begin:]:
                 key = (*entry[:3],entry[4],entry[7],entry[10])

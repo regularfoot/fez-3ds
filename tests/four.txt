@@ -46,7 +46,7 @@ walk -5
 reach -3
 walk -1.5
 face 0
-walk 6
+walk 6.5
 reach
 jump
 at arch 0 25
@@ -71,13 +71,15 @@ pad 55 u
 face 3
 reach 4.5
 pad 20 d
-pad 102 r
+pad 254 r
 pad 1 Ad
 idle
 bag 20 0 0 1
 mark arch-platform-bit
+# Wait for the moving platform to rise into jumping range.
+pad 165
 reach
-pad 84 r
+walk 13.5
 pad 30 d
 face 0
 jump 19.5
@@ -102,15 +104,116 @@ drop
 walk -14.5
 door nature_hub
 at nature_hub 1 18
-drop
-face 3
-walk 12.25
-jump 8
-walk 5.5
 
-# TWO_WALLS. Pass through the tunnel and cross to the other wall.
+# Discover TWO_WALLS from the bell tower side before entering the secret
+# passage in NATURE_HUB. Keep the other gold bits for the return trip.
+press 32:34 0:60 33:20 64:22 256:27 128:18 256:27 80:19 17:20 0:60 16:30
+door bell_tower
+mark bell-in
+press 33:20 64:22 0:34 256:27 16:72 256:27 32:24 17:20 256:27 16:30 33:20 0:60 32:34 16:24 17:20 16:30 33:20 256:27 80:17 16:27 17:20 64:22 0:34 1:15 512:27 0:60 512:27 33:20 16:15 256:27 17:20 128:18 16:48
+idle
+face 2
+walk -18.2
+reach -16.8
+press 17:20 64:22 0:19
+check y 0 41 0 -1 1
+press 17:20 0:60 16:10 1:15 0:27
+check y 0 43.5 0 -1 1
+mark bell-lift
+idle
+walk -10.55
+pad 144
+walk -9.35
+press 16:10 17:20 32:39 64:22 0:34 16:9 129:10 32:3 0:120 129:10 0:120 32:3
+check p 6.5 48 25.5 2 .75
+press 256:27 33:20 64:18
+check y 0 51 0 -1 1
+mark bell-summit
+press 32:41 256:27 16:10 256:27 32:10 16:5 32:24 16:28
+check d1
+
+# Cross the tunnel to reach the front of the upper wall.
+door ancient_walls
+mark ancient-in
+press 512:27 33:38 64:22 512:27 16:24 512:27 32:34 16:24 256:27 32:10 256:27 33:20 64:22 0:19
+check p 32 10 21 0 .6
+press 32:10 33:20 32:11 64:22 0:19
+check p 29 13 21 0 .7
+press 32:10 33:20 128:18 16:19
+check p 26 15 21 0 .9
+press 16:24 17:20 64:22 16:8
+check p 31.7 17 21 0 .6
+press 33:20 64:22 0:19
+check y 0 20 0 -1 1
+press 16:24 17:20 64:22 96:19 129:10 32:2
+check p 35.6 24 16 0 .7
+press 32:10 512:27 32:106
+check p 35.5 24 5.5 3 .49
+mark ancient-tunnel
+pad 1 u
+idle
+walk -4.55
+idle
+press 32:24 33:20 256:27 512:27 16:30 80:17 17:20 64:22 0:19
+check z 39.5 27 15 1 .95
+press 16:10 17:38 32:10
+check z 39.5 29 11.5 1 .98
+press 32:24 33:20 128:18 64:22 0:19
+check p 39.5 32 16 1 .98
+falls 0
+bag 21 0 0 1
+walk -16.8
+pad 24 r
+press 17:20 64:22 16:13
+check z 39.5 33 10.5 1 .94
+mark ancient-ledge
+idle
+face 2
+walk -35.6
+face 3
+press 16:68 1:15 64:41
+check p 35.5 33 12 3 .96
+walk 14.5
+reach 15.36
+pad 90 u
+bag 21 0 0 1
+press 33:20 64:16 128:18 1:15 64:18
+check y 0 39.9 0 -1 1
+mark ancient-vines
+press 32:116 128:18 1:15 64:22 32:14
+check d1
+
+# Catch the vines on the way up from the moving island.
+door wall_hole
+mark wall-hole
+walk -11.2
+pad 30 r
+reach -5.35
+walk -5.45
+reach -8.42
+mark wall-grip
+pad 90 u
+press 256:27 80:19 256:27 17:20 0:60 16:64
+check d0
+door two_walls
+mark walls-other-side
+falls 0
+bag 21 0 0 1
+press 256:27 16:20 256:27 33:38 64:22 0:34 1:15 32:15 64:16 0:34 32:28
+check d0
+door nature_hub
+mark secret-return
+idle
+bag 21 0 0 1
+falls 0
+pad 158
+
+# Return after the sliding panel closes.
 door two_walls
 at two_walls 3 22
+falls 0
+
+# Pass through the tunnel and cross to the other wall.
 mark walls-in
 walk 19
 drop

@@ -1,0 +1,28 @@
+pad 60
+mark lens-before
+pad 1 V
+mark lens-start
+pad 7
+view enter
+mark perspective-in
+pad 24
+view inside
+mark perspective
+pad 33 ru
+view up
+mark perspective-up
+pad 47 d
+view down
+mark perspective-down
+pad 1 A
+pad 11
+view exit
+mark perspective-out
+pad 13
+mark lens-last
+pad 27
+view off
+mark lens-after
+at world 0 22
+bag 154 0 13 5
+falls 0

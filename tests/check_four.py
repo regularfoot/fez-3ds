@@ -53,11 +53,17 @@ class Recording:
         # Five by five source digits are doubled on the lower screen.
         digits={2:(30,1,15,16,31),3:(30,1,14,1,30),4:(17,17,31,1,1),8:(14,17,14,17,14)}
         data=(self.path/f"fez-bottom-{self.keys[name]}.raw").read_bytes()
-        for dy in range(10):
-            for dx in range(10):
-                i=3*((65+dx)*240+239-y-dy)
-                ink=min(data[i:i+3])>230
-                assert ink==bool(digits[value][dy//2] & (16>>(dx//2))),(name,value,dx,dy)
+        # The two original fonts differ by one pixel of left bearing.
+        # Compare the complete glyph and blank columns on either side.
+        def matches(origin):
+            for dy in range(10):
+                for dx in range(-1,11):
+                    i=3*((origin+dx)*240+239-y-dy)
+                    ink=min(data[i:i+3])>230
+                    if ink!=(0<=dx<10 and bool(digits[value][dy//2] & (16>>(dx//2)))):
+                        return False
+            return True
+        assert sum(matches(x) for x in (64,65))==1,(name,value,y)
 
     def gate(self,name,cubes,state,anti=0):
         row=self.at(name,cubes*8,13,1,anti=anti)
@@ -222,10 +228,21 @@ def verify(path,complete=True):
     run.counter("fourth",4)
     for eye in ("","-right"):
         before=run.eye("fourth-loose",eye)
-        assert sum(gold(before(i,j)) for i in range(137,188) for j in range(68,116))>260
+        # The longer path via the tunnel reaches the summit at night.
+        # Check the whole projected cube, including its shaded faces.
+        body=[(i,j) for i in range(137,188) for j in range(68,116)
+              for r,g,b in (before(i,j),) if r>111 and g>94 and b<128 and r>g>b+35]
+        assert 740<len(body)<1140,(eye,len(body))
+        for axis in zip(*body):
+            assert 30<=max(axis)-min(axis)<=44,(eye,min(axis),max(axis))
         active=run.eye("warp-on",eye)
         # Star-filled aperture must never draw through the levitating hero.
-        assert sum(min(active(i,j))>195 for i in range(150,180) for j in range(66,117))>45
+        hero=[(i,j) for i in range(150,180) for j in range(66,117)
+              if min(active(i,j))>111]
+        assert 145<len(hero)<320,(eye,len(hero))
+        # A two-pixel star at the bottom of the aperture can also be white.
+        body_rows=[y for y in range(66,117) if sum(yy==y for _,yy in hero)>=3]
+        assert 20<=len(body_rows)<=26 and max(body_rows)-min(body_rows)<=26
         if "warp-flash" in run.keys:
             flash=run.eye("warp-flash",eye)
             assert min(min(flash(x,y)) for x in range(0,400,9) for y in range(0,240,9))>250
@@ -248,8 +265,8 @@ def verify(path,complete=True):
     for label in ("lesser","warped","village-wall","through-again"):
         run.counter(label,4)
     print("OK: lower LCD shows 8 parts + 2 cubes, then 3 and 4 after the respective rewards")
-    assert run.end["turns"]=="83" and run.end["transitions"]=="27"
-    print(f"OK: {run.frames} ticks, 83 turns, 27 transitions, 24 bits + 1 whole cube, warp, gate lift, cross, return, cross")
+    assert run.end["turns"]=="109" and run.end["transitions"]=="32"
+    print(f"OK: {run.frames} ticks, 109 turns, 32 transitions, 24 bits + 1 whole cube, warp, gate lift, cross, return, cross")
 
 
 if __name__=="__main__":

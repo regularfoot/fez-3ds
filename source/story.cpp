@@ -5,7 +5,7 @@ namespace fez {
 
 bool Story::read(FILE* f) {
     char magic[4];
-    if (!f || fread(magic,1,4,f)!=4 || memcmp(magic,"FZB6",4)
+    if (!f || fread(magic,1,4,f)!=4 || memcmp(magic,"FZB8",4)
         || fread(&count,4,1,f)!=1 || !count || count>384 || fread(&elder,4,1,f)!=1
         || fread(&mail,sizeof(mail),1,f)!=1 || fread(&summit,sizeof(summit),1,f)!=1
         || fread(&hexa,sizeof(hexa),1,f)!=1 || fread(&origin,sizeof(origin),1,f)!=1
@@ -14,7 +14,28 @@ bool Story::read(FILE* f) {
         || fread(&barycenter,sizeof(Vec3),1,f)!=1 || fread(tutorials,sizeof(Volume),10,f)!=10
         || fread(letterPath,sizeof(Shot),16,f)!=16 || fread(pages,sizeof(Page),count,f)!=count
         || fread(&nodeCount,4,1,f)!=1 || !nodeCount || nodeCount>160 ||
-        fread(nodes,sizeof(MapNode),nodeCount,f)!=nodeCount || fgetc(f)!=EOF) return false;
+        fread(nodes,sizeof(MapNode),nodeCount,f)!=nodeCount) return false;
+    for (unsigned l=0;l<LocationCount;++l) {
+        int n=fgetc(f);
+        unsigned begin=firstHole[l];
+        if (n<0 || n>16 || begin+unsigned(n)>256 ||
+            fread(holes+begin,sizeof(Volume),n,f)!=unsigned(n)) return false;
+        firstHole[l+1]=begin+n;
+        for (int j=0;j<n;++j) {
+            const auto& v=holes[begin+j];
+            if (!(v.low.x<v.high.x && v.low.y<v.high.y && v.low.z<v.high.z) ||
+                !isfinite(v.low.x+v.low.y+v.low.z+v.high.x+v.high.y+v.high.z)) return false;
+        }
+    }
+    if (fread(gateTalk,sizeof(GateTalk),2,f)!=2 || fread(stops,sizeof(Vec3),2,f)!=2 ||
+        fgetc(f)!=EOF) return false;
+    for (const auto& gate:gateTalk) {
+        const auto& a=gate.box.low;
+        const auto& b=gate.box.high;
+        if (gate.side>=4 || !(a.x<b.x && a.y<b.y && a.z<b.z) ||
+            !isfinite(a.x+b.x+a.y+b.y+a.z+b.z)) return false;
+    }
+    for (const auto& stop:stops) if (!isfinite(stop.x+stop.y+stop.z)) return false;
     for (unsigned i=0;i<nodeCount;++i) {
         const auto& n=nodes[i];
         if ((i ? n.parent>=i : n.parent!=0) || (n.level!=UINT32_MAX && n.level>=LocationCount) ||
@@ -31,7 +52,7 @@ bool Story::read(FILE* f) {
             !p.topLines || p.topLines>4 || p.name[23]) return false;
         for (auto& line:p.upper) if (line[47]) return false;
     }
-    for (unsigned group=Letter; group<=HexEnd; ++group)
+    for (unsigned group=Letter; group<=ArchHelp; ++group)
         if (find(group)<0) return false;
     return true;
 }
@@ -44,8 +65,9 @@ int Story::find(unsigned group) const {
 
 bool Game::lastPage() const {
     if (!speech() || unsigned(page+1)>=story.count) return true;
-    const auto& next=story.pages[page+1];
-    return next.group!=speech()->group || (next.group>=100 && next.focus!=speech()->focus);
+    // Sequential speeches continue directly into the next line. Source
+    // lines can wrap over multiple LCD pages inside the same group.
+    return story.pages[page+1].group!=speech()->group;
 }
 
 // Rendering and interaction use exactly the same point on the NPC patrol.
@@ -53,32 +75,23 @@ Pose Game::pose(unsigned i) const {
     const auto& s=room().sprites[i];
     Pose result{s.pos,s.idle,false};
     if (s.type!=Npc) return result;
-    if (mailAge>=0 && s.id==story.elder && mailAge<insertAt+14.5f) {
+    if (s.owl()) {
+        const auto& owl=owlState(s);
+        if (int(i)==speaker && page>=0)
+            return {owl.pos,s.talk,room().across(owl.pos)>room().across(player.pos)};
+        return {owl.pos,owl.clip,owl.left};
+    }
+    if (delivering(s)) {
         float step=bounded((mailAge-3)*s.speed/3.9375f);
         result.pos={30.4375f-3.9375f*step,49,10};
         result.left=mailAge>=3;
         if (step>0 && step<1) result.clip=s.walk;
         return result;
     }
-    float distance=sqrtf(s.dx*s.dx+s.dz*s.dz);
-    if (s.speed>0 && distance>.001f) {
-        float duration=distance/s.speed;
-        float leg=duration+(s.walk==s.idle ? 0.f : 1.35f);
-        float t=fmodf(elapsed+.31f*i,2*leg);
-        bool back=t>=leg;
-        if (back) t-=leg;
-        if (t<duration) result.clip=s.walk;
-        float f=fminf(1,t/duration);
-        if (back) f=1-f;
-        result.pos.x+=s.dx*f;
-        result.pos.z+=s.dz*f;
-        result.left=back!=(room().across({s.dx,0,s.dz})<0);
-    }
-    if (int(i)==speaker && page>=0) {
-        result.clip=s.talk;
-        result.left=room().across(result.pos)>room().across(player.pos);
-    }
-    return result;
+    const auto& a=patrols[s.patrol()-1];
+    if (int(i)==speaker && page>=0)
+        return {a.pos,s.talk,room().across(a.pos)>room().across(player.pos)};
+    return {a.pos,room().profiles[s.patrol()-1].clip[a.action],a.left};
 }
 
 unsigned Game::interaction(int* actor) const {
@@ -90,18 +103,26 @@ unsigned Game::interaction(int* actor) const {
     if (location==Village && fabsf(p.x-story.sign.x-.5f)<.9f && fabsf(p.y-story.sign.y)<.2f)
         return Sign;
     unsigned match=Silent;
-    float nearest=1.6f;
+    float nearest=1.5f;
     for (unsigned i=0; i<r.info.sprites; ++i) {
         const auto& s=r.sprites[i];
-        if (s.type!=Npc || fabsf(s.pos.y-p.y)>.55f) continue;
-        if (location==Village && s.id==story.elder && story.summit.inside(p)) {
+        if (s.type!=Npc || s.animal() || player.background) continue;
+        if (s.owl() && (location==AreaOwl || (owlState(s).phase!=OwlState::Perched &&
+                                              owlState(s).phase!=OwlState::Calling))) continue;
+        if (elder(s) && story.summit.inside(p)) {
             if (actor) *actor=int(i);
             return Elder;
         }
         Vec3 n=pose(i).pos;
         float dx=fabsf(r.across(n)-r.across(p));
-        if (dx>nearest || (location==World && fabsf(r.depth(n)-r.depth(p))>3.f)) continue;
-        unsigned group=(location==Village ? 100u : location==World ? 200u : 300u+16*location)+s.id;
+        float head=p.y+Player::Height*.5f;
+        if (dx>nearest || fabsf(n.y-head)>1) continue;
+        // The source tests a ray through Gomez's centre against the front
+        // face of the NPC's 3 x 2 x 3 talk box, with a quarter-tile margin.
+        if (r.frontAt(r.across(p),head)>=r.depth(n)+1.25f) continue;
+        if (s.npc()>=16 && !s.zu() && location!=Village && location!=World) continue;
+        unsigned group=(location==Village ? 100u : location==World ? 200u :
+                        s.zu() ? 0x4000u+64*location : 300u+16*location)+s.npc();
         if (story.find(group)<0) continue;
         nearest=dx;
         match=group;
@@ -110,7 +131,7 @@ unsigned Game::interaction(int* actor) const {
     return match;
 }
 
-float Page::promptDelay() const {
+unsigned Page::spokenLength() const {
     // The small B fades up after the reading interval. Spaces count,
     // punctuation does not. A wrapped boundary replaces one space.
     unsigned n=topLines ? topLines-1 : 0;
@@ -123,35 +144,85 @@ float Page::promptDelay() const {
             ++n;
         }
     }
-    return .8f+.03f*n;
+    return n;
+}
+
+void Game::approachSpeaker(unsigned group,int actor) {
+    const auto& r=room();
+    const float centre=r.across(pose(unsigned(actor)).pos);
+    float delta=r.across(player.pos)-centre;
+    player.speed=player.vertical=player.runTime=0;
+    if (fabsf(delta)<1 && delta!=0 && !player.carrying) {
+        // Check the near side first. A conversation on a ledge must not
+        // steer Gomez off it. Keep his existing depth on either side.
+        const float span=delta<0 ? -1.125f : 1.125f;
+        const float y=player.pos.y,depth=r.depth(player.pos);
+        auto supported=[&](float x) {
+            const auto* floor=r.supports().floorAt(x,y-.001f,depth,y);
+            return floor && fabsf(floor->y-y)<.04f;
+        };
+        float target=centre+span;
+        if (!supported(target)) target=centre-span;
+        if (supported(target)) {
+            tutorial.show(Label::None);
+            pendingSpeech=group;
+            speakerTarget=target;
+            speaker=actor;
+            player.pose(Walk);
+            player.left=target<r.across(player.pos);
+            return;
+        }
+    }
+    talk(group,actor);
+}
+
+void Game::walkToSpeaker(float dt) {
+    const auto& r=room();
+    float x=r.across(player.pos), delta=speakerTarget-x;
+    if (fabsf(delta)>.01f) {
+        player.left=delta<0;
+        player.moveHorizontal(player.left ? -.75f : .75f,dt);
+        float next=x+copysignf(fminf(fabsf(player.speed)*dt,fabsf(delta)),delta);
+        next=player.sweep(r.supports(),x,next);
+        player.pos=r.point(next,player.pos.y,r.depth(player.pos));
+        player.timer+=dt*(player.runTime>.2f ? 1.25f : 1);
+        player.frameIndex=r.atTime(Walk,player.timer);
+        if (player.speed) return;
+    } else {
+        player.pos=r.point(speakerTarget,player.pos.y,r.depth(player.pos));
+        player.hugWalls(r);
+    }
+    player.runTime=0;
+    talk(pendingSpeech,speaker);
 }
 
 void Game::talk(unsigned group, int actor) {
+    pendingSpeech=Silent;
     tutorial.show(Label::None);
     page=story.find(group);
     speaker=actor;
-    // The village and school NPCs have sequential, repeatable speeches.
-    // More than one LCD page can belong to a single SpeechLine.
-    if (group>=100 && page>=0 && actor>=0 && unsigned(actor)<room().info.sprites) {
-        int i=page;
-        while (unsigned(i)<story.count && story.pages[i].group==group) {
-            if (story.pages[i].focus==nextLine[actor]) { page=i; break; }
-            ++i;
+    if (actor>=0 && page>=0) {
+        const auto& s=room().sprites[actor];
+        if (s.patrol()) {
+            auto& a=patrols[s.patrol()-1];
+            a.action=NpcClips::Talk;
+            a.phase=0;
+            a.left=room().across(a.pos)>room().across(player.pos);
         }
-        nextLine[actor]=uint8_t(speech()->focus+1);
     }
     player.speed=player.vertical=0;
     if (actor>=0) player.left=room().across(pose(unsigned(actor)).pos)<room().across(player.pos);
     if (group==Letter) {
         letter={};
         player.pose(GrabTomb);
-    } else if (act==Act::Free || act==Act::Meeting) player.pose(Idle);
+    } else if ((act==Act::Free || act==Act::Meeting) && !player.carrying) player.pose(Idle);
 }
 
 void Game::enter(Act next) {
     act=next;
     actTime=0;
     page=speaker=-1;
+    pendingSpeech=Silent;
     switch (act) {
         case Act::Delivery:
             fieldBlend=0;
@@ -161,7 +232,7 @@ void Game::enter(Act next) {
             insertAt=3+3.9375f/.9f;
             for (unsigned i=0;i<room().info.sprites;++i) {
                 const auto& s=room().sprites[i];
-                if (s.type==Npc && s.id==story.elder && s.speed>0) insertAt=3+3.9375f/s.speed;
+                if (elder(s) && s.speed>0) insertAt=3+3.9375f/s.speed;
             }
             break;
         case Act::Meeting:
@@ -172,7 +243,7 @@ void Game::enter(Act next) {
                 metElder=true;
             }
             for (unsigned i=0; i<room().info.sprites; ++i)
-                if (room().sprites[i].type==Npc && room().sprites[i].id==story.elder)
+                if (elder(room().sprites[i]))
                     talk(act==Act::Meeting ? Elder : Arrival, int(i));
             break;
         case Act::Rise:
@@ -188,7 +259,8 @@ void Game::enter(Act next) {
         case Act::Disappear: player.pose(Floating); break;
         case Act::Burst:
             fez=true;
-            player.pose(LookUp);
+            room().keepFez=true;
+            player.pose(glasses() ? Idle : LookUp);
             break;
         case Act::FirstTurn:
             ritual.rotation=float(M_PI/2);
@@ -200,6 +272,7 @@ void Game::enter(Act next) {
             ritual.orbitSpeed=.00001f;
             ritual.explosion=.0625f;
             ritual.orbit=0;
+            ritual.faults.shatter(ritual,0);
             tutorial.show(Label::None);
             player.pose(WithFez);
             break;
@@ -315,12 +388,46 @@ void Game::dotPan(int nextPage) {
     enter(Act::DotPan);
 }
 
+void Game::dotScript(unsigned group,int nextPage) {
+    auto& d=tour;
+    if (!d.visible) {
+        d={};
+        d.visible=true;
+        d.yaw=angle();
+        d.current=player.pos;
+    }
+    d.script=group;
+    d.returning=nextPage<0;
+    d.nextPage=nextPage;
+    d.center=camera;
+    d.aim=d.from=d.current;
+    d.to=d.returning ? Vec3{player.pos.x,player.pos.y+1,player.pos.z} : story.stops[group-FractalHelp];
+    d.duration=fmaxf(Tick,distance(d.from,d.to)/(d.returning ? 10 : 5));
+    d.pause=group==ArchHelp && !d.returning ? -1 : 0;
+    enter(Act::DotPan);
+}
+
 void Game::moveDot(float dt) {
     auto& d=tour;
     float t=bounded(actTime/d.duration);
     float k=.5f-.5f*cosf(t*float(M_PI));
     d.aim=mix(d.from,d.to,k);
     if (t>=1) {
+        if (d.returning) {
+            d.script=Silent;
+            d.returning=false;
+            enter(Act::Free);
+            return;
+        }
+        if (d.pause<0) {
+            const auto& r=room();
+            for (unsigned i=0;i<r.actionCount;++i) {
+                const auto& a=r.actions[i];
+                if (a.trigger==1 && a.source==4 && (a.op==1 || a.op==8)) execute(a);
+            }
+            d.pause=2;
+            change();
+        }
         d.pause=fmaxf(0,d.pause-dt);
         if (!d.pause) {
             act=Act::DotTour;
@@ -358,7 +465,7 @@ void Game::updateDot(float dt) {
         // EndMoveTo orbits the exact same volume as the pan. A second,
         // slower camera follows Dot's center, never the figure eight.
         if (!flying) d.aim=d.to;
-        d.center=mix(d.center,d.aim,reach(flying ? .05f : .075f,dt));
+        d.center=d.returning ? d.aim : mix(d.center,d.aim,reach(flying ? .05f : .075f,dt));
         camera=mix(camera,d.center,reach(.17f,dt));
         Vec3 offset=room().point(cosf(d.phase),sinf(d.phase*2),0);
         float radius=flying ? .5f : 1.f/3;
@@ -395,19 +502,30 @@ float Game::flash() const {
         float k=1-bounded((actTime-10)/3);
         return k*k;
     }
-    // ScheduleFades starts during the fast expansion. Its second
-    // ScreenFade continues over the first 1.5 s of TinyChapeau.
-    if (act==Act::BeamGrow && actTime>3 && actTime<3.5f)
-        return powf((actTime-3)*2,6);
-    if ((act==Act::BeamGrow && actTime>=3.5f) || act==Act::HatFall) {
-        float u=bounded(((act==Act::HatFall ? 6.f : 0)+actTime-3.5f)/4);
-        return (1-u)*(1-u)*(1-u);
-    }
-    if (act==Act::Burst) {
-        float k=1-bounded(actTime/.125f);
+    // The light starts on the same update which crosses three seconds.
+    // The second fade starts on the next step after the white peak.
+    if (act==Act::BeamGrow || act==Act::HatFall) {
+        constexpr float beforeRise=int(3.f/Tick)*Tick;
+        constexpr float peak=beforeRise+(int(.5f/Tick)+1)*Tick;
+        constexpr float descent=(int(6.f/Tick)+1)*Tick;
+        float t=actTime+(act==Act::HatFall ? descent : 0);
+        if (t<peak) {
+            float k=bounded((t-beforeRise)*2);
+            return k*k*k*k*k;
+        }
+        float k=1-bounded((t-peak)/4);
         return k*k*k;
     }
-    if (act==Act::Shatter) return 1-bounded(actTime/.75f);
+    // Both screen fades have already advanced one tick on their first
+    // displayed frame. The first is ease-out, the second is ease-in.
+    if (act==Act::Burst) {
+        float k=1-bounded((actTime+Tick)/.125f);
+        return k*k*k;
+    }
+    if (act==Act::Shatter) {
+        float k=bounded((actTime+Tick)/.75f);
+        return 1-k*k*k;
+    }
     return 0;
 }
 
@@ -507,10 +625,18 @@ void Game::updateTips(float dt,Input in) {
 
 bool Game::storyStep(Input in, float dt) {
     actTime+=dt;
+    if (tour.script==ArchHelp) {
+        machines.shake=fmaxf(0,machines.shake-dt);
+        moveEnvironment(dt);
+    }
     if (player.clip==LetGoTomb) {
         player.timer+=dt;
         if (player.timer>=room().length(LetGoTomb)) player.pose(Idle);
         else player.frameIndex=room().atTime(LetGoTomb,player.timer);
+        return true;
+    }
+    if (pendingSpeech) {
+        walkToSpeaker(dt);
         return true;
     }
     if (act==Act::Free && !speech()) {
@@ -521,6 +647,7 @@ bool Game::storyStep(Input in, float dt) {
             auto group=interaction(&actor);
             if (group==Silent || (group==Letter ? !in.interact : !in.back)) return false;
             if (group==Elder) enter(Act::Meeting);
+            else if (actor>=0) approachSpeaker(group,actor);
             else talk(group,actor);
         } else return false;
         return true;
@@ -551,6 +678,10 @@ bool Game::storyStep(Input in, float dt) {
         }
         if (in.back) {
             if (!lastPage()) {
+                if (p->group==FractalHelp && p->focus!=story.pages[page+1].focus) {
+                    dotScript(FractalHelp,page+1);
+                    return true;
+                }
                 if (act==Act::DotTour && (p->focus!=story.pages[page+1].focus ||
                                          story.waitBefore[page+1])) {
                     dotPan(page+1);
@@ -561,11 +692,13 @@ bool Game::storyStep(Input in, float dt) {
             }
             else if (act==Act::Free) {
                 if (p->group==CoreTour) room().side=room().front();
+                if (speaker>=0 && room().sprites[speaker].owl()) finishOwl(unsigned(speaker));
                 enter(Act::Free);
             } else if (act==Act::Meeting) enter(Act::Warp);
             else if (act==Act::Greeting) enter(Act::Beam);
             else if (act==Act::Gift && p->group==HexGift) talk(HexEnd);
             else if (act==Act::Gift) enter(Act::Disappear);
+            else if (act==Act::DotTour && tour.script) dotScript(tour.script,-1);
             else if (act==Act::DotTour) {
                 dotDone=true;
                 change();

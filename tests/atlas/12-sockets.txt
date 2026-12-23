@@ -1,0 +1,106 @@
+press 256:27 33:20 0:60 17:20 0:28
+check y 0 16 0 -1 1
+falls 0
+mark first-socket-ledge
+wall 1 closed
+press 1024:79
+check b0
+falls 0
+press 16:56 1040:56 0:60
+pad 64
+falls 0
+check a0
+slots 1
+mark socket-one
+press 17:20 16:12 96:17 0:34 1024:79
+check b1
+falls 0
+press 512:27 129:10 0:10 512:27 1040:56 32:72 256:27 16:8 1040:56 0:20
+check a1
+slots 2
+falls 0
+mark socket-two
+press 16:48 1024:79
+check b2
+falls 0
+press 32:24 512:27 32:58 1:15 32:15 16:8 1040:56 0:60 1024:24
+check a2
+slots 3
+mark socket-three
+wall 1 closed
+falls 0
+press 32:24 96:17 32:34 16:46 129:10 32:7 512:27 32:72 1024:79
+check b3
+falls 0
+press 1:15 256:27 32:13
+check y 0 12 0 -1 1
+holding 3
+press 33:20 32:10
+check y 0 13 0 -1 1
+holding 3
+press 1:15 512:27 32:13
+check y 0 14 0 -1 1
+holding 3
+press 1:15 512:27 32:13
+check y 0 15 0 -1 1
+holding 3
+press 32:10 16:48 17:20 32:10
+check y 0 16 0 -1 1
+holding 3
+mark stairs-heavy
+press 256:27 16:159
+check p 21.5 16 15 3 .3
+holding 3
+press 0:10 32:42 33:8 16:2 1040:56 0:64
+check a3
+slots 4
+falls 0
+wall 1 closed
+mark socket-four
+pad 88
+mark socket-glitch
+pad 52
+mark socket-vanish
+wall 1 closed
+pad 110
+wall 1 open
+mark heads-open
+press 16:16 129:10 0:60 32:23
+check d1
+door zu_heads
+falls 0
+mark faces
+press 32:10 17:20 16:7 64:16 0:34 32:10 17:20 16:2 32:34 1:15 16:15 64:16 0:34 1:33 512:27 16:39 512:27 16:10 17:20 16:19 256:27 96:17 17:38 64:16 0:34 17:20 0:263
+check i0
+idle
+falls 0
+bag 103 1 9 5
+mark ninth-anti
+press 256:27 16:24 32:10 0:24 129:10 16:15 96:17 129:10 16:19 129:10 32:15 16:6 129:10 32:15
+check d0
+door zu_4_side
+falls 0
+press 256:27 32:10 16:10 1:15 0:60 256:27 16:82 1:15 0:60 32:20
+check d0
+door fractal
+falls 0
+pad 1
+press 16:82 17:20 64:22 33:20 32:15 33:20 64:22 17:20 32:30 1:15 0:29
+check y 0 41 0 -1 1
+falls 0
+walk 28
+pad 24
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 0:48
+falls 0
+mark return-fractal
+press 32:82 0:60 128:36 16:24 128:18 80:17 16:10 0:41
+check d0
+door two_walls
+falls 0
+press 256:27 16:144 0:60 32:24 16:10 129:10 0:60 32:24 0:24 129:10 0:27
+check d0
+door nature_hub
+falls 0
+mark back-heads
+bag 103 1 9 5
+falls 0

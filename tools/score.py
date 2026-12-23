@@ -33,8 +33,11 @@ def compile_score(content, bank):
         return names[path]
 
     data=bytearray()
-    for scene in NAMES:
-        level=content.open("levels/"+scene).level()
+    # The 32-cube film switches songs without changing levels. Append
+    # a virtual room so existing level and sample indices stay stable.
+    for scene in [*NAMES, "film32"]:
+        film=scene=="film32"
+        level=content.open("levels/"+("VILLAGEVILLE_3D_END_32" if film else scene)).level()
         for first in (False,True):
             song=(level.song or "").lower()
             muted=set(map(key,level.muted))
@@ -64,6 +67,8 @@ def compile_score(content, bank):
                                 heights[name]=((v.start[1]+v.end[1])*.5,
                                                float(args[1]) if len(args)>1 else 0,
                                                BELOW if op.startswith("Mute") else ABOVE)
+            if film:
+                song="32bit"
             score=music[song] if song else None
             entries=[]
             def part(path,duration,repeats,period,delay,mask,flags):

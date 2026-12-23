@@ -1,13 +1,21 @@
 #include "packed.hpp"
+#include "vistas.hpp"
+#include "startup.hpp"
+#include "look_mesh.hpp"
+#include "support_shadow.hpp"
+#include "prop_faces.hpp"
+#include <algorithm>
+#include "visibility.hpp"
+#include "quantum.hpp"
 #include <cassert>
 #include <cstdio>
 #include <string>
 #include <vector>
 
 using namespace fez;
-static uint32_t crc32(const void* ptr,size_t n) {
+static uint32_t referenceCrc32(const void* ptr,size_t n,uint32_t previous=0) {
     auto* p=static_cast<const uint8_t*>(ptr);
-    uint32_t crc=0xffffffff;
+    uint32_t crc=~previous;
     static uint32_t table[256]{};
     if (!table[1]) for (unsigned i=0;i<256;++i) {
         uint32_t x=i;
@@ -16,6 +24,159 @@ static uint32_t crc32(const void* ptr,size_t n) {
     }
     for (size_t i=0;i<n;++i) crc=(crc>>8)^table[(crc^p[i])&255];
     return ~crc;
+}
+
+static unsigned checkView(FILE* file,const Room& r,unsigned pos) {
+    namespace h=horizontal;
+    h::Entry e{};
+    assert(h::locate(file,r.info.location,e));
+    if (!e.offset) return pos;
+    assert(e.offset==pos && r.outside() && r.info.atlas==1024);
+    static h::Data data;
+    static std::vector<Vertex> vertices(4*h::MaxQuads);
+    static std::vector<uint8_t> pixels(512*512*4);
+    h::Header info{};
+    assert(h::read(file,e,info,data,vertices.data(),pixels.data(),r.bodyCount));
+    unsigned crc=referenceCrc32(data.models,info.models*sizeof(h::Model));
+    crc=referenceCrc32(data.placements,info.placements*sizeof(h::Placement),crc);
+    crc=referenceCrc32(vertices.data(),info.quads*4*sizeof(Vertex),crc);
+    crc=referenceCrc32(pixels.data(),pixels.size(),crc);
+    assert(crc==e.checksum);
+    if (r.info.location==World) {
+        // The grass cover and the nine supporting tops are coplanar at
+        // the summit. They must never be merged into one depth layer.
+        unsigned cover=0, tiles=0;
+        for (unsigned i=0;i<info.models;++i) {
+            const auto& m=data.models[i];
+            if (!m.up) continue;
+            for (unsigned j=m.first;j<m.first+m.count;++j) {
+                const auto& p=data.placements[j];
+                if (p.owner) continue;
+                for (unsigned q=0;q<m.quads;++q) {
+                    const auto* v=&vertices[(m.start+q)*4];
+                    if (p.y+v[0].y!=52*64) continue;
+                    int x=p.x+std::min(v[0].x,v[2].x), z=p.z+std::min(v[0].z,v[2].z);
+                    int w=abs(v[0].x-v[2].x), d=abs(v[0].z-v[2].z);
+                    if (x==31*64 && z==30*64 && w==5*64 && d==5*64) {
+                        assert(m.staticTag()==h::Scenery && h::SurfaceBias>0);
+                        ++cover;
+                    }
+                    if (x>=32*64 && x<35*64 && z>=31*64 && z<34*64 && w==64 && d==64) {
+                        assert(m.staticTag()==Static);
+                        ++tiles;
+                    }
+                }
+            }
+        }
+        assert(cover==1 && tiles==9);
+    }
+    // Rendering reuses the four on-disk color bytes as a palette slot
+    // and a visibility list. Check the two uses do not overlap.
+    std::vector<uint32_t> rgb;
+    for (unsigned i=0;i<info.placements;++i) {
+        const auto* c=data.placements[i].color;
+        rgb.push_back(c[0]|(c[1]<<8)|(c[2]<<16));
+    }
+    h::Palette palette{};
+    assert(palette.build(info,data));
+    for (unsigned i=0;i<info.placements;++i) {
+        auto& p=data.placements[i];
+        p.select(uint16_t(info.placements-1-i));
+        assert(p.selected()==info.placements-1-i && p.color[0]<palette.size);
+        assert(palette.colors[p.color[0]]==rgb[i]);
+    }
+    for (unsigned i=0;i<info.models;++i) {
+        const auto& m=data.models[i];
+        for (unsigned j=m.first+1;j<m.first+m.count;++j)
+            assert(data.placements[j-1].owner<=data.placements[j].owner);
+    }
+    // Exercise progressive expansion, page crossings and the no-space
+    // fallback against the real placements and both extremes of the eye.
+    static std::vector<Vertex> buffer(PageCount*PageSize+1);
+    static uint16_t pattern[packed::IndexPage];
+    for (unsigned i=0;i<packed::IndexPage;++i)
+        pattern[i]=uint16_t(4*(i/6)+(i%6<3 ? i%6 : i%6==3 ? 0 : i%6-2));
+    h::LookMesh view;
+    auto capacity=unsigned(buffer.size()-1);
+    unsigned occupied=r.info.vertices;
+    assert(occupied && occupied<=capacity);
+    buffer[occupied-1].w=313;
+    buffer[capacity].w=314;
+    view.plan(info,data,buffer.data(),occupied,occupied,0);
+    assert(!view.indices && !view.begin(0));
+    for (float height:{r.info.height*.5f,22.76875f}) {
+        view.plan(info,data,buffer.data(),occupied,capacity,height);
+        if (!view.indices) {
+            assert(r.info.location!=World);
+            continue;
+        }
+        unsigned steps=0;
+        while (!view.complete && view.indices) {
+            assert(!view.begin(height));
+            view.advance(info,data,palette,vertices.data(),buffer.data(),1024);
+            assert(++steps<=info.placements+1);
+        }
+        assert(!view.begin(height+1) && view.begin(height));
+        for (unsigned i=0;i<info.models;++i) {
+            const auto& m=data.models[i];
+            for (unsigned k=m.first;k<m.first+m.count;++k) {
+                unsigned base=view.locations[k];
+                auto& q=data.placements[k];
+                if (base==~0u) {
+                    assert(!q.owner && (m.up ? q.y+m.lo[1]>height*64+17 :
+                                               q.y+m.hi[1]<height*64-17));
+                    continue;
+                }
+                assert((base%view.Page)+m.quads<=view.Page);
+                for (unsigned j=0;j<m.quads*4u;++j) {
+                    const auto& a=vertices[m.start*4+j];
+                    const auto& b=buffer[base*4+j];
+                    assert(a.x+q.x==b.x && a.y+q.y==b.y && a.z+q.z==b.z && b.w==64);
+                    assert(a.u==b.u && a.v==b.v && b.a==255);
+                    assert((b.r|(b.g<<8u)|(unsigned(b.b)<<16u))==rgb[k]);
+                }
+                unsigned tag=q.owner ? q.owner : m.staticTag();
+                if (view.append(k,tag,m.quads,pattern)) {
+                    const auto& group=view.spans[view.groups-1];
+                    assert(group.owner==tag && group.page==base/view.Page);
+                    assert(group.first+group.count==view.used);
+                    assert(!memcmp(view.indices+(view.used-m.quads)*6,
+                                   pattern+base%view.Page*6,12u*m.quads));
+                } else assert(view.groups==view.MaxSpans);
+            }
+        }
+        assert(view.groups==view.MaxSpans || view.used==view.limit);
+        assert(buffer[occupied-1].w==313 && buffer[capacity].w==314);
+    }
+    return pos+e.length;
+}
+
+static void checkShadows(const Room& r) {
+    for (unsigned side=0;side<4;++side) {
+        auto plane=r.supports(side);
+        ContactBands index;
+        index.select(plane.data,plane.size);
+        auto fast=plane;
+        fast.bands=&index;
+        unsigned step=1+plane.size/17;
+        for (unsigned i=0;i<plane.size;i+=step) {
+            const auto& p=plane.data[i];
+            for (float x:{p.lo-.06f,p.lo,(p.lo+p.hi)*.5f,p.hi,p.hi+.06f}) {
+                for (float y:{p.y-.01f,p.y,p.y+1.0625f,p.y+4}) {
+                    for (int rear=0;rear<2;++rear) {
+                        plane.rear=fast.rear=rear;
+                        float z=p.depth+(i%2 ? 0 : p.halfDepth()+1);
+                        assert(fast.nearest(x,y)==plane.nearest(x,y));
+                        assert(fast.floorAt(x,y,z,y+.4f)==plane.floorAt(x,y,z,y+.4f));
+                        auto a=fast.walls(x,y,z),b=plane.walls(x,y,z);
+                        assert(a.any==b.any && a.behind==b.behind && a.depth==b.depth);
+                        assert(shadow::floor(fast,x,y,z)==shadow::brute(plane,x,y,z));
+                        assert(shadow::floor(plane,x,y,z)==shadow::brute(plane,x,y,z));
+                    }
+                }
+            }
+        }
+    }
 }
 
 static void checkCopies() {
@@ -48,10 +209,115 @@ static void checkCopies() {
     }
 }
 
+static void verifyQuantum(quantum::Field& q) {
+    using namespace quantum;
+    std::vector<Vertex> vertices(6*PageSize);
+    unsigned restored=0,changed=0,peak=0;
+    for (unsigned seed=1;seed<=12;++seed) {
+        q.reset(seed);
+        bool inPool[1024]{};
+        for (auto k:q.pool) {
+            assert(k<q.modelCount && !inPool[k]);
+            inPool[k]=true;
+        }
+        assert(q.count<=MaxCells && q.row[Height]==q.count);
+        for (unsigned y=0;y<Height;++y) {
+            bool x[Width]{},z[Depth]{};
+            for (unsigned i=q.row[y];i<q.row[y+1];++i) {
+                const auto& c=q.cells[i];
+                assert(c.at.y/2==y && c.drawing==i && inPool[c.model]);
+                x[c.at.x/2]=true;
+                z[c.at.z/2]=true;
+            }
+            for (bool b:x) assert(b);
+            for (bool b:z) assert(b);
+        }
+        for (unsigned side=0;side<4;++side) {
+            Vec3 pos={42.5f,17.46875f,52.5f};
+            unsigned lo=q.row[8],hi=q.row[27];
+            auto visible=[&](Point p) {
+                return fabsf((side&1 ? p.z*.5f-pos.z : p.x*.5f-pos.x)) < 14;
+            };
+            for (unsigned t=0;t<24;++t) {
+                bool turning=t>=20;
+                q.update(pos,side,turning,lo,hi,visible);
+                q.generated=0;
+                for (unsigned i=lo;i<hi;++i) {
+                    const auto& c=q.cells[i];
+                    if (!visible(c.at)) continue;
+                    bool x=(c.at.x*.5f-pos.x)*(c.at.x*.5f-pos.x)+
+                           (c.at.y*.5f-pos.y)*(c.at.y*.5f-pos.y)<=30;
+                    bool z=(c.at.z*.5f-pos.z)*(c.at.z*.5f-pos.z)+
+                           (c.at.y*.5f-pos.y)*(c.at.y*.5f-pos.y)<=30;
+                    if ((side&1 ? z : x) || (turning && (x || z))) {
+                        assert(c.drawing==i && c.model==q.original(c));
+                        restored+=c.real!=Missing;
+                    } else if (c.drawing!=i) ++changed;
+                    assert(c.drawing<q.count && (c.model==Missing || c.model<q.modelCount));
+                    q.emit(i,15,vertices.data(),vertices.size());
+                }
+                assert(!q.clipped && q.generated && !(q.generated%4));
+                for (unsigned j=0;j<q.generated;++j) {
+                    const auto& v=vertices[j];
+                    assert(v.r==255 && v.g==255 && v.b==255 && v.a==255);
+                }
+                if (q.generated>peak) peak=q.generated;
+            }
+        }
+    }
+    assert(restored>100 && changed>100 && peak);
+    std::fprintf(stderr,"OK: QUANTUM %u models, %u authored cells, 12 pools, %u real contacts, %u shuffled positions, peak %u vertices\n",
+                 q.modelCount,q.originals,restored,changed,peak);
+}
+
+static void checkVistas(const std::string& root) {
+    auto* f=std::fopen((root+"vistas.bin").c_str(),"rb");
+    distant::Index index;
+    assert(index.read(f) && !index.has(LocationCount));
+    unsigned levels=0,images=0,seas=0;
+    std::vector<uint8_t> pixels(distant::Page::Bytes+1,19);
+    std::vector<Vertex> vertices(distant::Page::Capacity);
+    for (unsigned i=0;i<LocationCount;++i) {
+        if (!index.has(i)) continue;
+        ++levels;
+        distant::Page page;
+        assert(index.load(f,i,page,vertices.data(),pixels.data()));
+        assert(pixels.back()==19);
+        unsigned begin=0;
+        images+=page.count;
+        for (unsigned j=0;j<page.count;++j) {
+            const auto& face=page.faces[j];
+            if (face.ocean()) ++seas;
+            auto origin=face.center({},3,0,30);
+            auto motion=face.center(Room::unproject(face.side,4,2,0),3,0,30);
+            auto expected=Room::unproject(face.side,2,face.waterLocked() ? 0 : 1,0);
+            assert(fabsf(motion.x-origin.x-expected.x)<.001f);
+            assert(fabsf(motion.y-origin.y-expected.y)<.001f);
+            assert(fabsf(motion.z-origin.z-expected.z)<.001f);
+            auto tide=face.center({},3,2,30);
+            assert(fabsf(tide.y-origin.y-(face.waterLocked() ? 1.5f : 0))<.001f);
+            for (unsigned k=begin;k<face.end;k+=6) {
+                auto p=vertices.data()+k;
+                assert(p[0].u>=0 && p[0].u<p[5].u && p[5].u<=16384);
+                assert(p[0].v>=0 && p[0].v<p[5].v && p[5].v<=16384);
+                unsigned last=((p[5].v/256-1)*64+p[5].u/256)*128;
+                assert(last<=page.bytes);
+                assert(p[0].r==32 && p[0].g==32 && p[0].b==32 && p[0].a==255);
+                assert(p[0].y-p[5].y==(p[5].v-p[0].v)/16);
+                assert(abs(p[0].x-p[5].x)+abs(p[0].z-p[5].z)==(p[5].u-p[0].u)/16);
+            }
+            begin=face.end;
+        }
+    }
+    std::fclose(f);
+    assert(levels==36 && images==63 && seas==2);
+}
+
 int main(int argc,char** argv) {
     assert(argc==2);
     checkCopies();
     static packed::SceneReader reader;
+    static quantum::Field quantumField;
     const uint8_t repeat[]={0x23,'A','B',2,0,0x10,'!'};
     uint8_t dst[10]{};
     assert(packed::decode(repeat,sizeof(repeat),dst,10));
@@ -61,6 +327,14 @@ int main(int argc,char** argv) {
     const uint8_t bad[]={0x1f,'A',0,0,255};
     assert(!packed::decode(bad,sizeof(bad),dst,10));
     auto root=std::string(argv[1])+"/";
+    checkVistas(root);
+    startup::Bundle data;
+    startup::Lights lamps{};
+    assert(data.open(std::fopen((root+"boot.bin").c_str(),"rb"),lamps));
+    assert(!lamps.lit(0,0) && lamps.lit(64,64));
+    auto* bundle=std::fopen((root+"perspective.bin").c_str(),"rb");
+    assert(bundle);
+    unsigned offset=8+LocationCount*sizeof(horizontal::Entry),exteriors=0;
     for (unsigned i=0;i<LocationCount;++i) {
         Room r;
         auto name=std::string(sceneFiles[i]);
@@ -71,22 +345,30 @@ int main(int argc,char** argv) {
         }
         auto& h=r.info;
         assert(h.location==i);
+        Room fast{};
+        assert(data.read(i,fast) && fast.meshOffset==r.meshOffset);
+        assert(!std::memcmp(&fast.info,&h,sizeof(h)));
+        assert(lamps.enabled[i]==(r.cmy() || h.liquid==Sewer));
+        checkShadows(r);
+        unsigned next=checkView(bundle,r,offset);
+        exteriors+=next!=offset;
+        offset=next;
         if (i==Tower) {
             assert(h.motions==4);
             for (unsigned j=0;j<h.motions;++j) {
                 const auto& m=r.motions[j];
-                assert(m.lift==2 && m.seconds==4);
+                assert(m.steps[0].lift==2 && m.steps[0].seconds==4);
                 r.movePlatforms(0);
                 assert(r.offsets[j+1]==0);
                 r.movePlatforms(m.offset);
                 assert(r.offsets[j+1]==0);
-                r.movePlatforms(m.offset+m.seconds);
-                assert(r.offsets[j+1]==m.lift);
+                r.movePlatforms(m.offset+m.steps[0].seconds);
+                assert(r.offsets[j+1]==m.steps[0].lift);
                 float foot=-1000, low=1000, high=-1000;
                 for (unsigned k=0;k<h.platforms;++k) {
                     const auto& p=r.platforms[k];
                     if (p.motion==j+1) {
-                        assert(p.y==p.base+m.lift);
+                        assert(p.y==p.base+m.steps[0].lift);
                         foot=fmaxf(foot,p.base);
                     }
                 }
@@ -100,7 +382,7 @@ int main(int argc,char** argv) {
                 // Grassy triles alone reach the top but not the carved
                 // stone two units below it. Catch a lost AttachedGroup.
                 assert(foot>0 && low<=foot-1.95f && high>=foot);
-                r.movePlatforms(m.offset+2*m.seconds);
+                r.movePlatforms(m.offset+2*m.steps[0].seconds);
                 assert(r.offsets[j+1]==0);
             }
         }
@@ -111,17 +393,91 @@ int main(int argc,char** argv) {
         {
             f=reader.open((root+name+".bin").c_str());
             std::vector<Vertex> another(vertices.size());
-            std::vector<uint16_t> checks(indices.size());
-            assert(f && packed::mesh(f,r,another.data(),checks.data()));
+            std::vector<uint16_t> checks(packed::indexCount(r));
+            assert(f && packed::mesh(f,r,another.data(),checks.data(),true));
             std::fclose(f);
-            assert(!memcmp(vertices.data(),another.data(),vertices.size()*sizeof(Vertex)));
-            assert(indices==checks);
+            if (!vertices.empty())
+                assert(!memcmp(vertices.data(),another.data(),vertices.size()*sizeof(Vertex)));
+            for (unsigned k=0;k<indices.size();++k) {
+                unsigned j=packed::offset(r.quadIndices,k);
+                assert(j<checks.size() && indices[k]==checks[j]);
+            }
+            if (h.location==Elders) {
+                unsigned props=0,shards=0;
+                for (unsigned j=0;j<h.batches;++j) {
+                    const auto& b=r.batches[j];
+                    if (b.object==GoldMesh || b.object==CubeMesh) {
+                        auto first=packed::offset(r.quadIndices,b.start);
+                        assert(b.start>=r.quadIndices && first+b.count<=checks.size());
+                        assert(b.count>0 && b.count%3==0);
+                        auto* v=another.data()+b.page*PageSize;
+                        auto* list=checks.data()+first;
+                        PropFaces::shardSlots(v,list,b.count);
+                        // Adjacent faces must have distinct vertices. A
+                        // shared seam would overwrite the preceding slot.
+                        unsigned seen=0;
+                        for (unsigned k=0;k<b.count;k+=3) {
+                            unsigned face=PropFaces::direction(v,list+k);
+                            for (unsigned l=0;l<3;++l) assert(v[list[k+l]].r==face);
+                            seen|=1u<<face;
+                        }
+                        assert(seen==63);
+                        shards|=b.object==GoldMesh ? 1 : 2;
+                        continue;
+                    }
+                    if (b.object!=HatMesh && b.object!=Hexahedron) continue;
+                    assert(b.start>=r.quadIndices);
+                    auto* list=checks.data()+packed::offset(r.quadIndices,b.start);
+                    const auto* v=vertices.data()+b.page*PageSize;
+                    PropFaces faces;
+                    faces.group(v,list,b.count);
+                    for (unsigned side=0;side<6;++side) {
+                        assert(faces.start[side]<faces.start[side+1]);
+                        for (unsigned k=faces.start[side];k<faces.start[side+1];k+=3)
+                            assert(PropFaces::direction(v,list+k)==side);
+                    }
+                    std::vector<uint16_t> flat(indices.begin()+b.start,indices.begin()+b.start+b.count);
+                    std::sort(flat.begin(),flat.end());
+                    std::sort(list,list+b.count);
+                    assert(std::equal(flat.begin(),flat.end(),list));
+                    ++props;
+                }
+                assert(props==2 && shards==3);
+            }
         }
+        bool endOfSurfaces=false;
         for (unsigned j=0;j<h.batches;++j) {
             const auto& b=r.batches[j];
+            // The directional TEV state ends before the first prop.
+            if (b.object>=Dynamic || b.start>=r.quadIndices) endOfSurfaces=true;
+            else assert(!endOfSurfaces);
+            if (b.object==Static && b.start<r.quadIndices) {
+                // The runtime clipper relies on corners 0 and 2 enclosing
+                // the whole rectangle, including planes with a depth bias.
+                for (unsigned k=0;k<b.count;k+=6) {
+                    auto p=vertices.data()+(b.start+k)/6*4;
+                    assert(p[0].x==p[3].x && p[0].z==p[3].z && p[0].y==p[1].y);
+                    assert(p[2].x==p[1].x && p[2].z==p[1].z && p[2].y==p[3].y);
+                    assert(p[0].z==p[2].z || p[0].x==p[2].x);
+                }
+            }
+            if (j && b.start!=r.quadIndices && visibility::contiguous(r.batches[j-1],b)) {
+                const auto& prev=r.batches[j-1];
+                assert(packed::offset(r.quadIndices,prev.start)+prev.count==packed::offset(r.quadIndices,b.start));
+            }
             for (unsigned k=b.start;k<b.start+b.count;++k) {
                 unsigned v=b.page*PageSize+indices[k];
                 assert(indices[k]<PageSize && v<h.vertices && vertices[v].w==64);
+                if ((b.object==Static && b.start<r.quadIndices) || b.object>=Dynamic ||
+                    (b.object>=Moving && b.object<GoldMesh) ||
+                    (b.object && b.object<=h.portals && r.doors[b.object-1].gate())) {
+                    // CPU rejection is safe only when the box contains the
+                    // quantized geometry that the GPU actually consumes.
+                    auto p=vertices[v];
+                    assert(p.x>=b.low.x*64-1 && p.x<=b.high.x*64+1);
+                    assert(p.y>=b.low.y*64-1 && p.y<=b.high.y*64+1);
+                    assert(p.z>=b.low.z*64-1 && p.z<=b.high.z*64+1);
+                }
             }
         }
         unsigned chests=0;
@@ -152,6 +508,10 @@ int main(int argc,char** argv) {
             sky.resize(512*512*4);
             assert(packed::read(f,sky.data(),sky.size()));
         }
+        if (i==AreaQuantum) {
+            assert(quantumField.read(f));
+            verifyQuantum(quantumField);
+        }
         assert(fgetc(f)==EOF && !ferror(f));
         std::fclose(f);
         {
@@ -162,11 +522,16 @@ int main(int argc,char** argv) {
                 check.resize(sky.size());
                 assert(packed::read(f,check.data(),check.size()) && check==sky);
             }
+            if (i==AreaQuantum) assert(quantumField.read(f));
             assert(fgetc(f)==EOF && !ferror(f));
             std::fclose(f);
         }
-        std::printf("%s %u %u %u %u\n",name.c_str(),unsigned(crc32(vertices.data(),vertices.size()*16)),
-                    unsigned(crc32(indices.data(),indices.size()*2)),unsigned(crc32(pixels.data(),pixels.size())),
-                    unsigned(crc32(sky.data(),sky.size())));
+        std::printf("%s %u %u %u %u\n",name.c_str(),unsigned(referenceCrc32(vertices.data(),vertices.size()*16)),
+                    unsigned(referenceCrc32(indices.data(),indices.size()*2)),unsigned(referenceCrc32(pixels.data(),pixels.size())),
+                    unsigned(referenceCrc32(sky.data(),sky.size())));
     }
+    horizontal::Entry missing{};
+    assert(!horizontal::locate(bundle,LocationCount,missing));
+    assert(exteriors==109 && std::fseek(bundle,0,SEEK_END)==0 && std::ftell(bundle)==long(offset));
+    std::fclose(bundle);
 }

@@ -9,17 +9,26 @@ static bool readFont(FILE* f, unsigned& count, Glyph* glyphs, unsigned limit) {
         fread(glyphs,sizeof(Glyph),count,f)!=count) return false;
     for (unsigned i=0; i<count; ++i) {
         const auto& g=glyphs[i];
-        if (g.width>16 || g.height>18 || (i && g.code<=glyphs[i-1].code)) return false;
+        if (g.width>32 || g.height>18 || (i && g.code<=glyphs[i-1].code)) return false;
     }
     return true;
 }
 
 bool Panel::read(FILE* f) {
     char magic[4];
-    if (!f || fread(magic,1,4,f)!=4 || memcmp(magic,"FUI3",4) ||
+    if (!f || fread(magic,1,4,f)!=4 || memcmp(magic,"FUI5",4) ||
         !readFont(f,count,glyphs,256) || !readFont(f,zuCount,zuGlyphs,128) ||
         fread(strings,1,sizeof(strings),f)!=sizeof(strings)) return false;
     for (auto& s:strings) if (!s[0] || s[159]) return false;
+    // Older FUI5 imports spell out TOUCH in this tutorial. Keep the
+    // translation and line breaks while substituting the B button glyph.
+    auto& hint=strings[unsigned(Label::FPVIEW_INSTRUCTIONS)];
+    for (unsigned i=0;i+5<160 && hint[i];++i) {
+        if (memcmp(hint+i,u"TOUCH",5*sizeof(char16_t))) continue;
+        hint[i]=0xe001;
+        memmove(hint+i+1,hint+i+5,(160-i-5)*sizeof(char16_t));
+        break;
+    }
     for (auto& pic:pictures) {
         if (fread(&pic.w,2,1,f)!=1 || fread(&pic.h,2,1,f)!=1 ||
             !pic.w || pic.w>512 || !pic.h || pic.h>256 ||
@@ -155,6 +164,34 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters) const {
         c.label(192,5,assist,0x80ff80);
         return {172,204};
     }
+    if (p.below()) {
+        // The hexahedron speaks in vertical Zu columns. Keep one authored
+        // line per column, rotating the two-pixel strokes with the text.
+        c.clear(192);
+        int w=16+8*int(p.topLines),h=40;
+        for (unsigned i=0;i<p.topLines;++i) {
+            int height=16+(c.width(p.upper[i])+1)/2;
+            if (height>h) h=height;
+        }
+        c.rect(3,0,w-6,h,0);
+        c.rect(1,1,w-2,h-2,0);
+        c.rect(0,3,w,h-6,0);
+        for (unsigned i=0;i<p.topLines;++i) {
+            int pen=0;
+            int x=w-9-8*int(i);
+            for (const auto* ch=p.upper[i];*ch;++ch) {
+                const auto* g=find(*ch,true);
+                if (!g) continue;
+                for (int j=0;j<g->height;j+=2)
+                    for (int k=0;k<g->width;k+=2)
+                        if (g->rows[j]&(1u<<k))
+                            c.pixel(x-(g->top-1+j)/2,8+(pen+g->left+k)/2,0xffffff);
+                pen+=g->advance;
+            }
+        }
+        c.image(Art::Prompt,448,0,16,16);
+        return {w,h};
+    }
     c.clear(128);
     constexpr int pad=12;
     int step=p.zu() ? 14 : 18;
@@ -164,14 +201,14 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters) const {
         if (width>w) w=width;
     }
     w=(w+1)&~1;
-    const int top=p.below() ? 8 : 0;
+    constexpr int top=0;
     c.rect(16,top,w-32,h,0);
     c.rect(0,top+16,w,h-32,0);
     c.image(Art::NW,0,top,16,16);
     c.image(Art::NE,w-16,top,16,16);
     c.image(Art::SW,0,top+h-16,16,16);
     c.image(Art::SE,w-16,top+h-16,16,16);
-    c.image(Art::Tail,w/2-6,p.below()?0:h,8,8,p.below());
+    c.image(Art::Tail,w/2-6,h,8,8);
     for (unsigned i=0;i<p.topLines;++i) {
         const auto* line=p.upper[i];
         c.label((w-c.width(line))/2,top+(p.zu() ? 8 : 11)+step*i,line,0xffffff);

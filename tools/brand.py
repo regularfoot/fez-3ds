@@ -60,9 +60,9 @@ def icon(size):
             chunk(b"IDAT", zlib.compress(scan, 9)) + chunk(b"IEND", b""))
 
 
-def banner():
+def banner(*, home=False):
     """Export the title pose from the port's geometry without any game files."""
-    source = (ROOT / "source/logos.inc").read_text(encoding="utf-8")
+    source = (ROOT / "source/title_mesh.hpp").read_text(encoding="utf-8")
     def table(name):
         body = source.split("int "+name+"[]", 1)[1].split(";", 1)[0]
         return [tuple(map(int, row.split(","))) for row in re.findall(r"\{([0-9,]+)\}", body)]
@@ -90,6 +90,17 @@ def banner():
         wire(project(*p,0),project(*p,1))
     for z in (0,1):
         wire(project(*edges[22],z),project(*edges[28],z))
+
+    if home:
+        # HOME shows its theme through the background and the fine edges.
+        return "\n".join([
+            '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="128" viewBox="-12 14 424 212">',
+            '  <defs><mask id="cut" maskUnits="userSpaceOnUse" x="-12" y="14" width="424" height="212">',
+            '    <rect x="-12" y="14" width="424" height="212" fill="white"/>',
+            '    <path fill="none" stroke="black" stroke-width="1" d="'+"".join(lines)+'"/>',
+            '  </mask></defs>',
+            '  <path fill="black" stroke="black" stroke-width=".08" mask="url(#cut)" d="'+"".join(faces)+'"/>',
+            '</svg>', ''])
 
     for face, ch in enumerate("3DS"):
         def point(i, j):

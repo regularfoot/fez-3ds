@@ -70,6 +70,41 @@ static void walk(float x) {
     assert(std::fabs(actual-x)<.16f && p.speed==0);
 }
 
+// Minimum red values in the original framebuffer at 17 ms fixed steps.
+// Keep the peak tick and the crossover between BeamGrow and HatFall.
+static void checkRitualFades() {
+    auto act=game.act;
+    float time=game.actTime;
+    auto sample=[](Act phase,int tick,int minimum) {
+        game.act=phase;
+        game.actTime=Tick*tick;
+        float white=game.flash();
+        assert(white>=0 && white<=1);
+        assert(std::abs(int(white*255)-minimum)<=1);
+    };
+    sample(Act::BeamGrow,177,0);
+    sample(Act::BeamGrow,195,28);
+    sample(Act::BeamGrow,203,166);
+    sample(Act::BeamGrow,205,237);
+    sample(Act::BeamGrow,206,255);
+    sample(Act::BeamGrow,207,251);
+    sample(Act::BeamGrow,315,39);
+    sample(Act::HatFall,0,13);
+    sample(Act::HatFall,12,8);
+    sample(Act::HatFall,48,1);
+    sample(Act::HatFall,56,0);
+    const int burst[]={164,98,52,24,8,1,0,0};
+    for (int i=0;i<8;++i) sample(Act::Burst,i,burst[i]);
+    sample(Act::Shatter,1,254);
+    sample(Act::Shatter,12,248);
+    sample(Act::Shatter,30,166);
+    sample(Act::Shatter,41,34);
+    sample(Act::Shatter,43,2);
+    sample(Act::Shatter,44,0);
+    game.act=act;
+    game.actTime=time;
+}
+
 static void checkStory() {
     game.reset();
     assert(game.location==Village);
@@ -167,7 +202,28 @@ static void checkStory() {
         assert(beam.age>0 && beam.length>=2 && beam.length<=128);
         assert(beam.half==.05f || beam.half==.25f);
     }
-    wait(Act::Shatter,15);
+    using Faults=Ceremony::Faults;
+    assert(Faults::countAt(0)==2 && Faults::countAt(3.587f)==2);
+    assert(Faults::countAt(7.922f)==5 && Faults::countAt(10)==31);
+    assert(Faults::countAt(13)==402 && Faults::countAt(15)==402);
+    assert(game.ritual.faults.active==2);
+    advance(60);
+    assert(!game.ritual.streakCount && game.ritual.faults.active==2);
+    advance(720);
+    auto frozen=game.ritual.faults;
+    assert(frozen.hold && frozen.active>0 && frozen.active<=Faults::Capacity);
+    float angle=game.drawAngle();
+    advance(60);
+    assert(game.ritual.faults.steps==frozen.steps && game.ritual.faults.seed==frozen.seed);
+    assert(game.drawAngle()==angle && game.ritual.spinSteps>frozen.steps);
+    for (unsigned i=0;i<frozen.active;++i) {
+        const auto& b=frozen.blocks[i];
+        assert(b.x>=-8 && b.x<=54 && b.y>=-8 && b.y<=30);
+        assert(b.width && b.height && b.width<=4 && b.height<=4);
+        assert(b.width<=2 || b.height<=2);
+        assert(b.u<32 && b.v<32);
+    }
+    wait(Act::Shatter,15-840*Tick);
     assert(game.ritual.spinSteps>850 && game.ritual.spread>5);
     assert(game.act==Act::Restart);
 
@@ -227,7 +283,7 @@ static void checkTurns() {
     advance(28);
     assert(game.room().side==2);
     walk(-31.5f);
-    advance(30,up);
+    advance(73,up);
     assert(p.climbing>=0 && p.pos.y>23);
     auto grip=p.pos;
     int wall=p.climbing;
@@ -258,8 +314,62 @@ static void checkTurns() {
 
 
 
+static void checkCornerAnchor() {
+    unsigned cases=0;
+    for (unsigned level:{Village,World,Nature}) {
+        game.location=level;
+        game.reset();
+        auto& r=game.room();
+        for (unsigned side=0;side<4;++side) {
+            auto plane=r.supports(side);
+            if (!plane.size) continue;
+            const Platform* tile=nullptr;
+            for (const auto& t:plane)
+                if (t.solid() && t.hi-t.lo>=1 && t.halfDepth()>0) { tile=&t; break; }
+            assert(tile);
+            for (int edge:{-1,1,0}) for (unsigned flip:{0u,2u}) {
+                r.side=side;
+                p=Player{};
+                float x=edge<0 ? tile->lo : edge>0 ? tile->hi : (tile->lo+tile->hi)*.5f;
+                p.hold(r,*tile,x,edge);
+                // A straight grip becomes a corner after a quarter turn.
+                r.side=(side+flip+(edge ? 0 : 1))&3;
+                p.rotateGrip(r);
+                assert(p.clip==Corner);
+                float lip=r.across(Room::unproject(side,x,tile->y,edge ? tile->depth : tile->front()));
+                const Vec3 landing=p.hoistTo;
+                auto contact=[&] {
+                    auto base=game.hero();
+                    auto& frame=r.frame(p.clip,p.frameIndex);
+                    // The contact column is 11 in the grab and 8 in the pull.
+                    float column=p.clip==Corner ? 11 : 8;
+                    float hand=r.across(base)+(p.left ? -1 : 1)*(column-.5f*frame.w)/16;
+                    assert(fabsf(hand-lip)<.0001f && fabsf(base.y+9.f/16-tile->y)<.0001f);
+                };
+                for (int i=0;i<42;++i) {
+                    contact();
+                    assert(p.ledgeStep(r,{},Tick));
+                }
+                assert(p.ledgeStep(r,up,Tick) && p.clip==PullCorner);
+                unsigned frames=0;
+                for (int i=0;p.pulling() && i<80;++i) {
+                    contact();
+                    frames|=1u<<p.frameIndex;
+                    assert(p.ledgeStep(r,{},Tick));
+                }
+                assert(frames==255 && p.grounded && p.clip==Idle);
+                assert(p.pos.x==landing.x && p.pos.y==landing.y && p.pos.z==landing.z);
+                ++cases;
+            }
+        }
+    }
+    assert(cases>=18);
+    std::printf("OK: %u corner grips, both facings, rotated ledges and all eight pull frames\n",cases);
+}
+
 int main(int argc, char** argv) {
     assert(argc==2);
+    checkRitualFades();
     assert(gomez.load(argv[1]));
     char name[512];
     for (unsigned i=0; i<LocationCount; ++i) {
@@ -301,7 +411,7 @@ int main(int argc, char** argv) {
         held.jumpHeld=true;
         advance(18,held);
         advance(9);
-        assert(p.pos.y>22.8f && p.pos.y<23 && !p.grounded);
+        assert(p.pos.y>22.7f && p.pos.y<22.8f && !p.grounded);
         advance(55);
         assert(p.grounded && p.pos.y==20);
         walk(13.5f);
@@ -322,14 +432,14 @@ int main(int argc, char** argv) {
     rising(87);
     assert(p.pos.y==24);
     walk(25.94f);
-    advance(38,up);
+    advance(100,up);
     assert(p.climbing>=0 && p.pos.y>25.f && p.pos.y<27.5f);
-    advance(49,up);
+    advance(130,up);
     assert(p.grounded && p.pos.y==28);
     walk(20.5f);
-    advance(50,up);
-    assert(p.climbing>=0 && p.pos.y>30);
-    advance(64,up);
+    advance(120,up);
+    assert(p.climbing>=0 && p.pos.y>30 && p.pos.y<31);
+    advance(155,up);
     assert(p.climbing>=0 && p.pos.y==33.25f && p.clip==Climb);
     // Holding up over an unsupported vine end must not release and regrab.
     unsigned grip=p.frameIndex;
@@ -370,4 +480,5 @@ int main(int argc, char** argv) {
     std::puts("OK: ledge pull-up and recovery from falling off the island");
     checkStory();
     checkTurns();
+    checkCornerAnchor();
 }

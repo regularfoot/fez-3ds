@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FEZ³DS · Масштаб и экраны</title>
+<style>
+:root{color-scheme:dark;--bg:#100f1c;--panel:#1a192a;--line:#39374e;--muted:#bcb7d4;--gold:#ffdb73;--blue:#bbb4ff;--pad:clamp(14px,2.4vw,36px);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#faf9ff;font-variant-numeric:tabular-nums}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:14px;padding:15px var(--pad);border-bottom:1px solid var(--line);background:#161523}
+.brand{font-size:27px;font-weight:900;letter-spacing:-.08em;line-height:1}.brand sup{font-size:14px;color:var(--gold);letter-spacing:-.04em}
+a{margin-left:auto;color:var(--blue)}main{max-width:1480px;margin:auto;padding:20px var(--pad) 50px}
+label,small,p,figcaption{color:var(--muted)}
+h1,h2{letter-spacing:-.025em;margin:.2em 0;line-height:1.2}
+h1{font-size:clamp(25px,3vw,34px)}h2{font-size:22px}
+p{margin:7px 0 16px;max-width:96ch}strong{color:#faf9ff}
+label{display:flex;align-items:center;gap:10px}
+.row,figcaption{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+figcaption{min-height:44px;justify-content:space-between;font-size:14px}
+figcaption select{font-weight:600;min-height:36px;padding:6px 12px}
+select,button{font:inherit;border:1px solid var(--line);padding:8px 13px;background:var(--panel);color:#fff;border-radius:7px;min-height:40px;cursor:pointer}
+button:hover,select:hover{border-color:var(--muted)}
+select:disabled{opacity:.55;cursor:default}
+button[aria-pressed=true]{color:#11101c;background:var(--gold);border-color:var(--gold);font-weight:650}
+#scale{gap:4px;padding:4px;border-radius:10px;background:var(--panel);margin-left:auto}
+#scale button{border:0;min-width:69px}
+#scale button:focus-visible,select:focus-visible{outline:2px solid #fff;outline-offset:3px}
+#panes,.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+#panes{margin:12px 0}
+#panes figcaption{padding-bottom:6px}
+figure{margin:0;min-width:0}
+img{display:block;width:100%;height:auto;image-rendering:pixelated;background:#000;outline:1px solid #3c3b4e}
+#caption{border-left:3px solid var(--gold);padding-left:12px;min-height:1.5em;margin-top:12px}
+section{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
+.pair{max-width:818px}
+.lower{max-width:658px}
+#where{font-size:13px;font-weight:600;color:var(--gold);letter-spacing:.08em}
+[hidden]{display:none!important}
+@media(min-width:950px){.samples{display:grid;grid-template-columns:1.25fr 1fr;gap:32px}.samples p{min-height:3em}}
+@media(max-width:1110px){#scale{margin:0}.row{gap:8px}}
+@media(max-width:740px){#panes,.pair{grid-template-columns:1fr;gap:8px}#scale{width:100%;flex-wrap:nowrap}#scale button{min-width:0;flex:1;padding:5px 1px}#where{margin-top:6px}label{width:100%;justify-content:space-between}label select{flex:1;max-width:66%}.lower{max-width:400px}.pair{max-width:460px}figcaption label{width:auto}figcaption label select{max-width:unset}#phase{min-width:0}header{font-size:14px}small{font-size:13px}}
+</style>
+<header><div class="brand">FEZ<sup>3DS</sup></div><a href="index.html">← Сравнение с Mac</a><!--CEREMONY--></header>
+<main>
+<div id="where">ВЕРХНИЙ ЭКРАН · AZAHAR · 400 × 240</div>
+<h1>Сколько мира видно на экране</h1>
+<p>Выберите локацию и сравните два масштаба. В игре откройте «Настройки игры» → «Масштаб мира». Стрелки меняют значение, <strong>B</strong> сохраняет его.</p>
+<div class="row">
+<label>Локация <select id="scene">
+<option value="3">Деревня</option><option value="19">Лес</option><option value="22">Промышленный город</option>
+<option value="38">Цветная пещера</option><option value="95">Канализация</option><option value="2">Дом Гомеса</option>
+</select></label>
+<label>Момент <select id="phase"><option value="14">На месте</option><option value="52">В очках</option><option value="94">После очков</option><option value="113">Поворот</option><option value="141">После поворота</option></select></label>
+<label id="eyeLabel">Экран <select id="eye"><option value="0">2D</option><option value="1">Левый глаз</option><option value="2">Правый глаз</option></select></label>
+<div id="scale" class="row" role="group" aria-label="Второй масштаб"></div>
+</div>
+<div id="panes">
+<figure><figcaption><label>Для сравнения <select id="first"></select></label><small id="lp"></small></figcaption><img id="left" width="400" height="240" alt="Масштаб для сравнения"></figure>
+<figure><figcaption><strong id="zoom"></strong><small id="rp"></small></figcaption><img id="right" width="400" height="240" alt="Выбранный масштаб"></figure>
+</div>
+<p id="caption" aria-live="polite"></p>
+<div class="samples">
+<section><h2>Настройки и загрузка</h2><p>Меню показывает выбранный справа масштаб. При запуске полоска заполняется по мере чтения и подготовки данных.</p>
+<div class="pair"><figure><figcaption><strong id="choice"></strong></figcaption><img id="menu" width="400" height="240" alt="Настройки масштаба"></figure>
+<figure><figcaption><strong>Загрузка</strong><select id="progress" aria-label="Этап загрузки"><option>0%</option><option selected>46%</option><option>100%</option></select></figcaption><img id="boot" width="400" height="240" alt="Загрузка игры"></figure></div>
+</section>
+<section><h2>Нижний экран</h2><p>Счётчики остаются у левого края. Когда появится карта, она займёт свободную часть экрана.</p>
+<div class="pair lower"><figure><figcaption><strong>До получения карты</strong></figcaption><img id="before" width="320" height="240" alt="Счётчики слева"></figure>
+<figure><figcaption><strong>С картой</strong></figcaption><img id="after" width="320" height="240" alt="Счётчики рядом с картой"></figure></div>
+</section>
+</div>
+<section><small>Игровые кадры записаны в эмуляторе. Интерфейс отрисован из тех же данных в тесте на Mac. Размер изображения в браузере зависит от окна. На 3DS и 3DS XL при одинаковом масштабе видна одна и та же часть мира.</small></section>
+</main>
+<script>
+'use strict'
+const {ui,pics}=/*IMAGES*/, $=s=>document.getElementById(s)
+const tag=k=>String(k/4).replace('.',',')+'×'
+let second=6
+for(let k=4;k<=8;k++){
+ const b=document.createElement('button')
+ b.textContent=tag(k)
+ b.onclick=()=>{second=k;draw()}
+ $('scale').append(b)
+ $('first').add(new Option(tag(k),String(k)))
+}
+$('eyeLabel').hidden=pics['3-4-14'].length===1
+$('before').src=ui['fez-before-map']
+$('after').src=ui['fez-region']
+function draw(){
+ const scene=$('scene').value,home=scene==='2',phase=home?'14':$('phase').value
+ const first=Number($('first').value),eye=$('eye').value
+ $('phase').disabled=home
+ if(home)$('phase').value='14'
+ Array.from($('scale').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(second===4+i)))
+ const pixels=k=>phase==='52'?'от первого лица':phase==='113'?'в повороте':(home?32:4*k)+' пикс. на блок'
+ $('lp').textContent=pixels(first)
+ $('rp').textContent=pixels(second)
+ $('zoom').textContent='Выбрано '+tag(second)
+ $('choice').textContent='Масштаб '+tag(second)
+ $('left').src=pics[[scene,first,phase].join('-')][eye]
+ $('right').src=pics[[scene,second,phase].join('-')][eye]
+ $('menu').src=ui['scale-'+second]
+ $('boot').src=ui['boot-'+parseInt($('progress').value,10)]
+ $('caption').textContent=home?'В комнате кадрирование сохраняется при всех значениях масштаба.':
+   phase==='52'?'В очках включается отдельная камера. Выйдите из очков, чтобы снова увидеть выбранный масштаб.':
+   first===second?'Оба кадра показаны в одном масштабе.':
+   (scene==='38'||scene==='95')?'Посмотрите, как меняется размер светового пятна вокруг Гомеса по отношению к блокам.':
+   phase==='113'?'Обе камеры находятся в одной и той же фазе поворота.':
+   'При 1× и 2× на один пиксель текстуры приходится целое число пикселей экрана. По умолчанию выбран масштаб 1,5×.'
+}
+for(const s of document.querySelectorAll('select'))s.addEventListener('change',draw)
+draw()
+</script>
+</html>

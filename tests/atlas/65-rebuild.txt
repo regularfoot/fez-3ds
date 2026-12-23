@@ -1,0 +1,216 @@
+pad 21
+pad 1 A
+pad 40
+pad 1 A
+pad 65
+pad 1 A
+pad 128
+mark temple-logo
+pad 1 A
+pad 387
+mark temple-stars
+pad 365
+mark temple-zoom
+pad 514
+screen 0
+idle
+falls 0
+mark love-home
+press 16:28
+check d0
+door world
+falls 0
+mark heart-return
+press 256:27 16:120 512:27 16:48 64:16 128:108 64:22 16:39 32:29
+check d9
+door tower
+falls 0
+mark home-tower
+pad 1
+face 2
+walk -26.5
+pad 90 u
+face 3
+reach 19.5
+jump 21
+at tower 3 36
+walk 27
+face 1
+jump -25
+at tower 1 38
+walk -24.21
+jump -21
+at tower 1 40
+walk -20.21
+jump -17
+face 2
+walk -27.18
+jump -24
+walk -23.18
+jump -20
+at tower 2 46
+face 3
+walk 17.85
+jump 21
+walk 21.85
+jump 25
+at tower 3 50
+face 0
+walk 20.85
+jump 24
+walk 24.85
+jump 28
+at tower 0 54
+pad 15 r
+jump 33
+mark return-ferry
+pad 510
+jump
+pad 205
+pad 14 r
+jump 37
+jump
+face 3
+jump 10
+jump
+face 0
+jump 10
+jump
+face 3
+pad 95
+pad 16 l
+jump 27.5
+at tower 3 63
+face 0
+walk 24
+jump
+idle
+at tower 0 64
+door core
+falls 0
+mark return-core
+press 512:27 32:10 16:24 32:40
+check d5
+door zu_city
+falls 0
+mark return-zu
+press 32:10 33:20 0:60 256:27 33:20 512:27 256:27 0:60 16:10 512:27 32:10 16:24 33:20 256:27 32:30 17:20 512:27 16:15 64:16 0:25
+check d6
+falls 0
+mark return-roof
+press 32:96 256:27 32:10 256:27 16:24 256:27 32:24 256:27 16:18 256:27 32:13 256:27
+check d3
+falls 0
+door stargate
+falls 0
+mark second-rings
+pad 2530
+falls 0
+press 32:10 17:38 80:17 16:10 32:10 33:20 16:15 32:5 256:27 16:39 512:27 32:68 33:38 64:16 0:34 1:15 16:17 32:12
+check d1
+door pyramid
+falls 0
+mark second-last-world
+press 17:20 0:60 16:15 17:20 0:60 512:27 96:17 64:22 0:29
+check y 0 63 0 -1 1
+falls 0
+mark second-pyramid-63
+pad 43 A
+pad 45
+mark second-high-jump
+pad 115
+falls 0
+mark second-first-obelisk
+pad 129 lA
+mark second-pyramid-left
+pad 38 u
+mark second-pyramid-gold
+falls 0
+check y 0 68.5 0 -1 1
+pad 128 rA
+pad 43 u
+falls 0
+mark second-arch-slope
+check y 0 74 0 -1 1
+press 33:56 64:16 0:25
+check y 0 79 0 -1 1
+falls 0
+mark second-pyramid-79
+press 33:20 32:15 256:27 32:15 0:60 129:7
+check y 0 85 0 -1 1
+falls 0
+mark second-pyramid-85
+press 32:10 1:15 256:27 16:15 256:27 32:15 0:49
+check y 0 90 0 -1 1
+falls 0
+mark second-pyramid-90
+press 32:10 16:10 17:38 0:60 129:7
+check y 0 95 0 -1 1
+falls 0
+mark second-pyramid-95
+press 32:10 0:60 1:15 256:27 32:15 0:60 129:7
+check y 0 100 0 -1 1
+falls 0
+mark second-pyramid-100
+press 512:27 32:15 0:60 17:20 256:27 512:27 16:15 0:60 129:7
+check y 0 105 0 -1 1
+falls 0
+mark second-pyramid-105
+press 16:30 32:34 0:60 1:15 32:15 16:15 0:49
+check y 0 110 0 -1 1
+falls 0
+mark second-pyramid-110
+press 32:24 1:15 32:15 0:60 129:7
+check y 0 115 0 -1 1
+falls 0
+mark second-pyramid-115
+press 32:30 1:15 32:15 0:59
+check y 0 120 0 -1 1
+falls 0
+mark second-pyramid-120
+press 33:20 0:60 64:16 0:25
+check y 0 132 0 -1 1
+falls 0
+pad 1
+mark second-pyramid-132
+press 33:20 0:60 16:15 64:16 256:27 32:7
+check y 0 138 0 -1 1
+falls 0
+pad 1
+mark second-pyramid-138
+walk 6.3
+falls 0
+pad 110 rA
+pad 76
+falls 0
+mark second-first-step
+check y 0 142 0 -1 1
+pad 92 rA
+pad 105
+falls 0
+mark second-middle-step
+pad 65 u
+check y 0 148 0 -1 1
+pad 89 rA
+pad 120 u
+falls 0
+mark second-final-step
+check y 0 154 0 -1 1
+pad 41 A
+pad 140 u
+falls 0
+mark second-capstone
+check y 0 161 0 -1 1
+walk 25
+falls 0
+mark second-nexus
+align
+mark second-alignment
+pad 29 A
+pad 45
+check s
+falls 0
+mark second-zenith
+finish 64
+falls 0
+bag 256 0 32 9

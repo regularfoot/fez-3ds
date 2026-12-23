@@ -1,0 +1,75 @@
+pad 1 Y
+pad 82
+pad 1 R
+pad 42
+pad 1 R
+pad 73
+artifact 56 list
+mark love-inventory
+pad 1 A
+pad 30
+artifact 56 front
+mark love-letter
+pad 1 L
+pad 12
+pad 1 R
+pad 12
+pad 1 R
+pad 12
+pad 1 L
+pad 12
+pad 1 R
+pad 12
+pad 1 L
+pad 12
+pad 1 L
+pad 12
+pad 1 L
+pad 12
+heart letter
+mark love-letter-done
+pad 1 B
+pad 32
+pad 1 d
+pad 17
+artifact 55 list
+pad 1 A
+pad 32
+artifact 55 front
+mark love-number
+pad 1 R
+pad 9
+pad 1 R
+pad 9
+pad 1 R
+pad 9
+pad 1 L
+pad 9
+pad 1 R
+pad 9
+pad 1 R
+pad 9
+pad 1 L
+pad 9
+pad 1 L
+pad 9
+mark love-number-done
+heart crumble
+mark heart-crumble
+pad 30
+mark heart-burst-1
+pad 66
+mark heart-burst-2
+pad 100
+mark heart-burst-3
+heart shine
+mark heart-shine
+pad 70
+mark heart-rays
+pad 70
+mark heart-white
+heart reboot
+mark heart-reboot
+bag 256 0 32 9
+collection 3 4
+falls 0

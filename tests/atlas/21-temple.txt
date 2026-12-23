@@ -1,0 +1,257 @@
+press 129:10 32:24 129:10 512:27 16:10 512:27 16:6 128:18 129:10 32:15 256:27 16:10 512:27 16:34 32:32
+check d2
+door arch
+falls 0
+mark return-arch
+rifts on
+check d0
+door nature_hub
+falls 0
+mark arch-return-1
+check d2
+door arch
+falls 0
+mark arch-visit-1
+rifts on
+check d0
+door nature_hub
+falls 0
+mark arch-return-2
+check d2
+door arch
+falls 0
+mark arch-visit-2
+rifts on
+check d0
+door nature_hub
+falls 0
+mark arch-return-3
+check d2
+door arch
+falls 0
+mark arch-visit-3
+rifts off
+wall 2 closed
+face 1
+walk -15.5
+jump
+reach
+reach
+reach
+jump -14
+face 2
+walk -5
+reach -3
+walk -1.5
+face 0
+walk 6.5
+reach
+jump
+at arch 0 25
+mark arch-stone-path
+face 1
+walk -10.5
+jump -6
+jump
+walk -4.5
+reach
+pad 20 r
+face 2
+reach -19.5
+face 3
+jump 4.5
+pad 18 A
+face 2
+pad 30 lu
+pad 55 u
+face 3
+reach 4.5
+pad 20 d
+pad 254 r
+pad 1 Ad
+idle
+# On the return trip, step down towards the crate.
+reach
+pad 84 r
+pad 30 d
+falls 0
+at arch 3 30
+mark arch-platform-back
+press 1024:79
+check b1
+falls 0
+mark arch-box
+press 256:27 16:72 128:18 16:15 17:20 32:10
+check r0
+falls 0
+mark arch-plate
+pad 65
+falls 0
+holding 1
+wall 2 closed
+act 19
+pad 110
+mark arch-dot-out
+wall 2 closed
+act 17
+mark stone-gate-half
+plate 0 pressed
+read dot-arch
+act 19
+pad 45
+mark arch-dot-back
+act 0
+hinted
+pad 1 X
+pad 110
+holding -1
+wall 2 open
+mark stone-gate
+press 129:10 16:144 0:60 16:20
+check d2
+door weightswitch_temple
+falls 0
+mark temple-steps
+plate 0 raised
+press 256:27 16:24 17:38 256:27 96:17 32:24 17:20 0:60 32:24 256:27 33:20 0:60 32:24 33:38 64:16 0:34 32:10 0:24 16:7 0:180 32:10
+check p 7 25.8 44 0 1.25
+falls 0
+mark temple-floor
+face 3
+press 32:24 33:20 32:15 64:16 0:25
+check y 0 29 0 -1 1
+falls 0
+mark low-steps
+press 32:24 33:20 32:45 33:20 32:45 33:38 0:60 33:38 32:15 96:17 17:20 32:15 0:60 32:48 33:20 0:60 16:24 17:20 16:1
+check i1
+idle
+falls 0
+mark temple-bit
+press 256:27 17:20 32:15 0:120 17:20 0:60 512:27 64:22 0:34 1024:79
+check b1
+falls 0
+holding 1
+mark lift-stone
+press 256:27 32:48 16:10 32:24 33:20 0:60 32:82 33:38 32:63 33:20 0:60 32:14 1:15 32:13
+check r0
+falls 0
+mark temple-plate
+pad 60
+plate 0 pressed
+mark enter-temple
+pad 1 X
+pad 107
+holding -1
+mark temple-lift
+pad 174
+falls 0
+mark temple-rising
+pad 320
+falls 0
+plate 0 pressed
+mark temple-raised
+press 16:10 33:20 0:60 33:20 0:60 33:20 0:60 512:27 17:20 0:60 33:20 0:24
+check i0
+idle
+falls 0
+mark temple-high-bit
+bag 146 0 13 5
+press 256:27 16:24 129:10 0:60 32:23
+check d1
+door zu_switch
+falls 0
+mark switch-entry
+wall 1 closed
+plate 0 raised
+press 256:27 16:72 1024:79
+check b1
+holding 1
+falls 0
+mark switch-weight
+press 17:20 16:9 64:16 1:15 16:26 1:15 64:13
+check p 11.5 9 26.5 -1 .73
+holding 1
+falls 0
+mark switch-9
+press 256:27 1:15 16:9 80:17 17:20 64:10
+check p 13.5 10 14.5 -1 .73
+holding 1
+falls 0
+mark switch-10
+press 256:27 1:15 32:9 96:17 33:20 64:10
+check p 23.5 11 16.5 -1 .73
+holding 1
+falls 0
+mark switch-11
+press 256:27 16:13 17:20 16:10
+check p 21.5 12 24.5 -1 .73
+holding 1
+falls 0
+mark switch-12
+press 16:13 17:20 16:10
+check p 19.25 13 20.5 -1 .73
+holding 1
+falls 0
+mark switch-13
+press 16:24 17:20 32:10
+check r0
+falls 0
+holding 1
+mark switch-plate
+pad 62
+plate 0 pressed
+wall 1 closed
+mark switch-spin
+pad 45
+pad 1 X
+pad 105
+holding -1
+wall 1 closed
+mark switch-slide
+pad 166
+wall 1 open
+mark switch-clear
+press 129:10 16:4 129:10 0:60 32:9
+check d1
+door zu_switch_b
+falls 0
+mark last-vault
+press 16:10 17:38 16:15 64:22 0:34 33:38 32:15 1:15 0:264
+idle
+check i0
+falls 0
+bag 154 0 13 5
+mark cube-thirty-two
+press 129:10 32:6 129:10 16:23
+check d0
+door zu_switch
+falls 0
+plate 0 pressed
+wall 1 open
+mark switch-revisit
+press 256:27 16:10 256:27 16:34 0:24 32:36
+check d0
+door weightswitch_temple
+falls 0
+plate 0 pressed
+mark temple-revisit
+press 16:72
+check p 27.5 29 39.5 0 1.6
+falls 0
+mark temple-lip
+press 16:10 512:27 16:24 0:34
+check p 7 25.65 44 3 1.2
+falls 0
+mark temple-lower
+press 32:34 96:17 32:10 256:27 16:48 256:27 32:24 96:17 32:8
+check d0
+door arch
+falls 0
+mark arch-revisit
+plate 0 pressed
+wall 2 open
+press 256:27 16:72 0:60 32:28 256:27 32:10 0:60 512:27 32:13
+check d0
+door nature_hub
+falls 0
+mark nature-32

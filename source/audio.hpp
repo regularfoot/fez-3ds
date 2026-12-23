@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
+#include <math.h>
 
 namespace fez { struct Game; }
 namespace fez::audio {
@@ -12,9 +13,11 @@ enum class Sound : unsigned {
 #undef BGM
     Count
 };
-constexpr unsigned Rate=24000, Block=512, Effects=unsigned(Sound::Ambience),
+constexpr unsigned Rate=24000, BufferFrames=384, Block=512, Effects=unsigned(Sound::Ambience),
                    Total=unsigned(Sound::Count), Tracks=Total-Effects, Voices=10;
-constexpr unsigned MaxSamples=384, MaxPlans=384, MaxParts=32, StreamPages=24;
+constexpr unsigned Resident=8*1024*1024;
+static_assert(Resident%Block==0);
+constexpr unsigned MaxSamples=464, MaxPlans=384, MaxParts=32, StreamPages=24;
 struct ScoreCue {
     unsigned plan=0;
     float hour=12, elevation=0, music=0, ambience=0;
@@ -42,23 +45,30 @@ struct Sample {
     float gain;
     unsigned perBlock() const { return Block*2/channels-7; }
 };
+inline float attenuation(float dx,float dy) {
+    float square=dx*dx+dy*dy;
+    return square<=100 ? 1.f-.004f*square : 3.f/(sqrtf(square)-5.f);
+}
 struct Event { Sound sound; float level, pan; unsigned length, skip; };
 struct Mix {
     float stems[Tracks]{};
     ScoreCue score{};
     bool quietVoice=false;
+    int8_t forkPan=0; // Discrete left/right motor, in the FZM record's padding.
     unsigned count=0;
     Event events[12]{};
     void cue(Sound sound,float level=1,float pan=0,unsigned length=0,unsigned skip=0);
+    void volumes(float sound,float music);
+    unsigned enqueue(const Mix& frame);
 };
 struct Mixer;
 struct Listener {
     unsigned letterInk=0;
     int page=-1, climbing=-1, hanging=-1, direction=0;
-    unsigned act=0, clip=0, cel=~0u, phase=0, falls=0, footsteps=0, event=0;
+    unsigned act=0, clip=0, cel=~0u, phase=0, falls=0, footsteps=0;
     unsigned reward=0, menu=0, choice=0, mailSegment=0, scroll=0, chime=0;
     bool inserted=false;
-    unsigned screen=0,cue=0;
+    unsigned screen=0,cue=0,logoPulse=0;
     int zoom=2;
     float screenTime=0,actTime=0;
     float treasureVolume=1;
@@ -68,8 +78,8 @@ struct Listener {
     bool reboot=false;
     bool tail=false, preview=false;
     unsigned gateLights=0,gateFades=0;
-    unsigned warpPhase=0;
-    float path=0, climb=0, lastX=0, lastY=0, lastZ=0, freefall=0, chirp=6, orbit=0;
+    unsigned warpPhase=0,worldSequence=0;
+    float path=0, climb=0, lastX=0, lastY=0, lastZ=0, orbit=0;
     bool ground=true, fez=false, active=false, left=false;
     void update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,float dt);
 };
@@ -80,6 +90,7 @@ struct Decoder {
 struct Lane {
     Decoder decoder;
     unsigned pos=0, end=0, sound=0;
+    unsigned rate=65536,fraction=0;
     int left=0, right=0;
     bool voice=false;
 };
@@ -91,6 +102,7 @@ struct Mixer {
     Sample sample[MaxSamples]{};
     FILE* file=nullptr;
     uint8_t* fx=nullptr;
+    unsigned fxOffset[Effects]{}, fxBytes=0, fxCount=0;
     Lane lanes[Voices+MaxSamples-Effects]{};
     Stream cache[StreamPages]{};
     unsigned cacheClock=0;
@@ -106,13 +118,14 @@ struct Mixer {
     bool loadScore(unsigned bytes);
     void updateScore(const ScoreCue& cue,unsigned frames);
     unsigned randomValue();
-    bool open(const char* path);
+    bool open(const char* path,unsigned budget=Resident);
     void close();
     void play(const Event& e);
     bool fetch(Lane& lane);
     void render(const Mix& msg,int16_t* output,unsigned frames);
 };
 bool start(bool probe);
+void syncCrystals(Game& game);
 void update(const Game& g,float inspect,float dt);
 void stop();
 } // namespace fez::audio

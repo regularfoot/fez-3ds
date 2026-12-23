@@ -1,4 +1,5 @@
 #pragma once
+#include <stdio.h>
 
 #define FEZ_SAVE_DIRECTORY "sdmc:/3ds/fez"
 #define FEZ_DATA_DIRECTORY FEZ_SAVE_DIRECTORY "/data"
@@ -9,6 +10,15 @@ struct Result {
     Status status;
     char name[48];
 };
-Result inspect(const char* root);
+using Progress = void(*)(unsigned done,unsigned total);
+Result inspect(const char* root,Progress progress=nullptr);
+bool bundled();
+unsigned scanned();
 void instructions(const Result& result);
+void beginLoading(bool visible);
+void loading(unsigned percent);
+void checked(unsigned done,unsigned total);
+#ifdef FEZ_DIAGNOSTICS
+void timing(FILE* output);
+#endif
 } // namespace fez::storage

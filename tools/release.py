@@ -11,14 +11,14 @@ from check_package import verify
 
 def main():
     verify(BUILD)
-    out = ROOT / "dist"
-    out.mkdir(exist_ok=True)
+    out = ROOT / "dist" / VERSION if VERSION.endswith("-dev") else ROOT / "dist"
+    out.mkdir(parents=True, exist_ok=True)
     name = f"fez-3ds-v{VERSION}.zip"
     entries = {
         "3ds/fez/fez.3dsx": (BUILD / "fez.3dsx").read_bytes(),
         "import.pyz": (BUILD / "import.pyz").read_bytes(),
     }
-    for path in ("README.md", "README.ru.md", "CHANGELOG.md", "NOTICE.md", "docs/fez-3ds.svg"):
+    for path in ("README.md", "README.ru.md", "CHANGELOG.md", "NOTICE.md", "docs/fez-3ds.svg", "docs/testing.md"):
         entries[path] = (ROOT / path).read_bytes()
     target = out / name
     temp = target.with_suffix(".zip.tmp")

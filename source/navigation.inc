@@ -5,25 +5,42 @@ struct NavResources {
     Vertex* vertices=nullptr;
     u16* indices=nullptr;
     u16* starIndices=nullptr;
-    Sequence parts[5]{};
-    NavTile tiles[13]{};
+    Sequence parts[12]{};
+    NavTile tiles[15]{};
     Vertex* lines=nullptr;
     C3D_BufInfo buffers{},mapBuffers{};
     // At most six faces, twelve edges, three link segments and seven
     // billboards for each map node. Both eyes use the same positions.
     static constexpr unsigned capacity=160*(6+12+3+7)*6;
-    static_assert(StarField::MaxQuads*4<=capacity);
+    // The PICA reads these streams when the command list is submitted.
+    // A shard pickup and black holes can share a frame. Keep
+    // disjoint ranges until the GPU has consumed both eyes.
+    static constexpr unsigned riftStart=6912;
+    static_assert(StarField::MaxQuads*4<=capacity && riftStart%4==0);
+    static_assert(riftStart+4096<=StarField::MaxQuads*4);
     bool holdsStars=false;
-    void uploadLines(unsigned count,bool stars=false) {
-        if (count) GSPGPU_FlushDataCache(lines,count*sizeof(Vertex));
+    void uploadLines(unsigned count,bool stars=false,unsigned first=0) {
+        if (count) GSPGPU_FlushDataCache(lines+first,count*sizeof(Vertex));
         holdsStars=stars;
     }
-    C3D_Tex atlas{};
+    static constexpr unsigned rainStart=4*(StarField::MaxQuads-RainSystem::Drops-RainSystem::Splashes);
+    static_assert(rainStart>=riftStart+4096);
+    C3D_Tex atlas{},paper{},weather{};
+    NavTile page(unsigned index,bool front) {
+        if (!index) {
+            C3D_TexBind(0,&atlas);
+            return tiles[front ? 1 : 3];
+        }
+        C3D_TexBind(0,&paper);
+        unsigned id=(index-1)*2+!front;
+        // The menu and world folds express UVs in a 1024-unit square.
+        return {uint16_t(id%4*128),uint16_t(id/4*256),128,256};
+    }
     bool load() {
         FILE* file=fopen(FEZ_DATA_DIRECTORY "/navigation.bin","rb");
         if (!file) return false;
         uint32_t h[3]{};
-        bool valid=fread(h,sizeof(h),1,file)==1 && h[0]==0x354d4e46 &&
+        bool valid=fread(h,sizeof(h),1,file)==1 && h[0]==0x394d4e46 &&
                    h[1]>0 && h[1]<65532 && h[2]>0 && h[2]<150000 &&
                    fread(parts,sizeof(parts),1,file)==1 && fread(tiles,sizeof(tiles),1,file)==1;
         for (auto tile:tiles) if (!tile.w || !tile.h || tile.x+tile.w>1024 || tile.y+tile.h>1024) valid=false;
@@ -39,7 +56,11 @@ struct NavResources {
         lines=(Vertex*)linearAlloc(capacity*sizeof(Vertex));
         valid=vertices && indices && lines && C3D_TexInit(&atlas,1024,1024,GPU_RGBA5551) &&
               fread(vertices,sizeof(Vertex),h[1],file)==h[1] && fread(indices,2,h[2],file)==h[2] &&
-              fread(atlas.data,1,atlas.size,file)==atlas.size && fgetc(file)==EOF;
+              C3D_TexInit(&weather,256,512,GPU_A8) &&
+              fread(weather.data,1,weather.size,file)==weather.size &&
+              fread(atlas.data,1,atlas.size,file)==atlas.size &&
+              C3D_TexInit(&paper,512,256,GPU_RGBA5551) &&
+              fread(paper.data,1,paper.size,file)==paper.size && fgetc(file)==EOF;
         fclose(file);
         if (!valid) return false;
         for (unsigned i=0;i<h[2];++i) if (indices[i]>=h[1]) return false;
@@ -48,6 +69,12 @@ struct NavResources {
         C3D_TexSetFilter(&atlas,GPU_NEAREST,GPU_NEAREST);
         C3D_TexSetWrap(&atlas,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
         C3D_TexFlush(&atlas);
+        C3D_TexSetFilter(&paper,GPU_NEAREST,GPU_NEAREST);
+        C3D_TexSetWrap(&paper,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
+        C3D_TexFlush(&paper);
+        C3D_TexSetFilter(&weather,GPU_NEAREST,GPU_NEAREST);
+        C3D_TexSetWrap(&weather,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
+        C3D_TexFlush(&weather);
         GSPGPU_FlushDataCache(vertices,h[1]*sizeof(Vertex));
         GSPGPU_FlushDataCache(indices,indexBytes);
         BufInfo_Init(&buffers);
@@ -60,6 +87,8 @@ struct NavResources {
         if (lines) linearFree(lines);
         if (indices) linearFree(indices);
         if (atlas.data) C3D_TexDelete(&atlas);
+        if (paper.data) C3D_TexDelete(&paper);
+        if (weather.data) C3D_TexDelete(&weather);
     }
     void model(const C3D_Mtx& matrix,unsigned index) {
         C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&matrix);
@@ -101,10 +130,17 @@ View navView(const Navigation& n,bool map,float strength) {
                    FVec3_New(0,1,0),false);
     } else {
         float u=n.sheet();
-        c=Room::unproject(1,-1.75f*(1-u)*u,1.75f*(1-u)*u,(3.8f+12*u)*u);
+        if (n.face==2) {
+            unsigned k=n.selection[2];
+            float x=(k%2-.5f)*2.5f,y=(.5f-k/2)*2.5f;
+            c=Room::unproject(2,x*(1-u)*u,y*(1-u)*u,(3.f+9*u)*u);
+        } else {
+            unsigned k=n.selection[1];
+            c=Room::unproject(1,(float(k%3)-1)*1.75f*(1-u)*u,(1.f-k/3)*1.75f*(1-u)*u,(3.8f+12*u)*u);
+        }
         // The FEZ perspective camera starts with a 26.25-unit frustum,
         // a 45 degree field of view and 17.82 units to the pivot.
-        d=radius*(1-(6.f/7)*u*u*u)/fmaxf(.001f,n.appear());
+        d=radius*(n.face==2 ? 1-(1-1/4.25f)*u*u : 1-(6.f/7)*u*u*u)/fmaxf(.001f,n.appear());
         float shift=-strength*.115f*(1-u);
         Mtx_PerspTilt(&proj,float(M_PI/4),400.f/240,.1f,2048,false);
         Mtx_LookAt(&view,FVec3_New(c.x+d*v.nx+shift*v.nz,c.y,c.z+d*v.nz-shift*v.nx),
@@ -120,15 +156,16 @@ View navView(const Navigation& n,bool map,float strength) {
     return v;
 }
 
-void menuPaper(const View& v,const Game& g) {
-    float t=g.nav.sheet();
-    float angle=g.nav.flip*float(M_PI);
+void drawSheet(const View& v,const Game& g,unsigned k) {
+    bool selected=g.nav.face==1 && g.nav.selection[1]==k;
+    float t=selected ? g.nav.sheet() : 0;
+    float angle=(selected ? g.nav.flip : 0)*float(M_PI);
     float co=cosf(angle),si=sinf(angle);
     constexpr float u[]={0,.375f,.625f,1};
     constexpr float x[]={-.7071822f,-.1875f,.1875f,.7071822f};
     constexpr float z[]={.2152594f,0,0,-.2152594f};
     auto corner=[&](unsigned i,float h) {
-        return Room::unproject(1,-1.75f*(1-t)+x[i]*co+z[i]*si,1.75f*(1-t)+h,
+        return Room::unproject(1,(float(k%3)-1)*1.75f*(1-t)+x[i]*co+z[i]*si,(1.f-k/3)*1.75f*(1-t)+h,
                                3.8f+12*t+z[i]*co-x[i]*si);
     };
     C3D_TexBind(0,&navResources.atlas);
@@ -137,7 +174,7 @@ void menuPaper(const View& v,const Game& g) {
     v.stereo(true);
     for (unsigned j=0;j<3;++j) {
         bool front=v.right(corner(j+1,0))>v.right(corner(j,0));
-        auto& image=navResources.tiles[front ? 1 : 3];
+        auto image=navResources.page(g.inventory.mapOrder[k],front);
         textured(j==1 ? 0xffffffffu : 0xffe6e6e6u);
         C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
         for (unsigned i=0;i<4;++i) {
@@ -150,11 +187,108 @@ void menuPaper(const View& v,const Game& g) {
     }
 }
 
+void artifactModel(const View& v,Vec3 center,unsigned id,float yaw,float tilt=0,
+                   const Navigation* book=nullptr) {
+    C3D_Mtx base=v.matrix;
+    Mtx_Translate(&base,center.x,center.y,center.z,true);
+    Mtx_RotateY(&base,yaw,true);
+    Mtx_RotateX(&base,tilt,true);
+    float x=(id==2 ? 4.f : 6.5f)/16,y=(id==2 ? 3.f : 6.5f)/16;
+    Mtx_Translate(&base,-x,y,-x,true);
+    C3D_SetBufInfo(&navResources.buffers);
+    C3D_TexBind(0,&navResources.atlas);
+    textured();
+    if (id!=3 || !book || !book->cover) {
+        navResources.model(base,id+6);
+    } else {
+        navResources.model(base,10);
+        C3D_Mtx lid=base;
+        Mtx_Translate(&lid,-.125f,0,.8125f,true);
+        Mtx_RotateY(&lid,-.75f*float(M_PI)*Navigation::easePage(book->cover),true);
+        Mtx_Translate(&lid,.125f,0,-.8125f,true);
+        navResources.model(lid,11);
+        // Unturned pages share the same plane. Draw the exposed leaf
+        // only, keeping it above the back plate even at the last spread.
+        for (unsigned j=0;j<Navigation::Sheets;++j) {
+            if (j && !book->pages[j-1] && !book->pages[j]) break;
+            float u=Navigation::easePage(book->pages[j]);
+            C3D_Mtx leaf=base;
+            Mtx_Translate(&leaf,-.125f,-.0625f,.815f,true);
+            float a=-.75f*float(M_PI)*u*(1-.05f*j/8);
+            Mtx_RotateY(&leaf,a,true);
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&leaf);
+            bool back=cosf(a)<0;
+            C3D_TexBind(0,j ? &navResources.paper : &navResources.atlas);
+            C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+            for (unsigned k=0;k<4;++k) {
+                unsigned n=j ? j-1 : 0;
+                auto blank=navResources.tiles[14];
+                float px=(j ? 256+(2*(n/4)+unsigned(back))*64 : blank.x)+.5f+63*((k&1)^unsigned(back));
+                float py=(j ? n%4*64 : blank.y)+.5f+63*bool(k&2);
+                vertex({(k&1)*.875f,(k&2) ? -.875f : 0,0},px/(j ? 512 : 1024),py/(j ? 256 : 1024));
+            }
+            C3D_ImmDrawEnd();
+        }
+    }
+    v.apply();
+}
+
+void menuObjects(const View& v,const Game& g) {
+    const auto& n=g.nav;
+    v.apply();
+    v.stereo(true);
+    C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+    for (unsigned k=0;k<g.inventory.maps;++k)
+        if (n.sheet()<2.f/3 || (n.face==1 && n.selection[1]==k)) drawSheet(v,g,k);
+    for (unsigned k=0;k<g.inventory.artifacts;++k) {
+        bool selected=n.face==2 && n.selection[2]==k;
+        float t=selected ? n.sheet() : 0;
+        if (n.sheet()>=2.f/3 && !selected) continue;
+        float x=(k%2-.5f)*2.5f,y=(.5f-k/2)*2.5f;
+        Vec3 center=Room::unproject(2,x*(1-t),y*(1-t),2.75f+9.25f*t);
+        float spin=(n.flip*float(M_PI)+n.yawObject)*t;
+        artifactModel(v,center,g.inventory.artifactOrder[k],float(M_PI)+spin,
+                      n.tiltObject*t,selected ? &n : nullptr);
+    }
+}
+
+// The PC wireframe is made of lines. Extrude each edge perpendicular to
+// its projection, keeping both endpoints at their true depth. Extruding a
+// flat strip before the flip makes the two upright lines disappear edge-on.
+struct CubeWire {
+    const C3D_Mtx& matrix;
+    Vec3 unit[2];
+    explicit CubeWire(const View& v) : matrix(v.matrix) {
+        for (int i=0;i<2;++i) {
+            const auto& a=matrix.r[i];
+            float d=(i ? 200.f : 120.f)*(a.x*a.x+a.y*a.y+a.z*a.z);
+            unit[i]={a.x/d,a.y/d,a.z/d};
+        }
+    }
+    void edge(Vec3 a,Vec3 b) const {
+        auto p=Mtx_MultiplyFVecH(&matrix,FVec3_New(a.x,a.y,a.z));
+        auto q=Mtx_MultiplyFVecH(&matrix,FVec3_New(b.x,b.y,b.z));
+        if (p.w<=0 || q.w<=0) return;
+        float dx=(q.x*p.w-p.x*q.w)*120,dy=(q.y*p.w-p.y*q.w)*200;
+        float len=sqrtf(dx*dx+dy*dy);
+        if (len<.0001f) return;
+        dx*=.5f/len;
+        dy*=.5f/len;
+        Vec3 n{dx*unit[1].x-dy*unit[0].x,dx*unit[1].y-dy*unit[0].y,
+               dx*unit[1].z-dy*unit[0].z};
+        for (auto k:quad) {
+            auto c=k&1 ? b : a;
+            float w=(k&1 ? q.w : p.w)*(k&2 ? 1 : -1);
+            vertex({c.x+n.x*w,c.y+n.y*w,c.z+n.z*w});
+        }
+    }
+};
+
 void menuCube(const Game& g,float strength,const View& screen,unsigned eye) {
     if (!g.nav.time) return;
     auto v=navView(g.nav,false,strength);
     if (g.nav.sheet()>=2.f/3) {
-        if (g.inventory.maps) menuPaper(v,g);
+        menuObjects(v,g);
         return;
     }
     v.stereo(true);
@@ -180,24 +314,29 @@ void menuCube(const Game& g,float strength,const View& screen,unsigned eye) {
     v.apply();
     if (!g.inventory.anti) cubeFace(3,0,0,4.01f,8,&navResources.tiles[0]);
     if (g.nav.face==1 || g.nav.face==2) {
-        const unsigned f=g.nav.face, k=g.nav.selection[f], dim=f==1 ? 3 : 2;
-        float pitch=(f==1 ? 28 : 40)/16.f;
-        float x=(k%dim-(dim-1)*.5f)*pitch,y=((dim-1)*.5f-k/dim)*pitch;
-        float radius=(f==1 ? 12 : 16)/16.f, w=.055f;
-        solid(0xffffffff);
-        C3D_ImmDrawBegin(GPU_TRIANGLES);
+        const unsigned f=g.nav.face;
+        const auto& cursor=g.nav.highlight[f-1];
+        CubeWire wire(v);
+        C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
         for (unsigned i=0;i<4;++i) {
-        radius=(f==1 ? 12 : 16)/16.f*(1+.1f*sinf(g.nav.time*5)/(i+1));
-        for (int sign=-1;sign<=1;sign+=2) for (unsigned a:quad) {
-            float s=(a&1)?radius:-radius,t=(a&2)?radius+w:radius;
-            vertex(Room::unproject(f,x+s,y+t*sign,4.02f));
+            auto layer=cursor.layer(f,g.nav.selection[f],i,g.nav.time);
+            float r=layer.radius;
+            auto corner=[&](float x,float y) {
+                float u=cursor.dx ? x*layer.cosine : x;
+                float t=cursor.dy ? y*layer.cosine : y;
+                float z=layer.z+(cursor.dx ? -x : y)*layer.sine;
+                return Room::unproject(f,layer.x+u,layer.y+t,z);
+            };
+            solid(0xffffffu|((255-64*i)<<24));
+            C3D_ImmDrawBegin(GPU_TRIANGLES);
+            const auto a=corner(-r,-r),b=corner(r,-r),c=corner(r,r),d=corner(-r,r);
+            wire.edge(a,b);
+            wire.edge(b,c);
+            wire.edge(c,d);
+            wire.edge(d,a);
+            C3D_ImmDrawEnd();
         }
-        for (int sign=-1;sign<=1;sign+=2) for (unsigned a:quad) {
-            float s=(a&1)?radius+w:-radius-w,t=(a&2)?radius+w:radius;
-            vertex(Room::unproject(f,x+t*sign,y+s,4.02f));
-        }
-        }
-        C3D_ImmDrawEnd();
+        C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
     }
     if (g.nav.paper>0) {
         screen.apply();
@@ -205,7 +344,7 @@ void menuCube(const Game& g,float strength,const View& screen,unsigned eye) {
         C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
         sceneImage.blend(screen,eye,true,bounded(g.nav.sheet()*1.5f));
     }
-    if (g.inventory.maps) menuPaper(v,g);
+    menuObjects(v,g);
 }
 
 // Camera-facing ribbons retain a one-pixel width while turning the map.
@@ -262,10 +401,11 @@ struct MapDraw {
     void icons(const Game& g,const MapNode& n) {
         auto tile=navResources.tiles[2];
         const auto& r=g.levels[n.level];
-        unsigned chests=n.chests,locks=n.locks,bits=n.bits,secrets=n.secrets;
+        unsigned chests=n.chests,locks=n.locks,bits=n.bits,secrets=n.secrets,cubes=n.cubes;
         for (unsigned j=0;j<r.info.items;++j) if (g.progress.collected[n.level]&(1u<<j)) {
             if (r.items[j].kind==Chest && chests) --chests;
             if (r.items[j].kind==GoldBit && bits) --bits;
+            if (r.items[j].kind==WholeCube && cubes) --cubes;
         }
         unsigned solved=unsigned(__builtin_popcount(g.progress.solved[n.level]));
         for (unsigned j=0;j<r.info.portals;++j) {
@@ -274,7 +414,7 @@ struct MapDraw {
             if (door.key()) locks=locks>door.tiles()?locks-door.tiles():0;
             else if (door.lock) ++solved;
         }
-        bool flags[]={n.warp!=0,n.lesser!=0,chests!=0,locks!=0,n.cubes!=0,bits!=0,secrets>solved};
+        bool flags[]={n.warp!=0,n.lesser!=0,chests!=0,locks!=0,cubes!=0,bits!=0,secrets>solved};
         int y[]={0,16,30,42,60,78,100,120};
         float size=g.nav.zoom/400.f;
         Vec3 p=add(add(n.pos,right,n.size*.57f+size*10),up,n.size*.55f);

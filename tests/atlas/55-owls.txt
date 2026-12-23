@@ -1,0 +1,178 @@
+face 0
+walk 42
+pad 17
+pad 1 u
+pad 182
+mark zu-return-portal
+pad 260
+mark zu-return-approach
+pad 205
+falls 0
+mark zu-green
+press 16:48 128:18 256:27 128:108 256:27 96:19 129:10 0:60 512:27 32:48 256:27 32:24 33:20 0:60 256:27 32:10 256:27 16:48 33:20 256:27 64:22 256:27 96:38 32:24 128:18 64:22 33:20 32:15 64:22 16:24
+check d3
+door waterfall
+falls 0
+mark owl-water-start
+pad 1
+night
+mark cataract-night
+pad 15
+press 256:27 16:18 256:27 17:20 64:22 1:15 64:22 0:34 33:20 64:22 0:19
+check night-owl
+mark cataract-owl
+pad 1 B
+pad 5
+conversation approach
+mark cataract-step
+pad 70
+conversation speak
+mark cataract-speech
+idle
+owls 3
+pad 33
+mark cataract-departure
+pad 7 r
+pad 98
+falls 0
+press 16:24 0:60 16:24 256:27 32:34 128:18 512:27 64:16 256:27 129:10 64:16 256:27 32:24 129:10 32:10 16:26
+check d0
+door nature_hub
+falls 0
+mark cataract-exit
+press 256:27 17:38 64:22 17:38 256:27 32:10 33:20 32:15 0:60 32:24 512:27 32:10 17:20 16:9 512:27 64:126 33:20 256:27 32:49 1:15 0:60 16:22
+check p 12 23 18 3 .6
+falls 0
+mark gate-iron
+face 3
+walk 18
+pad 17
+pad 1 u
+pad 182
+mark owl-foundry-portal
+pad 260
+mark owl-foundry-approach
+pad 205
+falls 0
+mark iron-post
+press 129:10 512:27 32:216 129:10 0:60 16:24 32:10 16:5 129:10 128:18 32:7 256:27 16:15 0:60 32:24 512:27 16:24 128:36 64:19
+check d4
+door pivot_one
+falls 0
+mark first-rotor-back
+rifts on
+check d0
+door industrial_hub
+falls 0
+check d4
+door pivot_one
+falls 0
+mark owl-bridge-blocked
+rifts on
+check d0
+door industrial_hub
+falls 0
+check d4
+door pivot_one
+falls 0
+mark owl-bridge-blocked-2
+rifts on
+check d0
+door industrial_hub
+falls 0
+check d4
+door pivot_one
+falls 0
+rifts off
+mark owl-first-bridge
+press 16:10 17:38 16:15 17:20 256:27 512:27 64:22 33:20 32:15 64:22 0:34 256:27 32:10 33:20 16:15 64:22 0:60
+check y 0 42 0 -1 1
+falls 0
+mark owl-factory-lower
+press 256:27 33:20 32:30 33:20 64:22 0:19
+check y 0 47 0 -1 1
+falls 0
+mark owl-factory-deck
+press 17:20 32:15 256:27 64:16 1:15 64:22 256:27 32:6
+check y 0 51 0 -1 1
+falls 0
+mark owl-last-lever
+press 32:10 33:20 64:43 33:20 64:43 33:20 64:44 65:22
+check c 42.5 53 17.5 3 .75
+falls 0
+mark owl-factory-ladder
+pad 135 u
+falls 0
+falls 0
+mark owl-catwalk
+pad 1
+night
+mark windmill-night
+pad 15
+press 16:34 17:20 16:30 80:17 17:38 96:17 16:24 256:27 33:38 64:22 0:34 256:27
+check night-owl
+mark windmill-owl
+pad 1 B
+pad 5
+conversation approach
+mark windmill-step
+pad 70
+conversation speak
+mark windmill-speech
+idle
+owls 4
+pad 33
+mark windmill-departure
+pad 105
+falls 0
+owls 4
+press 256:27 32:24 64:22 32:24 128:18 129:10 0:15 129:10 128:18 0:15 129:10 128:18 16:2 129:10 128:18 0:15 129:10 32:15 129:10 128:18 16:15 129:10 128:18 32:22
+check d0
+door industrial_hub
+falls 0
+mark iron-owl-exit
+press 33:20 32:15 256:27 64:16 33:20 64:22 0:19
+check y 0 57 0 -1 1
+falls 0
+mark owls-hub-walkway
+press 16:336 17:20 0:35
+check p 40.5 58 41.5 0 1.42
+falls 0
+mark owls-climb-hub
+press 17:20 32:30 33:20 0:28
+check y 0 62 0 -1 1
+falls 0
+press 0:60 17:20 0:28
+check y 0 64 0 -1 1
+falls 0
+mark owls-hub-high
+press 17:20 512:27 32:15 512:27 32:15 256:27 32:15 33:38 80:17 33:20 0:32
+check p 19 67 31.5 0 1.03
+falls 0
+mark owls-gate-step
+press 33:20 64:22 0:19
+check y 0 70 0 -1 1
+falls 0
+mark owls-hub-top
+press 16:144 128:18 1:15 0:36
+check p 31.0625 71 32 0 1.15
+falls 0
+mark owls-gate-revisit
+face 0
+walk 32
+pad 17
+pad 1 u
+pad 182
+mark owls-return-nature-portal
+pad 260
+mark owls-return-nature-approach
+pad 205
+falls 0
+at nature_hub 3 23
+mark owl-hub-return
+owls 4
+press 16:34 64:22 512:27 32:26 256:27 16:10 17:20 512:27 16:15 256:27 64:22 512:27 32:10 33:38 64:22 0:34 32:13
+check d6
+door tree_roots
+falls 0
+mark owl-roots

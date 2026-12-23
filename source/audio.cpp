@@ -7,7 +7,7 @@
 
 namespace fez::audio {
 namespace {
-constexpr unsigned NumBuffers=5, Frames=384;
+constexpr unsigned NumBuffers=5, Frames=BufferFrames;
 constexpr unsigned StereoBytes=Frames*2*sizeof(int16_t);
 Mixer mixer;
 Listener listener;
@@ -20,6 +20,7 @@ int16_t* pool;
 bool online, stopping, test;
 int setup=-1;
 unsigned rendered, underruns, drops, discarded;
+unsigned playingPlan,playingMs;
 
 void wake(void*) { LightEvent_Signal(&ready); }
 
@@ -44,6 +45,12 @@ void service(void*) {
             pending.quietVoice=false;
             LightLock_Unlock(&lock);
             mixer.render(msg,b.data_pcm16,Frames);
+            LightLock_Lock(&lock);
+            playingPlan=mixer.currentPlan;
+            // Publish the beginning of the currently audible buffer.
+            unsigned queued=(NumBuffers-available+i+1)*Frames;
+            playingMs=mixer.scoreTime>queued ? unsigned((mixer.scoreTime-queued)*1000/Rate) : 0;
+            LightLock_Unlock(&lock);
             DSP_FlushDataCache(b.data_pcm16,StereoBytes);
             b.nsamples=Frames;
             ndspChnWaveBufAdd(0,&b);
@@ -56,7 +63,7 @@ void service(void*) {
 
 bool start(bool probe) {
     test=probe;
-    if (!mixer.open(FEZ_DATA_DIRECTORY "/audio.bin") || mixer.plans!=2*LocationCount) return false;
+    if (!mixer.open(FEZ_DATA_DIRECTORY "/audio.bin")) { setup=-4; return false; }
     setup=ndspInit();
     if (R_FAILED(setup)) return false;
     online=true;
@@ -80,23 +87,26 @@ bool start(bool probe) {
     return true;
 }
 
+void syncCrystals(Game& g) {
+    // Diagnostic tapes and consoles without a DSP use the deterministic
+    // fixed-step clock. During ordinary play, resync after SD loads or a
+    // suspended frame using the same sample cursor as the tracked song.
+    if (!worker || test || !g.room().cmy()) return;
+    LightLock_Lock(&lock);
+    unsigned plan=playingPlan,ms=playingMs;
+    LightLock_Unlock(&lock);
+    if (!plan || (plan-1)/2!=g.location) return;
+    if (ms>g.crystalMs+40 || g.crystalMs>ms+40) g.crystalMs=ms;
+}
+
 void update(const Game& g,float inspect,float dt) {
     if (!worker) return;
     Mix msg{};
     listener.update(msg,g,mixer,inspect,dt);
-    for (auto& level:msg.stems) level*=g.flow.store.music*.1f;
-    msg.score.music*=g.flow.store.music*.1f;
-    msg.score.ambience*=g.flow.store.sound*.1f;
-    for (unsigned i=0;i<msg.count;++i) msg.events[i].level*=g.flow.store.sound*.1f;
+    msg.volumes(g.flow.store.sound*.1f,g.flow.store.music*.1f);
     probe::trackSound(msg);
     LightLock_Lock(&lock);
-    memcpy(pending.stems,msg.stems,sizeof msg.stems);
-    pending.score=msg.score;
-    pending.quietVoice|=msg.quietVoice;
-    for (unsigned i=0;i<msg.count;++i) {
-        if (pending.count<12) pending.events[pending.count++]=msg.events[i];
-        else ++discarded;
-    }
+    discarded+=pending.enqueue(msg);
     LightLock_Unlock(&lock);
 }
 
@@ -122,8 +132,9 @@ void stop() {
     if (test) {
         FILE* f=fopen("sdmc:/fez-audio.txt","wb");
         if (!f) return;
-        fprintf(f,"setup=%d buffers=%u underruns=%u dropped=%u readErrors=%u discarded=%u peak=%u limited=%u\n",
-                setup,rendered,underruns,drops,mixer.errors,discarded,mixer.peak,mixer.clipped);
+        fprintf(f,"setup=%d buffers=%u underruns=%u dropped=%u readErrors=%u discarded=%u peak=%u limited=%u heap=%lu cached=%u fxBytes=%u\n",
+                setup,rendered,underruns,drops,mixer.errors,discarded,mixer.peak,mixer.clipped,
+                (unsigned long)envGetHeapSize(),mixer.fxCount,mixer.fxBytes);
         for (unsigned i=0;i<Effects;++i)
             if (mixer.started[i]) fprintf(f,"%u %u\n",i,mixer.started[i]);
         fclose(f);

@@ -1,0 +1,95 @@
+rifts on
+check d0
+door nature_hub
+falls 0
+check d6
+door tree_roots
+falls 0
+rifts off
+mark grave-clear
+press 32:24 33:20 0:60 17:20 0:60 256:27 512:27 129:10 256:27 32:10 512:27 17:20 0:60 33:20 0:60 33:20 16:15 17:20 64:22 0:34 32:24 64:22 17:20 64:16 80:19 96:19 80:19
+pad 1
+pad 25 u
+falls 0
+mark grave-roots-vines
+press 256:27 65:25 64:6 17:20 256:27 16:13 80:13
+check c 17.5 42 16.5 1 .71
+mark grave-roots-new-grip
+pad 40 u
+falls 0
+pad 21 u
+mark grave-roots-over
+press 256:27 128:18 256:27 32:96 128:18 1:15 0:60 32:41 16:32
+check d2
+door tree
+falls 0
+mark grave-boughs
+press 16:24 256:27 1:15 256:27 32:117 64:22 32:22
+check d2
+mark red-tree-cabin
+falls 0
+walk -41.5
+pad 31
+press 16:24 17:20 128:18 64:22 0:19
+check y 0 53 0 -1 1
+mark tree-rise-again
+falls 0
+walk -35
+pad 25 l
+pad 29 Al
+pad 20 ul
+pad 45
+falls 0
+at tree 2 56
+face 3
+pad 1
+press 16:10 17:20 64:22 32:6
+check p 27 58 13.5 -1 1.8
+mark cabin-branch
+falls 0
+press 16:103 256:27 16:10 256:27 1:15 64:22 32:39 16:27
+check d1
+door cabin_interior_b
+falls 0
+mark cabin-interior-day
+pad 90
+mark cabin-fire
+check d0
+door grave_cabin
+falls 0
+mark first-grave
+press 32:10 256:27 32:10 128:18 129:10 32:10 512:27 32:10 512:27 32:10 16:24 17:20 64:22 32:15 16:24 1:15 64:22 32:38
+check i0
+idle
+falls 0
+mark grave-piece
+press 17:20 128:18 64:22 16:13 512:27 96:19 512:27 16:13 17:20 16:11 64:44 33:20 32:12 17:20 64:22 0:34 33:6
+check i1
+idle
+falls 0
+bag 216 1 30 8
+mark grave-joined
+press 16:24 512:27 64:16 0:34 16:34 80:17 17:38 16:37 256:27 512:27 1:15 64:22 32:14
+check d0
+door cabin_interior_a
+falls 0
+mark cabin-twilight
+pad 105
+check d0
+door tree
+falls 0
+mark cabin-treetop
+check d1
+door cabin_interior_b
+falls 0
+pad 60
+check d0
+door grave_cabin
+falls 0
+mark cabin-night
+press 256:27 32:20 33:38 32:15 96:17 16:10 32:24 64:22 0:34 32:24
+check d1
+door graveyard_gate
+falls 0
+mark graveyard-arrival
+owls 4

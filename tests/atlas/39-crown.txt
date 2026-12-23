@@ -1,0 +1,46 @@
+press 32:58 96:17 32:72 17:38 96:17
+check p 16.25 59 37.5 0 .99
+mark first-return
+pad 37 l
+pad 15
+pad 16
+falls 0
+press 512:27 32:15 256:27 96:34 512:27 32:15 64:44 32:13
+check p 1.5 69 25.5 3 1.74
+mark third-mushroom
+press 1:15 256:27 16:30 64:18
+check p 5.5 73 35.5 0 1.7
+mark next-mushroom
+press 32:10 512:27 32:15 64:22 256:27 16:24 128:18 32:24 256:27 128:18 512:27 32:11
+check y 0 77 0 -1 1
+falls 0
+mark fourth-mushroom
+press 65:25 64:32
+check c 10.5 81 35.5 0 1.26
+mark high-vine
+press 64:22 17:20 64:22 256:27 16:24 256:27 17:20 64:16 96:2
+check c 10.5 86 28.5 2 .66
+mark rear-vine
+falls 0
+press 256:27 128:18 17:20 512:27 32:8
+check y 0 87 0 -1 1
+mark crown-87
+falls 0
+press 0:24 512:27 64:22 32:15 256:27 64:22 0:19
+check y 0 92 0 -1 1
+mark crown-92
+falls 0
+press 0:24 64:22 32:15 512:27 128:18 16:24 64:22 32:11
+check y 0 97 0 -1 1
+mark crown-97
+falls 0
+press 16:10 17:20 64:22 32:6
+check y 0 99 0 -1 1
+mark crown-99
+falls 0
+falls 0
+press 16:10 256:27 16:10 256:27 16:37
+check d3
+door tree_sky
+falls 0
+mark above-clouds

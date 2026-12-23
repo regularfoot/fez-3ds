@@ -141,13 +141,14 @@ int main(int argc,char** argv) {
         auto& p=*game.speech();
         Bubble b=panel.bubble(bubble,p);
         assert(b.w<=388 && b.h<=208);
-        if (p.zu()) assert(b.h<=80);
+        if (p.below()) assert(b.w==16+8*int(p.topLines) && b.h<=177);
+        else if (p.zu()) assert(b.h<=80);
         maxWidth=std::max(maxWidth,b.w);
         if (p.group!=Letter) {
-            assert(b.h<=96);
+            if (!p.below()) assert(b.h<=96);
             for (unsigned row=0; row<p.topLines; ++row) {
                 int w=measure(p.upper[row],p.zu());
-                assert(w>0 && w<=b.w-24);
+                assert(w>0 && (p.below() ? (w+1)/2<=b.h-16 : w<=b.w-24));
             }
             unsigned ink=0,letters=0;
             for (int y=0;y<b.h;++y)

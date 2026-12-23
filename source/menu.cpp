@@ -1,5 +1,4 @@
 #include "panel.hpp"
-#include "branding.hpp"
 #include <stdio.h>
 #include <string.h>
 namespace fez {
@@ -125,22 +124,19 @@ void Panel::splash(uint32_t* tiled,const Flow& f) const {
     Canvas c{*this,tiled};
     c.clear();
     switch (f.screen) {
-        case S::Polytron: c.image(Art::Polytron,115,139,170,43); break;
-        case S::Trapdoor: c.image(Art::Trapdoor,30,77,340,86); break;
-        case S::Trixel: c.image(Art::Trixel,115,103,170,85); break;
+        case S::Polytron: splashImage(c,Art::Polytron,170); break;
+        case S::Trapdoor: splashImage(c,Art::Trapdoor,66); break;
+        case S::Trixel: splashImage(c,Art::Trixel,17); break;
         case S::SaveNotice:
             c.centered(200,114,text(L::SaveIndicator),0,1,22);
             break;
         case S::Fez:
         case S::Stars: {
-            wordmark(c,f);
-            if (f.screen==S::Fez) {
-                // Original anchor is 150 source pixels right of centre.
-                // Keep the longer Cyrillic prompt clear of the projected F.
-                auto prompt=text(L::SplashStart);
-                int x=138+c.width(prompt)/2;
-                c.centered(x<250 ? 250 : x,192,prompt,0);
-            }
+            // Original anchor is 150 source pixels right of centre.
+            // Keep the longer Cyrillic prompt clear of the projected F.
+            auto prompt=text(L::SplashStart);
+            int x=138+c.width(prompt)/2;
+            c.centered(x<250 ? 250 : x,192,prompt,0);
             break;
         }
         default: break;
@@ -154,11 +150,16 @@ static float selectorStep(float t) {
     return 1-.5f*t*t*t;
 }
 
-void Panel::menu(uint32_t* tiled,const Game& g) const {
+void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
+    if (selector) *selector={};
     auto& f=g.flow;
     S s=f.screen;
     Canvas c{*this,tiled};
     c.clear();
+    auto highlight=[&](int x,int y,int w,int h) {
+        if (selector) *selector={float(x),float(y),float(w),float(h)};
+        else border(c,x,y,w,h);
+    };
     if (f.paused && s!=S::Credits) {
         c.image(Art::Stars,0,0,400,240);
         if (f.openingPause() && f.time<.75f) {
@@ -222,17 +223,49 @@ void Panel::menu(uint32_t* tiled,const Game& g) const {
         int y=120+(int(i*2)-int(f.rows())+1)*15;
         if (s==S::Slots || s==S::CopyFrom || s==S::CopyTo || s==S::Clear) {
             y=76+i*44;
-            if (selected) border(c,20,y-12,360,35);
+            if (selected) highlight(20,y-12,360,35);
             saveRow(c,f.store,i,y);
             continue;
         }
         char16_t buf[160]{};
         const char16_t* label=nullptr;
-        if (s==S::Main) label=text(main[i]);
+        if (s==S::Main) label=text(f.plus() && i==2 ? L::StartNewGamePlus : main[i-unsigned(f.plus() && i>2)]);
         if (s==S::Pause) label=text(pause[i]);
         if (s==S::Options) label=text(options[i]);
         if (s==S::Management) label=text(saves[i]);
-        if (s==S::Settings) label=text(f.store.stereo?L::Stereo3DOn:L::Stereo3DOff);
+        if (s==S::Settings) {
+            if (!i) label=text(f.store.stereo ? L::Stereo3DOn : L::Stereo3DOff);
+            else {
+                const bool ru=title[0]>=0x400 && title[0]<0x500;
+                unsigned value=f.store.worldScale;
+                append(buf,ru ? u"МАСШТАБ МИРА  " : u"WORLD SCALE  ");
+                number(buf,value/4);
+                if (value%4) {
+                    append(buf,ru ? u"," : u".");
+                    number(buf,value%4==2 ? 5 : 25*(value%4));
+                }
+                append(buf,find(u'×') ? u"×" : u"x");
+                label=buf;
+                constexpr int start=128,step=36;
+                const int end=start+(Store::MaxScale-Store::MinScale)*step;
+                const int mark=start+int(value-Store::MinScale)*step;
+                c.centered(start-27,y+29,u"1x",Dim);
+                c.centered(end+27,y+29,u"2x",Dim);
+                c.rect(start,y+34,end-start,2,Dim);
+                c.rect(start,y+34,mark-start,2,White);
+                for (int tick=start;tick<=end;tick+=step)
+                    c.rect(tick-1,y+32,2,6,tick<=mark ? White : Dim);
+                // Desktop zoom is measured in thirds of a 16-pixel block on 3DS.
+                const auto& room=g.room();
+                const int native=f.paused && room.outside() && !room.fixed() &&
+                    !room.pan() && !g.levelLocksZoom() ? int(room.zoom()) : 3;
+                if (native>=3 && native<=6)
+                    c.rect(start+(native-3)*(end-start)/3-1,y+26,3,18,0xffcf43);
+                c.rect(mark-5,y+30,10,10,0);
+                border(c,mark-5,y+30,10,10,White);
+                c.rect(mark-2,y+33,4,4,White);
+            }
+        }
         if (s==S::Audio) {
             const auto* raw=text(i?L::MusicVolume:L::SoundVolume);
             for (unsigned j=0;raw[j] && raw[j]!='{' && j<112;++j) buf[j]=raw[j];
@@ -257,10 +290,12 @@ void Panel::menu(uint32_t* tiled,const Game& g) const {
                 float t=selectorStep((f.time-.75f)*2.5f);
                 auto blend=[&](int a,int b){ return int(roundf(a+(b-a)*t)); };
                 border(c,blend(10,200-w/2-9),blend(40,y-7),blend(380,w+18),blend(171,height));
-            } else border(c,200-w/2-9,y-7,w+18,height);
+            } else highlight(200-w/2-9,y-7,w+18,height);
             if (s==S::Audio || s==S::Settings) {
-                c.label(200-w/2-28,y,u"<",White);
-                c.label(200+w/2+17,y,u">",White);
+                if (s!=S::Settings || !i || f.store.worldScale>Store::MinScale)
+                    c.label(200-w/2-28,y,u"<",White);
+                if (s!=S::Settings || !i || f.store.worldScale<Store::MaxScale)
+                    c.label(200+w/2+17,y,u">",White);
             }
         }
         c.centered(200,y,label,color);

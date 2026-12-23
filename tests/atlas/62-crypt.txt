@@ -1,0 +1,106 @@
+press 256:27 129:10 0:60 256:27 32:48 128:18 1:15 0:36
+check d1
+door crypt
+falls 0
+bag 256 0 32 9
+crypt 0
+mark crypt-arrival
+press 256:27 16:48 129:10 16:5 129:10 32:10 129:10 128:18 16:10 129:10 128:18 32:15 16:2 129:10 128:18 16:8 129:10 128:18 16:39 32:42
+check k10
+mark crypt-twelve
+door crypt
+falls 0
+crypt 1
+mark crypt-shuffle1
+press 16:24 17:38 64:22 16:10 17:20 64:22 33:20 64:22 16:16
+check k34
+mark crypt-thirtysix
+walk 18.5
+check k34
+door crypt
+falls 0
+crypt 2
+mark crypt-shuffle2
+press 1:15 256:27 32:15 256:27 64:16 512:27 96:38 33:20 80:33
+check k40
+mark crypt-fortytwo
+door crypt
+falls 0
+crypt 3
+mark crypt-shuffle3
+press 33:20 32:15 96:17 64:22 1:15 64:18
+check y 0 7 0 -1 1
+mark crypt-7
+falls 0
+press 33:20 32:15 256:27 64:16 512:27 96:19 128:18 1:31
+check y 0 11 0 -1 1
+mark crypt-11
+falls 0
+press 512:27 33:20 32:15 256:27 64:16 512:27 96:19 128:18 1:31
+check y 0 15 0 -1 1
+mark crypt-15
+falls 0
+press 512:27 32:130
+check d1
+mark crypt-exit
+door tree_of_death
+falls 0
+mark dead-tree
+press 16:82 80:17 512:27 64:16 17:20 16:15 80:17 17:20 16:30 17:20 80:34 17:20 16:30 17:38 80:17 17:20 16:30 17:20 16:30 17:38 16:15 17:38 96:17 17:20 80:34 17:20 16:25 96:17 33:20 96:17 0:34 1024:1 0:470
+check i0
+idle
+falls 0
+collection 3 4
+mark all-artifacts
+pad 1 Y
+pad 82
+pad 1 R
+pad 42
+pad 1 R
+pad 73
+pad 1 r
+pad 17
+pad 1 d
+pad 17
+artifact 57 list
+mark relics-complete
+pad 1 A
+pad 30
+artifact 57 front
+mark death-skull
+pad 54 ru
+artifact 57 turn
+mark artifact-turn
+pad 1 B
+pad 32
+pad 1 B
+pad 35
+overlay 0 0
+falls 0
+face 1
+pad 190 l
+falls 0
+mark dark-water
+press 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32 33:20 32:32
+falls 0
+mark red-ripples
+press 33:20 32:27 16:24 17:20 96:17 0:27
+check p 15.5 10 49.5 1 .8
+mark skull-island
+falls 0
+press 32:24 33:20 32:15 33:38 32:13
+check d0
+door crypt
+falls 0
+crypt 0
+mark escape-tree
+press 32:24 17:20 64:22 256:27 1:15 256:27 64:22 16:24 256:27 32:72 512:27 32:3
+check d0
+door mausoleum
+falls 0
+mark out-of-crypt
+press 32:10 512:27 16:82 64:16 16:24 64:22 16:15 64:22 0:34 16:24
+check d0
+door tree_roots
+falls 0
+mark mausoleum-shortcut

@@ -1,0 +1,99 @@
+wall 1 closed
+press 32:10 33:20 64:22 80:19 33:20 32:15 16:15 512:27 32:10 256:27 32:10 33:38 96:17 17:13
+check i0
+idle
+falls 0
+mark skull-west
+press 16:10 17:38 128:18 16:15 256:27 33:38 32:15 256:27 33:20 64:22 17:20 32:15 17:12
+check i2
+press 64:44 256:27 64:16 0:25
+check y 0 17 0 -1 1
+falls 0
+idle
+falls 0
+mark skull-east
+press 32:19
+check p 35 18 32 3 .58
+press 0:8 1024:45 1280:1 1024:48 0:48
+falls 0
+press 32:10 33:20 32:15 64:22 0:19
+check y 0 21 0 -1 1
+press 32:10 1:15 128:18 32:11
+check y 0 23 0 -1 1
+falls 0
+press 32:29 33:20 64:44 33:11
+check i1
+idle
+falls 0
+mark skull-bit
+press 256:27 17:20 64:44 17:20 64:44 17:20 64:22 16:50
+check p 13 25 12 1 .55
+wall 1 closed
+mark stone-top
+press 0:8 1024:45 1536:1 1024:48 0:48
+falls 0
+mark stone-west
+press 16:24 128:18 32:10 16:24 1:15 64:44 32:5
+check p 20 23 22 0 1.5
+mark skull-roof
+falls 0
+press 32:48 64:22 32:9
+check p 14.438 15 16.438 0 .58
+wall 1 closed
+mark stone-south
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 0:48
+falls 0
+wall 1 open
+pad 150
+mark stone-finish
+pad 1
+weather rain
+mark rain-lead
+pad 1
+mark rain-drops
+weather bolt
+mark rain-bolt
+weather flash
+mark rain-white
+weather rain
+mark rain-back
+falls 0
+press 32:92 16:10 32:3 1:15 64:22 32:14
+check d1
+mark skull-open
+door skull_b
+falls 0
+mark skull-vault
+press 17:38 32:15 256:27 64:16 0:25
+check y 0 11 0 -1 1
+mark vault-11
+falls 0
+press 32:10 33:38 32:10
+check y 0 13 0 -1 1
+mark vault-13
+falls 0
+press 256:27 33:20 32:15 64:16 0:25
+check y 0 16 0 -1 1
+mark vault-16
+falls 0
+press 16:24 17:38 32:5
+check y 0 19 0 -1 1
+mark vault-19
+falls 0
+press 16:24 17:20 0:264
+check i0
+idle
+falls 0
+bag 228 1 32 8
+mark last-anti
+press 129:10 256:27 32:10 256:27 16:24 32:34 0:24 129:10 16:15 32:15 256:27 16:39 512:27 32:30
+check d0
+door skull
+falls 0
+wall 1 open
+mark skull-remembered
+press 16:68 32:15 256:27 16:10 256:27 128:18 80:17
+check d0
+door graveyard_gate
+falls 0
+mark grave-back

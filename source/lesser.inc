@@ -1,10 +1,11 @@
 // LesserWarp.Draw uses a stationary star field seen through the moving
 // opening. Keep this mask separate from the receiver and silhouette bits.
-void drawLesserWarp(const View& v,const Game& g) {
+void drawGateFx(const View& v,const Game& g) {
     using W=LesserWarp;
     const auto& w=g.warp;
     const auto& r=g.room();
-    Vec3 a=r.gateOrigin;
+    Vec3 a=r.gatePanel();
+    if (r.hubGate() && !w.count && !w.intensity) return;
     if (fabsf(v.right(a))>v.halfWidth+4 || a.y>v.center.y+v.halfHeight+4 ||
         a.y<v.center.y-v.halfHeight-6) return;
     const Frame *stars=nullptr,*gradient=nullptr,*dust=nullptr;
@@ -16,41 +17,43 @@ void drawLesserWarp(const View& v,const Game& g) {
         if (s.id==14) dust=&r.frame(s.idle,0);
     }
     if (!stars || !gradient || !dust) return;
-    C3D_TexBind(0,&meshes[1].texture(r));
-    float t=w.rise()*float(M_PI/2);
-    Vec3 c=w.origin(a,true);
-    float phi=w.side*float(M_PI/2)+w.angle, co=cosf(phi),si=sinf(phi);
-    const bool stencil=stencilAvailable();
-    constexpr u8 aperture=8;
-    if (stencil) {
-        solid(0);
-        C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITEMASK(0));
-        C3D_StencilTest(true,GPU_ALWAYS,aperture,aperture,aperture);
-        C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_REPLACE);
-    } else {
-        C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
-        textured();
-    }
-    C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
-    for (int i=0;i<4;++i) {
-        float x=(i&1) ? 1.f : -1.f,y=(i&2) ? -1.f : 1.f;
-        float z=-y*cosf(t);
-        vertex({c.x+x*co+z*si,c.y+y*sinf(t),c.z+z*co-x*si},
-               (stars->x+32+x*16)/r.info.atlas,(stars->y+32-y*16)/r.info.atlas);
-    }
-    C3D_ImmDrawEnd();
-    if (stencil) {
-        C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_KEEP);
-        C3D_StencilTest(true,GPU_EQUAL,aperture,aperture,0);
-        C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
-        v.stereo(false);
-        textured();
-        float left=4*floorf((v.right(c)-1.6f)/4);
-        float bottom=4*floorf((c.y-v.center.y-1.6f)/4);
-        for (int j=0;j<2;++j) for (int i=0;i<2;++i)
-            billboard(v,r.info.atlas,*stars,v.point(left+4*i,bottom+4*j,0),0);
-        v.stereo(true);
-        C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
+    C3D_TexBind(0,&meshes[r.info.atlas==1024].texture(r));
+    if (r.lesserGate()) {
+        float t=w.rise()*float(M_PI/2);
+        Vec3 c=w.origin(a,true);
+        float phi=w.side*float(M_PI/2)+w.angle, co=cosf(phi),si=sinf(phi);
+        const bool stencil=stencilAvailable();
+        constexpr u8 aperture=8;
+        if (stencil) {
+            solid(0);
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITEMASK(0));
+            C3D_StencilTest(true,GPU_ALWAYS,aperture,aperture,aperture);
+            C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_REPLACE);
+        } else {
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+            textured();
+        }
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        for (int i=0;i<4;++i) {
+            float x=(i&1) ? 1.f : -1.f,y=(i&2) ? -1.f : 1.f;
+            float z=-y*cosf(t);
+            vertex({c.x+x*co+z*si,c.y+y*sinf(t),c.z+z*co-x*si},
+                   (stars->x+32+x*16)/r.info.atlas,(stars->y+32-y*16)/r.info.atlas);
+        }
+        C3D_ImmDrawEnd();
+        if (stencil) {
+            C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_KEEP);
+            C3D_StencilTest(true,GPU_EQUAL,aperture,aperture,0);
+            C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+            v.stereo(false);
+            textured();
+            float left=4*floorf((v.right(c)-1.6f)/4);
+            float bottom=4*floorf((c.y-v.center.y-1.6f)/4);
+            for (int j=0;j<2;++j) for (int i=0;i<2;++i)
+                billboard(v,r.info.atlas,*stars,v.point(left+4*i,bottom+4*j,0),0);
+            v.stereo(true);
+            C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
+        }
     }
     if (!w.count && w.phase==W::Down) return;
     if (w.count) {

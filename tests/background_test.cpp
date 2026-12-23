@@ -19,7 +19,7 @@ static void readScene(Room& room,const char* root,unsigned level) {
 // phases of the motion and turn through all views without walking.
 static void lifts(const char* root) {
     static Game game;
-    unsigned groups=0,steps=0,turns=0;
+    unsigned groups=0,steps=0,turns=0,launches=0,contacts=0;
     for (unsigned level=0;level<LocationCount;++level) {
         game.location=level;
         auto& r=game.room();
@@ -31,7 +31,7 @@ static void lifts(const char* root) {
             const auto& m=r.motions[tile.motion-1];
             float mid=(tile.lo+tile.hi)*.5f;
             for (int phase=0;phase<8;++phase) {
-                game.motionTime=m.offset+m.seconds*phase*.25f;
+                game.motionTime=m.offset+m.steps[0].seconds*phase*.25f;
                 r.movePlatforms(game.motionTime);
                 if (!r.supports(side).exposed(tile,mid)) continue;
                 r.side=side;
@@ -50,7 +50,32 @@ static void lifts(const char* root) {
                     }
                     for (int i=0;i<36;++i) {
                         game.moveEnvironment(Tick);
+                        float release=p.releaseDelta;
+                        bool rear=p.background;
                         p.tick(r,{},Tick);
+                        // Pistons intentionally eject the rider at the
+                        // end of the fast upward stroke. Validate both
+                        // conservation of momentum and the speed limit.
+                        if (m.piston() && release>.01f) {
+                            float expected=fminf(.4f/Tick,.85f*release/Tick-.4725f);
+                            assert(!p.grounded && !p.motion && fabsf(p.vertical-expected)<.001f);
+                            assert(fabsf(p.pos.y-(tile.y+expected*Tick))<.001f);
+                            assert(fabsf(r.across(origin)-r.across(p.pos))<.001f);
+                            float sign=rear ? -1.f : 1.f;
+                            float depth=sign*r.depth(origin);
+                            auto hit=r.collision(rear).walls(sign*r.across(origin),p.pos.y,depth);
+                            if (fabsf(depth-sign*r.depth(p.pos))>.001f) {
+                                // Only the lip above the last cave piston
+                                // overlaps the ascending player's corners.
+                                assert(level==AreaPivotThreeCave && tile.motion==3 && hit.any);
+                                assert(fabsf(hit.depth-sign*r.depth(p.pos))<.001f);
+                                assert(fabsf(hit.depth-depth-.627f)<.003f);
+                                ++contacts;
+                            }
+                            ++launches;
+                            turn=4;
+                            break;
+                        }
                         assert(p.grounded && p.motion==tile.motion && fabsf(p.pos.y-tile.y)<.001f);
                         assert(fabsf(p.pos.x-origin.x)<.001f && fabsf(p.pos.z-origin.z)<.001f);
                         ++steps;
@@ -59,9 +84,9 @@ static void lifts(const char* root) {
             }
         }
     }
-    assert(groups>=11 && turns>=2784 && steps>=133632);
-    std::printf("OK: %u moving groups, %u quarter-turns, %u rider steps follow their supports\n",
-                groups,turns,steps);
+    assert(groups==83 && turns>=20880 && steps>=1006840 && launches==836 && contacts==4);
+    std::printf("OK: %u moving groups, %u turns, %u rider steps, %u piston launches\n",
+                groups,turns,steps,launches);
 }
 
 // Walk and reverse after a real quarter turn from five points including

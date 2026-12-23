@@ -1,0 +1,56 @@
+press 32:10 33:20 64:110 256:27 80:85 64:22 1:15 512:27 16:15 32:15 33:20 512:27 32:30 512:27 32:10 16:24 17:38 256:27
+press 64:22 256:27 16:10 32:24 33:38 256:27 64:22 0:34 32:10 512:27 32:24
+check d5
+door zu_code_loop
+falls 0
+mark loop-entrance
+press 16:24 128:18 64:22 128:54 80:17 32:6
+check i0
+idle
+falls 0
+mark lower-spiral
+press 256:27 16:24 17:20 32:7 96:17 33:20 96:17 17:20 16:17 32:25 17:20 16:12 256:27 64:16 17:20 32:2 64:22 33:20 64:44 256:27 16:24 256:27 33:20 64:22 0:34 17:20 64:22 0:34 33:20 64:22 17:5
+check i1
+press 32:56
+idle
+falls 0
+mark upper-spiral
+press 32:10 33:20 32:15 96:17 17:20 64:22 0:19
+check y 0 34 0 -1 1
+mark code-ledge
+press 256:27 129:10 128:18 16:15 512:27 129:10 32:15 129:10 16:15 129:10 16:24 128:18 64:22 129:10 128:18 0:15 129:10 128:18 32:9
+check p 3.5 4 3.5 -1 1
+mark low-end
+falls 0
+pad 29 d
+mark looping-drop
+pad 17 d
+mark low-seam
+pad 1 d
+mark middle-seam
+pad 1 d
+mark high-seam
+pad 30 d
+at zu_code_loop 2 40.5
+falls 0
+mark high-end
+press 32:48 64:22 512:27 33:20
+idle
+check i3
+falls 0
+mark first-spiral-cube
+face 1
+press 0:6 16:2 0:3 512:30 0:1 16:2 0:3 1:2 0:3 256:30 0:1 128:2 0:3 1:2 0:3 64:2 0:3
+pad 185
+mark code-anti
+press 32:10 256:27 32:24 16:48 256:27 16:10 17:20
+idle
+check i2
+mark second-spiral-cube
+falls 0
+bag 165 1 18 5
+press 512:27 32:24 16:10 129:10 32:2 129:10 32:30 16:10 128:18 16:25 128:18 32:15 129:10 16:15
+check d0
+walk -4.5
+door waterfall
+falls 0

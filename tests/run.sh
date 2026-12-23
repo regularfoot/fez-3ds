@@ -1,13 +1,37 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-python3 -B tests/check_package.py
+# Image-only checks can run on a Mac with a copied SD directory.
+if [ "${1:-}" = --views ]; then
+    shift
+    exec python3 -B tests/check_views.py "$@"
+fi
+python3 -B tests/check_package.py ${FEZ_PRIVATE_COVER:+--private-cover "$FEZ_PRIVATE_COVER"}
+python3 -B tests/beam_test.py
+python3 -B tests/biomes_test.py
 host=build/test-objects
 mkdir -p "$host"
 build_test() {
     "$CXX" -std=c++17 -Wall -Wextra -Werror -O2 -ffp-contract=off -Isource "$@"
 }
 CXX=${CXX:-c++}
+build_test tests/frame_budget_test.cpp -o "$host/frame-budget"
+"$host/frame-budget"
+build_test tests/title_test.cpp -o "$host/title"
+"$host/title"
+build_test tests/selection_test.cpp -o "$host/selection"
+"$host/selection"
+build_test tests/terrain_filter_test.cpp -o "$host/terrain-filter"
+"$host/terrain-filter"
+build_test tests/input_tape_test.cpp -o "$host/input-tape"
+"$host/input-tape" "$host/test-input.bin"
+python3 -B tools/boot_art.py "$host/public.bgr"
+if [ -z "${FEZ_PRIVATE_COVER:-}" ]; then cmp "$host/public.bgr" build/loading.bgr; fi
+build_test ${FEZ_PRIVATE_COVER:+-DFEZ_PRIVATE_COVER} tests/boot_test.cpp -o "$host/boot"
+"$host/boot"
+build_test tests/lcd_sample_test.cpp -o "$host/lcd-sample"
+"$host/lcd-sample" "$host/test-lcd.bin"
+python3 -B tests/lcd_test.py "$host/test-lcd.bin"
 build_test tests/storage_test.cpp source/storage.cpp -o "$host/storage"
 python3 -B tests/import_test.py "$host/storage"
 if [ "$#" -eq 0 ] || [ "$1" = --public ]; then exit 0; fi
@@ -19,11 +43,28 @@ for unit in room panel story game adventure elders warp flow save menu; do
     build_test -c "source/$unit.cpp" -o "$host/$unit.o"
     objects="$objects $host/$unit.o"
 done
-for test in room route dialogue flow packed travel background; do
+for test in room fall route dialogue flow packed travel background world collection mechanisms blocks hazards vines owls wildlife first_person ending endfilm explore warp; do
     build_test "tests/${test}_test.cpp" $objects -o "build/$test-test"
 done
 build/room-test build/data/room.bin build/data/panel.bin
+build/fall-test build/data
 build/route-test build/data
+build/world-test build/data
+build/mechanisms-test build/data
+build/blocks-test build/data
+build/hazards-test build/data
+build/vines-test build/data
+build/first_person-test build/data
+build/owls-test build/data
+build/wildlife-test build/data
+build/ending-test build/data
+build_test tests/ending_clock.cpp $objects -o "$host/ending-clock"
+"$host/ending-clock" build/data "$host/ending-times.csv"
+build/warp-test build/data
+build/endfilm-test build/data
+build/explore-test build/data --verify tests/approaches.txt
+build_test tests/environment_test.cpp source/mixer.cpp source/foley.cpp $objects -o build/environment-test
+build/environment-test build/data
 build/background-test build/data
 build_test tests/dot_film_test.cpp -o build/dot-film-test
 build/flow-test build/data
@@ -45,13 +86,22 @@ FEZ_TRACE=1 FEZ_SNAPSHOTS="$host/snapshots" build/travel-test build/data "$host/
 tail -4 "$host/four.log"
 python3 -B tests/check_resume.py --build "$host"
 FEZ_SNAPSHOTS="$host/snapshots" build/travel-test build/data --roof-save "$host/roof-save.bin"
-for path in three mixed turnpiece rearjump; do
-    build/travel-test build/data "$host/$path.txt" "$host/$path.bin" >"$host/$path.log"
+for path in three mixed turnpiece rearjump holes atlas; do
+    if [ "$path" = atlas ]; then
+        mkdir -p "$host/atlas-snapshots"
+        FEZ_TRACE=1 FEZ_SNAPSHOTS="$host/atlas-snapshots" build/travel-test build/data \
+            "$host/$path.txt" "$host/$path.bin" >"$host/$path.log"
+    else
+        FEZ_TRACE=1 build/travel-test build/data "$host/$path.txt" "$host/$path.bin" >"$host/$path.log"
+    fi
     tail -1 "$host/$path.log"
 done
 
+build/collection-test build/data "$host/atlas-snapshots" "$(grep -c '^Autosave ' "$host/atlas.log")" "$host/collection.csv"
 build_test tests/audio_test.cpp source/mixer.cpp -o build/audio-test
 build/audio-test
+build_test tests/soundtrack_test.cpp source/mixer.cpp source/foley.cpp $objects -o build/soundtrack-test
+build/soundtrack-test build/data "$host/atlas.bin"
 build/dialogue-test
 case "${1:-}" in
     --reports)
@@ -76,6 +126,11 @@ case "${1:-}" in
         python3 -B tests/check_shadow.py --reboot "$reports/roof-save" "$reports/roof-resume"
         python3 -B tests/check_shadow.py --compare "$reports/shadow" "$reports/roof-resume"
         build/dialogue-test --pages "$reports/pages/fez-pages.txt"
+        ;;
+    --titles) python3 -B tests/check_titles.py "$2" ;;
+    --speed) shift; python3 -B tests/check_speed.py "$@" ;;
+    --atlas)
+        python3 -B tests/check_atlas.py "$host" "${2:-build/reports/atlas}"
         ;;
     --sanitize)
         shift

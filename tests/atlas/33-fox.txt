@@ -1,0 +1,79 @@
+press 512:27 32:24 33:20 32:15 256:27 32:15 256:27 16:15 17:20 0:60 17:20 0:23
+check p 15 25.5 10 2 3.5
+mark arch-above-water
+press 16:24 17:38 64:1
+check c 12.5 27 10.5 2 1.65
+pad 75 u
+falls 0
+mark near-waterfall
+press 32:24 1:15 0:60 32:82 256:27 16:93
+check d2
+door fox
+falls 0
+mark fox-house
+press 16:48 32:3
+check p 20.5 58 20.5 0 1.6
+mark spring-1
+face 3
+pad 24 r
+pad 17 r
+pad 9 r
+mark spring-2
+face 0
+pad 50 r
+pad 18
+falls 0
+press 256:27 16:15 256:27 32:30 80:17 32:8
+check y 0 67 0 -1 1
+mark fox-roof
+press 32:10 33:38 32:30 33:38 512:27 32:30 512:27 17:38 16:10
+check p 23.5 69 4.5 0 1.6
+mark spring-3
+falls 0
+press 33:20 256:27 32:15 96:17 32:15 33:15
+check i0
+mark fox-bit
+press 32:22 80:17 256:27 16:3
+check p 19 73 9 -1 1.99
+idle
+falls 0
+mark fox-treetop
+press 16:74
+check p 14 71 14 -1 1.28
+mark fox-perch
+press 16:24 17:20 32:15 512:27 17:20 32:22
+check p 8 74 20 -1 2.26
+mark letter-cube-chest
+press 512:27 32:19 1024:1 0:122
+mark letter-chest-lid
+pad 142
+mark letter-cube-raised
+pad 206
+check i1
+idle
+falls 0
+collection 2 1
+mark first-artifact
+pad 1 Y
+pad 82
+pad 1 R
+pad 42
+pad 1 R
+pad 73
+artifact 56 list
+mark artifacts-face
+pad 1 A
+pad 30
+artifact 56 front
+mark letter-cube-front
+pad 54 ru
+artifact 56 turn
+mark letter-cube-turn
+pad 1 B
+pad 32
+pad 1 B
+pad 46
+press 16:48 80:17 16:15 129:10 32:41
+check d0
+door waterfall
+falls 0

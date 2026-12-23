@@ -21,8 +21,19 @@
 !/tests/*.cpp
 !/tests/*.hpp
 !/tests/*.py
+!/tests/coverage_report.html
+!/tests/biome_report.html
+!/tests/ceremony_report.html
+!/tests/screens.html
 !/tests/*.sh
 !/tests/*.txt
+!/tests/atlas/
+!/tests/atlas/[0-9][0-9]-*.txt
 ._*
 .DS_Store
 __pycache__/
+
+# Public HOME Menu Mini CIA only. Local mill assets and tools stay private.
+!/home/
+!/home/fez.rsf
+!/home/mini.sh

@@ -1,0 +1,223 @@
+press 512:27 33:20 512:27 32:30 33:20 64:22 256:27 16:10 256:27 32:24 256:27 32:10 256:27 16:10 512:27 33:20 0:60 256:27 33:20 0:60 32:24 33:20 32:15 64:22 0:34 16:10 33:20 64:22 0:19
+check d2
+door indust_abandoned_a
+falls 0
+press 512:27 33:20 16:6 64:16 0:34 33:5
+check i0
+idle
+falls 0
+mark industry-loft
+press 256:27 32:24 64:16 32:3
+check d0
+door industrial_hub
+falls 0
+press 16:13 80:19 17:20 256:27 16:18 17:20 512:27 32:9 64:16 17:8 80:19 64:16
+check p 40.5 58 41.5 0 1.42
+falls 0
+press 256:27 33:20 32:30 17:38 16:10
+check y 0 62 0 -1 1
+falls 0
+press 0:60 256:27 33:20 0:28
+check y 0 64 0 -1 1
+falls 0
+mark rotating-corner
+press 32:34 512:27 17:20 0:60 16:10 17:20 0:60 16:24 256:27 32:10 256:27 32:24 256:27 16:10 256:27
+check d3
+door nuzu_abandoned_b
+falls 0
+face 3
+walk 9.5
+pad 1 A
+idle
+falls 0
+check i0
+mark nuzu-sewer
+face 2
+check d0
+door industrial_hub
+falls 0
+press 16:48 0:60 16:40 256:27 32:10 256:27 32:10 16:10 129:10 32:20
+check d1
+door industrial_superspin
+falls 0
+mark superspin
+press 512:27 33:20 32:15 64:22 0:34 32:35
+check p 4.5 30 55.5 0 1
+falls 0
+press 65:25 64:14
+check c 4.5 33 63.5 0 .76
+pad 60 u
+falls 0
+mark spin-ladder
+press 256:27 16:168 128:18 16:20 1:15 0:60 129:10 16:41
+check p 24.5 36 39.5 1 1.1
+falls 0
+press 16:24 17:20 0:28
+check p 28.5 38 35 1 1.1
+falls 0
+press 32:24 33:20 128:7
+check c 24.5 40 38.5 1 .8
+pad 48 u
+falls 0
+mark spin-vine
+press 33:20 32:15 17:20 256:27 64:22 17:20 0:28
+check y 0 46 0 -1 1
+falls 0
+press 256:27 33:20 0:60 32:24 512:27 16:10 256:27 32:24 33:20 0:60 256:27 17:20 0:28
+check y 0 52 0 -1 1
+falls 0
+press 256:27 17:38 16:10
+check y 0 54 0 -1 1
+falls 0
+mark spin-platform
+press 16:10 512:27 32:36 17:20 0:60 33:20 16:22 64:22 17:20 32:15 64:22 33:10
+check i1
+idle
+falls 0
+mark spin-bit
+press 16:24 32:34 1:15 64:22 256:27 128:18 512:27 16:15 32:24 1:15 0:60 16:20 256:27 512:27 32:24 1:15 0:60 1:15 512:27 32:20 1:15 0:41
+check p 5.5 59 59.5 0 2.5
+falls 0
+press 32:20 128:18 1:15 0:36
+check p 5.5 60 59.5 0 1.6
+falls 0
+mark spin-piston
+face 1
+pad 351
+mark piston-here
+pad 32
+mark piston-thrust
+pad 25
+mark piston-summit
+pad 12
+pad 18 u
+pad 32 u
+falls 0
+mark spin-vine-2
+press 32:24 64:44 256:27 17:20 0:24
+check i0
+idle
+falls 0
+bag 63 0 8 4
+mark spin-piece
+press 17:20 16:15 64:22 1:15 32:18
+check y 0 74 0 -1 1
+falls 0
+mark spin-74
+press 32:48 256:27 32:10 256:27 16:30 1:15 0:41
+check p 21.5 74 50.5 0 1.36
+falls 0
+press 16:20 1:15 0:41
+check p 28.5 74 40.5 0 2.4
+falls 0
+press 16:34 1:15 0:29
+check p 32.5 76 43.5 0 .76
+falls 0
+press 32:10 33:20 0:60 16:10 256:27 16:34 1:15 0:29
+check y 0 80 0 -1 1
+falls 0
+mark spin-80
+press 16:10 17:20 0:60 17:20 0:28
+check y 0 84 0 -1 1
+falls 0
+press 17:20 32:15 16:39 1:15 0:29
+check y 0 88 0 -1 1
+falls 0
+press 33:20 16:15 64:22 33:20 0:60 32:34 1:15 0:29
+check y 0 93 0 -1 1
+falls 0
+mark spin-93
+press 256:27 32:24 33:20 32:15 256:27 17:20 32:15 256:27 512:27 64:16 1:15 64:22 0:24
+check y 0 98 0 -1 1
+falls 0
+mark spin-axis
+press 33:20 32:15 256:27 32:15 512:27 33:20 64:22 0:31
+check y 0 103 0 -1 1
+falls 0
+press 33:20 64:22 0:19
+check y 0 107 0 -1 1
+falls 0
+mark spin-107
+press 512:27 1:15 512:27 16:15 80:34 17:20 16:30 256:27 16:15 32:106 512:27 33:20 0:60 33:20 0:28
+check p 35.5 109 5.5 1 1.5
+falls 0
+press 16:10 17:20 16:15 64:22 0:19
+check y 0 112 0 -1 1
+falls 0
+press 16:34 33:20 32:15 33:20 64:22 17:20 16:15 256:27 64:22 17:20 0:23
+check y 0 118 0 -1 1
+falls 0
+mark spin-base
+face 1
+walk -8.64
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+falls 0
+mark first-bolt
+at industrial_superspin 0 125
+face 1
+walk -9.1
+pad 32 l
+pad 36 Al
+pad 30 l
+pad 32
+falls 0
+press 512:27 32:24 1024:1 0:470
+check i3
+idle
+falls 0
+bag 63 0 8 5
+mark spin-map
+face 1
+walk -18.1
+pad 32 r
+pad 36 Ar
+pad 30 r
+pad 32
+falls 0
+at industrial_superspin 1 124
+mark first-bolt-called
+face 0
+walk 28.45
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+falls 0
+mark first-bolt-high
+at industrial_superspin 0 132
+press 17:13
+check i2
+idle
+falls 0
+bag 64 0 8 5
+mark sixteen
+press 32:10 512:27 32:24 128:18 32:10 256:27 16:24 17:38 512:27 96:17 512:27 32:24 33:20 0:60 17:20 256:27 32:15 256:27 64:22 0:19
+check p 34.4 137 19.5 0 .30
+falls 0
+mark last-bolt-start
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+falls 0
+mark last-bolt-up
+at industrial_superspin 1 150
+press 16:34 17:20 0:60 16:34
+check d1
+door superspin_cave
+falls 0
+mark spin-cave
+press 32:10 17:20 32:15 256:27 33:20 64:22 0:34 17:20 32:30 33:20 32:6 64:22 0:34 1:33 32:15 17:20 64:22 0:34 33:20 64:22 0:34 1:15 0:268
+check i0
+idle
+falls 0
+bag 72 0 8 5
+mark spin-whole
+pad 45
+pad 1 u
+pad 62
+mark warpspin
+pad 127
+mark warpbeams
+pad 210
+mark warpback
+pad 225
+falls 0
+mark industrial-fade-in
+pad 110
+at industrial_hub 2 71
+mark gate-industrial

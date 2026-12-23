@@ -1,13 +1,13 @@
 // The menu and the floating prizes share the same source models. Keep
 // their meshes available even if the last shard arrived in another room.
 void prizeModel(const View& v,Vec3 center,unsigned part,float yaw,float opacity=1,
-                const CubePose* pose=nullptr) {
+                const CubePose* pose=nullptr,const Game::Appearance* effect=nullptr) {
     C3D_Mtx spin=v.matrix;
     Mtx_Translate(&spin,center.x,center.y,center.z,true);
     if (pose) orient(spin,*pose);
     else {
         Mtx_RotateY(&spin,yaw,true);
-        if (part==1 || part==2) {
+        if (part==1 || part==2 || part==5) {
             Mtx_RotateX(&spin,-.9553166181f,true);
             Mtx_RotateY(&spin,-.7853981634f,true);
         }
@@ -15,13 +15,16 @@ void prizeModel(const View& v,Vec3 center,unsigned part,float yaw,float opacity=
     C3D_SetBufInfo(&navResources.buffers);
     C3D_TexBind(0,&navResources.atlas);
     texturedOpacity(opacity);
-    navResources.model(spin,part);
+    if (effect)
+        drawAppearance(v,effect->age,!effect->incoming(),part,navResources.atlas,
+                       [&]() { navResources.model(spin,part); });
+    else navResources.model(spin,part);
     v.apply();
 }
 
 // Three folds, each with a separate front and back image. Rotate the
 // whole sheet around Y after orienting it along the isometric diagonal.
-void foldedMap(const View& v,Vec3 center,float yaw) {
+void foldedMap(const View& v,Vec3 center,float yaw,unsigned map) {
     const float c=cosf(yaw),s=sinf(yaw);
     auto transform=[&](float x,float y,float z) {
         float a=(x-z)*.70710678f,b=(2*y-x-z)*.40824829f,d=(x+y+z)*.57735027f;
@@ -36,7 +39,7 @@ void foldedMap(const View& v,Vec3 center,float yaw) {
         Vec3 d=transform(x[j],-.75f,z[j]);
         const float signedArea=(v.right(b)-v.right(a))*(d.y-a.y)-(b.y-a.y)*(v.right(d)-v.right(a));
         const bool front=signedArea<0;
-        const auto& image=navResources.tiles[front ? 1 : 3];
+        auto image=navResources.page(map,front);
         textured(j==1 ? 0xffffffffu : 0xffe6e6e6u);
         C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
         for (unsigned i=0;i<4;++i) {
@@ -98,7 +101,7 @@ void prizeStar(const View& v,Vec3 center,float time,float intensity,bool rays) {
 struct ShardStream {
     static constexpr unsigned MaxWire=7*9*12*6;
     static constexpr unsigned MaxTrail=(ShardFlight::Capacity-1)*6*6;
-    static_assert(MaxWire+8*MaxTrail<=NavResources::capacity);
+    static_assert(MaxWire+8*MaxTrail<=NavResources::riftStart);
     unsigned used=0,first[9]{};
     Vec3 origin{};
     void add(Vec3 p,u32 color) {
@@ -283,10 +286,28 @@ void drawPrizes(const View& v,const Game& g,unsigned eye) {
     if (g.fade>=1) return;
     for (unsigned i=0;i<room.info.items;++i) {
         const auto& item=room.items[i];
-        if (!g.available(i) || item.kind!=TreasureMap) continue;
-        auto p=g.floatingItem(i);
+        const auto& show=g.puzzle.exhibits[i];
+        if ((!g.available(i) && !show.incoming()) || (item.kind!=TreasureMap && item.kind!=HeartPiece)) continue;
+        auto p=show.incoming() ? g.puzzle.positions[i] : g.floatingItem(i);
         C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
-        foldedMap(v,p,-2*g.collector.time);
+        if (item.kind==TreasureMap) foldedMap(v,p,-2*g.collector.time,item.variant);
+        else prizeModel(v,p,5,show.incoming()?0:2*g.collector.time,1,nullptr,
+                         show.incoming() ? &show : nullptr);
+    }
+    if (g.puzzle.bonus && !(g.presenting() && g.acquired==room.info.items)) {
+        C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+        const auto& show=g.puzzle.exhibits[16];
+        prizeModel(v,g.puzzle.bonusPos,2,show.incoming()?0:2*g.collector.time,1,nullptr,
+                   show.incoming() ? &show : nullptr);
+    }
+    if (g.effect==Reward::Chest && g.lidStep()>.5f) {
+        const auto& item=room.items[g.acquired];
+        Vec3 p=g.effectPos;
+        p.y+=4*(g.lidStep()-.5f)-.125f;
+        C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+        float yaw=-2*(g.effectTime-1);
+        if (item.actor()==TreasureMap) foldedMap(v,p,yaw,item.variant);
+        if (item.artifact()) artifactModel(v,p,item.actor()-NumberCube,yaw);
     }
     bitChime(v,g);
     flyingBits(v,g,eye);
@@ -296,7 +317,7 @@ void drawPrizes(const View& v,const Game& g,unsigned eye) {
         v.stereo(false);
         if (g.effect==Reward::Map) { p.x+=.5f*v.nx; p.z+=.5f*v.nz; }
         C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
-        if (g.effect==Reward::Map) foldedMap(v,p,g.rewardSpin);
+        if (g.effect==Reward::Map) foldedMap(v,p,g.rewardSpin,room.items[g.acquired].variant);
         else {
             // SpinningTreasuresHost still owns the bob. OpenTreasure
             // replaces the yaw only after the release point of the lid.
@@ -306,7 +327,7 @@ void drawPrizes(const View& v,const Game& g,unsigned eye) {
             float u=(1-s)*2;
             float speed=1+4*u*u;
             float yaw=s>.5f ? -t*speed : 2*(g.assembling ? g.effectTime : g.collector.time);
-            prizeModel(v,p,g.effect==Reward::Cube ? 1 : g.effect==Reward::Anti ? 2 : 3,yaw);
+            prizeModel(v,p,g.effect==Reward::Cube ? 1 : g.effect==Reward::Anti ? 2 : g.effect==Reward::Heart ? 5 : 3,yaw);
         }
         prizeStar(v,p,t,bounded((s-.95f)*20),g.effect!=Reward::Key);
         v.stereo(true);
@@ -318,6 +339,51 @@ void drawPrizes(const View& v,const Game& g,unsigned eye) {
 // terrain lighting. Normal cubes fill the first slots, then anti-cubes.
 void drawGateLights(const View& v,const Game& g,Mesh& mesh) {
     const auto& room=g.room();
+    if (g.passage.glow>0 && g.passage.door>=0) {
+        const auto& d=room.doors[g.passage.door];
+        const auto& tex=navResources.tiles[13];
+        Vec3 front=Room::unproject(d.side,0,0,1);
+        if (v.nx*front.x+v.nz*front.z>0) {
+            C3D_TexBind(0,&navResources.atlas);
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+            texturedOpacity(g.passage.glow*(1-g.fade));
+            C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+            for (unsigned k=0;k<4;++k) {
+                unsigned u=k&1 ? tex.w : 0,t=k&2 ? tex.h : 0;
+                float x=d.center()+(float(u)-.5f*tex.w)/16;
+                float y=d.bottom+1+room.offsets[d.motion()]+(.5f*tex.h-float(t))/16;
+                Vec3 p=Room::unproject(d.side,x,y,d.gateDepth()+1.f/2.03125f);
+                vertex(p,(tex.x+u)/1024.f,(tex.y+t)/1024.f);
+            }
+            C3D_ImmDrawEnd();
+            C3D_TexBind(0,&mesh.texture(room));
+        }
+    }
+    if (g.location==AreaCodeMachine) {
+        Vec3 at=room.sprites[room.display].pos;
+        const auto& tex=navResources.tiles[10];
+        C3D_TexBind(0,&navResources.atlas);
+        C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+        for (unsigned side=0;side<4;++side) {
+            auto n=Room::unproject(side,0,0,1);
+            if (!v.perspective && n.x*v.nx+n.z*v.nz<=0) continue;
+            for (unsigned j=0;j<36;++j) {
+                float light=g.panel.lamps[j].light*(1-g.fade);
+                if (light<=0) continue;
+                texturedOpacity(light);
+                C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+                for (unsigned k=0;k<4;++k) {
+                    unsigned u=k&1 ? tex.w : 0,t=k&2 ? tex.h : 0;
+                    float x=(.5f*(j%6)-1.25f)+(float(u)-.5f*tex.w)/16;
+                    float y=(35.f-8*(j/6)+.5f*tex.h-float(t))/16;
+                    Vec3 p=Room::unproject(side,x,y,1.5f);
+                    vertex({p.x+at.x,p.y+at.y,p.z+at.z},(tex.x+u)/1024.f,(tex.y+t)/1024.f);
+                }
+                C3D_ImmDrawEnd();
+            }
+        }
+        C3D_TexBind(0,&mesh.texture(room));
+    }
     if (!g.doorCubes()) return;
     for (unsigned i=0;i<room.info.portals;++i) {
         const auto& d=room.doors[i];

@@ -63,8 +63,9 @@ def turning(path):
     # Centres on the 400x240 transfer. The two eyes can see different
     # sides of a piece, especially while it is out in front of the house.
     arc=[('bit-takeoff',0,251,67),('bit-running',0,121,59),
-         ('bit-spin',.664,211,83),('bit-angled',1,243,108),
-         ('bit-return',.238,168,124),('bit-home',0,186,121),('bit-in',0,202,94)]
+         # Visible camera lags the face transition as in cameraTurns().
+         ('bit-spin',.37214,154,79),('bit-angled',.93313,236,109),
+         ('bit-return',.52710,186,124),('bit-home',.03818,186,121),('bit-in',0,202,94)]
     for label,angle,cx,cy in arc:
         row=run.at(label,1,3)
         assert abs(float(row['drawAngle'])-angle)<.01,label

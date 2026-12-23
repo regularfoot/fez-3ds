@@ -168,6 +168,72 @@ void Ceremony::generateCubes() {
     }
 }
 
+float Ceremony::Faults::next() {
+    // Separate stream: drawing glitches cannot change the path of a cube.
+    seed=1664525u*seed+1013904223u;
+    return (seed>>8)*(1.f/16777216);
+}
+
+unsigned Ceremony::Faults::countAt(float time) {
+    float t=bounded(time/13);
+    float t2=t*t,t5=t2*t2*t;
+    return 2+unsigned(400*t5*t5+.5f);
+}
+
+void Ceremony::Faults::animate(unsigned count,float dropout) {
+    active=count<Capacity ? count : Capacity;
+    auto limit=[](int n,int lo,int hi) { return n<lo ? lo : n>hi ? hi : n; };
+    auto place=[&](Block& b) {
+        b.x=int(next()*62)-8;
+        b.y=int(next()*38)-8;
+    };
+    while (allocated<active) {
+        auto& b=blocks[allocated++];
+        place(b);
+        int a=1+int(next()*4),d=1+int(next()*2);
+        bool tall=next()>.75f;
+        b.width=tall ? d : a;
+        b.height=tall ? a : d;
+        b.u=uint8_t(next()*32);
+        b.v=uint8_t(next()*32);
+    }
+    if (next()<.05f) rate=10*(1-cosf(next()*float(M_PI/2)));
+    for (unsigned i=0;i<active;++i) {
+        auto& b=blocks[i];
+        if (b.hidden && --b.hidden) continue;
+        if (next()<dropout) b.hidden=1+uint8_t(next()*29);
+        if (next()<.075f*rate) {
+            b.u=limit(b.u+int(next()*5)-2,0,31);
+            b.v=limit(b.v+int(next()*3)-1,0,31);
+        }
+        if (next()<.075f*rate) {
+            bool tall=b.width<b.height;
+            b.width=limit(b.width+int(next()*3)-1,1,tall ? 2 : 4);
+            b.height=limit(b.height+int(next()*3)-1,1,tall ? 4 : 2);
+            if (next()<.75f) {
+                b.x=limit(b.x+int(next()*3)-1,-8,54);
+                b.y=limit(b.y+int(next()*3)-1,-8,30);
+            }
+        }
+        if (next()<.015f*rate) place(b);
+    }
+}
+
+void Ceremony::Faults::shatter(const Ceremony& h,float time) {
+    // Freeze the same picture for both eyes. The fixed-step clock and
+    // audio still reach the simulated reboot exactly fifteen seconds in.
+    if (hold) {
+        if (time<=13) --hold;
+        return;
+    }
+    orbit=h.orbit;
+    spread=h.spread;
+    steps=h.spinSteps;
+    animate(countAt(time),.04f);
+    float chance=time<8 ? 0 : time<10 ? .001f : time<11 ? .1f : time<=13 ? .01f : 1;
+    if (chance>0 && next()<chance) hold=1+unsigned(next()*29);
+}
+
 void Ceremony::addSpin(int direction) {
     // A quarter-turn changes the target speed. Reversals preserve
     // momentum but reverse the rotation of the hexahedron.
@@ -181,13 +247,29 @@ void Ceremony::addSpin(int direction) {
 }
 
 float Game::zoom() const {
+    float target=targetZoom();
+    if (framingTime<=0 || ending.controls() || location==Elders) return target;
+    return target+(framingFrom-target)*smooth(framingTime);
+}
+
+float Game::targetZoom() const {
+    if (ending.stage==Finale::LastVillage && (ending.film==Finale::Space || ending.film>=Finale::Dots))
+        return 2;
+    if (ending.rebuild() || ending.stage==Finale::LastVillage) return fmaxf(.0001f,ending.zoom);
+    // The stargate's rings must stay above the two exits in the same shot.
+    // The low-gravity pyramid frames the full height of the next jump.
+    if (levelLocksZoom()) return float(room().zoom());
+    // The LCD preference only frames exploration. Preserve the authored
+    // starting scale for camera paths and their subsequent zoom keyframes.
+    const bool film=filmCamera();
+    const float field=film ? float(room().zoom()) : room().fieldZoom(flow.store.worldScale);
     if (presenting() || returnView>0) {
         float u=presenting() ? smooth(effectTime/.5f) : smooth(returnView);
-        return room().fieldZoom()+(4-room().fieldZoom())*u;
+        return field+(4-field)*u;
     }
     const float t=actTime;
     switch (act) {
-        case Act::Meeting: return room().fieldZoom()+(3-room().fieldZoom())*quadratic(t*.5f);
+        case Act::Meeting: return field+(3-field)*quadratic(t*.5f);
         case Act::Warp: return 3;
         case Act::Rise: return 3-rise(t);
         case Act::HatFall: return t>4 ? 15 : 2;
@@ -197,9 +279,14 @@ float Game::zoom() const {
         default: {
             if (location==Elders) return 2;
             const float wide=room().zoom();
-            return wide+(room().fieldZoom()-wide)*smooth(fieldBlend);
+            return wide+(field-wide)*smooth(fieldBlend);
         }
     }
+}
+
+float Game::pixelsPerUnit() const {
+    // Fit 720 script lines into 240 LCD lines, including both exit villages.
+    return zoom()*(16.f/3);
 }
 
 float Game::hexOpacity() const {
@@ -223,6 +310,22 @@ Vec3 Game::gem() const {
 
 Vec3 Game::hero() const {
     Vec3 p=player.pos;
+    if (player.clip==Corner || player.clip==PullCorner) {
+        // The corner sheets contain the whole climb. Their origin stays at
+        // the block lip while the collision body moves onto the platform.
+        // Both sheets have a 32-pixel padded height and a -1.5 px Y offset,
+        // putting the bottom 9 trixels below the lip in the desktop renderer.
+        const auto& r=room();
+        bool pull=player.clip==PullCorner;
+        const auto& from=pull ? player.hoistFrom : player.pos;
+        float offset=player.lipReach+(pull ? 2.5f : -1.f)/16;
+        return r.point(r.across(from)+(player.left ? -offset : offset),
+                       player.hoistTo.y-9.f/16,r.depth(p));
+    }
+    // The ending villages keep the entry anchor inside the open door.
+    // The shot starts one block outside it on the front of the porch.
+    if (ending.stage==Finale::LastVillage && endingVillage()) p.z+=1;
+    if (player.clip>=DrumsIdle && player.clip<=DrumsTwirl) p.y+=.5f/16;
     if (presenting()) {
         Vec3 origin=effectPos;
         if (effect!=Reward::Map) { origin.x-=.5f; origin.z-=.5f; }
@@ -251,6 +354,14 @@ Vec3 Game::hat() const {
     Vec3 p=player.pos;
     const auto& r=room();
     float f=hatStep();
+    if (glasses()) {
+        // The glasses are a 1 by 1/4 plane. Their anchor is lower and
+        // shifted along world Z, independent of the front face.
+        Vec3 point=r.point(r.across(p)+(player.left ? .25f : -.25f)*f,
+                           p.y+20.46875f+(.796875f-20.46875f)*f,r.depth(p)+4);
+        point.z-=.21875f*f;
+        return point;
+    }
     return r.point(r.across(p)+(player.left ? 2.f : -2.f)*f/16,
                    p.y+20.46875f+(17.5f/16-20.46875f)*f,r.depth(p)+4);
 }
@@ -273,10 +384,10 @@ void Game::eldersCamera() {
     camera=room().info.spawn;
     camera.y+=4.46875f;
     if (act==Act::Rise) camera.y+=4*rise(t);
-    else if ((act==Act::HatFall && t>4) || (act==Act::Burst && t<.25f)) {
+    else if ((act==Act::HatFall && t>4) || (act==Act::Burst && t<=.25f)) {
         camera=hat();
         camera.y-=.25f;
-    } else if (act==Act::Burst && t<2.5f) camera.y+=15;
+    } else if (act==Act::Burst && t<=2.5f) camera.y+=15;
     else if (act==Act::Burst || act==Act::Yay) camera.y-=3;
     else if (act==Act::FirstTurn) {
         float u=bounded((t-1)*.5f);
@@ -285,7 +396,7 @@ void Game::eldersCamera() {
         // the displacement on the 240-line LCD so it stays within two
         // pixels at the stop, and move the room and the cube together.
         float s=bounded(fabsf(ritual.spin)/100);
-        float shake=s*s*s*(2.f/(zoom()*(16.f/3)));
+        float shake=s*s*s*(2.f/pixelsPerUnit());
         camera.x+=shake*sinf(23*t);
         camera.z+=shake*sinf(29*t);
         camera.y+=shake*sinf(31*t);
@@ -293,10 +404,8 @@ void Game::eldersCamera() {
 }
 
 float Game::glitch() const {
-    if (act==Act::FirstTurn) return bounded((fabsf(ritual.spin)-30)/98)*.19f;
-    if (act!=Act::Shatter) return 0;
-    float t=bounded(actTime/13);
-    return bounded(t*t*t+.02f);
+    if (ending.rebuild()) return ending.noise/400.f;
+    return act==Act::FirstTurn || act==Act::Shatter ? ritual.faults.active/400.f : 0;
 }
 
 bool Game::eldersStep(Input in,float dt) {
@@ -365,6 +474,7 @@ bool Game::eldersStep(Input in,float dt) {
             if (t>=6) enter(Act::HatFall);
             break;
         case Act::HatFall:
+            if (glasses() && t>4) player.pose(Idle);
             if (t>=19.75f) enter(Act::Burst);
             break;
         case Act::Burst:
@@ -372,12 +482,19 @@ bool Game::eldersStep(Input in,float dt) {
             if (t>=3) enter(Act::Yay);
             break;
         case Act::Yay:
-            if (t>=1) enter(Act::FirstTurn);
+            if (t>=1) {
+                if (history.global&(WorldHistory::Finished32|WorldHistory::Finished64))
+                    history.global|=WorldHistory::FirstPerson;
+                if (history.global&WorldHistory::Finished64) history.global|=WorldHistory::Stereo;
+                enter(Act::FirstTurn);
+            }
             break;
         case Act::FirstTurn:
             if (t>room().length(Victory)) player.pose(WithFez);
             if (t>=3 && !h.turns && tip.scroll==Label::None)
-                tip.show(Label::ROTATE_INSTRUCTIONS);
+                tip.show(!glasses() ? Label::ROTATE_INSTRUCTIONS :
+                         history.global&WorldHistory::Stereo ? Label::STEREO_INSTRUCTIONS :
+                                                               Label::FPVIEW_INSTRUCTIONS);
             if (in.turn && canRotate()) {
                 h.addSpin(in.turn);
                 if (tip.scroll!=Label::None && !tip.time) tip.time=2;
@@ -396,6 +513,10 @@ bool Game::eldersStep(Input in,float dt) {
                 }
             }
             if (t>=3) h.rotation+=h.spin*.01f;
+            if (fabsf(h.spin)>30) {
+                float k=bounded((fabsf(h.spin)-30)/98);
+                h.faults.animate(unsigned(k*75+.5f),.1f*(1-k));
+            }
             if (!turning() && fabsf(h.spin)>=105) enter(Act::Shatter);
             break;
         case Act::Shatter:
@@ -407,6 +528,11 @@ bool Game::eldersStep(Input in,float dt) {
             h.orbitSpeed*=1.01f;
             if (t<10) h.orbitSpeed=fminf(h.orbitSpeed,.004f);
             h.orbit+=h.orbitSpeed+h.explosion*.2f;
+            if (t<1) {
+                for (unsigned i=0;i<h.streakCount;++i)
+                    h.streaks[i].length=fminf(128,h.streaks[i].length*1.5f);
+            } else h.streakCount=0;
+            h.faults.shatter(h,t);
             if (t>=15) enter(Act::Restart);
             break;
         default: break;

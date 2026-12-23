@@ -1,0 +1,104 @@
+mark back-pivots
+press 129:10 32:10 129:10 16:9 129:10 0:60 32:17
+check d5
+door rails
+falls 0
+mark rails
+press 32:13 96:114 33:8 80:38 16:2
+check p 24.5 5 27.5 1 .8
+falls 0
+pad 112
+mark rails-up
+pad 7
+press 16:24 17:20 64:22 32:11
+check p 14 10 21 1 1.8
+falls 0
+mark rails-landing
+face 0
+walk 8.6
+jump 4.65
+pad 17
+pad 206
+mark square-rail
+pad 237
+mark square-reverse
+pad 310
+mark square-end
+falls 0
+press 16:30 1:15 64:38
+check p 10.1 20 17 0 1.6
+falls 0
+mark first-rails-roof
+press 32:44 256:27 16:10 256:27 16:10 256:27 16:34 64:22 0:19
+mark rail-hoist
+pad 179
+falls 0
+mark rail-hold
+pad 21
+press 16:24 17:20 64:22 32:13
+check p 31.3 27 30 3 2
+falls 0
+mark first-rails-junction
+press 512:27 16:13 33:38 128:18 256:27 32:10 256:27 32:10 33:20 32:28
+check z 28.5 30 44.5 -1 1.6
+falls 0
+pad 1
+pad 30
+mark first-rail-node
+face 1
+pad 92
+mark rail-x-connected
+pad 4
+face 0
+pad 108
+mark rail-z-connected
+pad 98
+falls 0
+press 16:10 256:27 16:24 17:20 64:22 32:13
+check p 43 42 36 1 1.8
+falls 0
+mark last-rail-roof
+press 16:13 17:20 32:9 16:9 80:17 0:32
+check y 0 45 0 -1 1
+falls 0
+mark switchback-entry
+face 0
+pad 133
+falls 0
+mark switchback-one
+pad 92
+face 1
+pad 95
+mark switchback-two
+face 0
+pad 128
+mark switchback-three
+pad 62
+falls 0
+press 64:22 32:34 1:15 64:22 32:5
+check y 0 58 0 -1 1
+falls 0
+mark last-rails-ladder
+press 256:27 17:38 64:78
+check y 0 64 0 -1 1
+falls 0
+mark rails-high
+press 512:27 32:78 1:15 16:15 80:17 16:9
+check p 28.5 64 28.5 0 1.26
+falls 0
+pad 238
+mark rails-high-link
+pad 270
+mark rails-long
+face 1
+pad 232
+mark rails-final-link
+pad 210
+falls 0
+pad 214
+mark rails-crown
+press 512:27 32:10 512:27 16:10 256:27 33:20 64:22 32:44 16:41
+check d1
+door triple_pivot_cave
+falls 0
+mark triple-pivot

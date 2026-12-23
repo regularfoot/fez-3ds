@@ -1,0 +1,24 @@
+press 256:27 33:20 64:22 16:13
+check p 7.5 24 22 -1 .74
+press 16:24 17:38 64:22 0:34 256:27 16:10 256:27 32:24 16:23
+check d6
+door tree_roots
+falls 0
+mark under-the-tree
+press 32:24 33:20 0:60 17:20 0:60 256:27 512:27 129:10 256:27 32:10 512:27 17:20 0:60 33:20 0:60 33:20 16:15 17:20 64:22 0:34 32:24 64:22 17:20 64:16 80:19 96:19 80:19
+pad 1
+pad 25 u
+falls 0
+mark roots-vines
+press 256:27 65:25 64:6 17:20 256:27 16:13 80:13
+check c 17.5 42 16.5 1 .71
+mark roots-new-grip
+pad 40 u
+falls 0
+pad 21 u
+mark roots-over
+press 256:27 128:18 256:27 32:96 128:18 1:15 0:60 32:41 16:32
+check d2
+door tree
+falls 0
+mark first-branches

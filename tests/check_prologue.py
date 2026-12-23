@@ -27,7 +27,9 @@ def speech(path,names,events,complete=True):
             assert page==sent[-1][1] and int(row["frame"])>sent[-1][3]+18
         sent.append((i,page,int(button),int(row["frame"])))
     if complete:
-        assert len(sent)==56 and len({e[1] for e in sent})==52
+        dot_count=sum(bool(re.fullmatch(r'dot-[0-9]+',s)) for s in names)
+        assert dot_count in (32,33)
+        assert len(sent)==23+dot_count and len({e[1] for e in sent})==19+dot_count
     if sent:
         subprocess.run(["build/dialogue-test","--lcd",path],
                        input="".join(f"{i} {page} {button}\n" for i,page,button,t in sent),

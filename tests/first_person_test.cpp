@@ -1,0 +1,187 @@
+#include "world_fixture.hpp"
+#include "packed.hpp"
+#include <vector>
+
+namespace {
+void near(float a,float b,float tolerance=.001f) {
+    if (fabsf(a-b)>=tolerance)
+        std::fprintf(stderr,"%s: %.6f != %.6f, player %.4f, %.4f, %.4f\n",
+                     sceneFiles[g.location],a,b,g.player.pos.x,g.player.pos.y,g.player.pos.z);
+    assert(fabsf(a-b)<tolerance);
+}
+
+void enter(unsigned level) {
+    g.newGame();
+    begin(level);
+    g.history.global|=WorldHistory::FirstPerson;
+    g.progress.hints|=1u<<MapHelp;
+}
+
+void look(unsigned side,bool behind,float height) {
+    const auto& p=g.player;
+    Vec3 before=p.pos;
+    const auto& r=g.room();
+    assert(p.grounded && p.background==behind && r.side==side);
+    for (unsigned i=0;i<206;++i) {
+        Input in{};
+        in.view=i==0 || i==175;
+        if (i>=36 && i<164) in.move=1;
+        if (i>=50 && i<80) in.climb=-1;
+        if (i>=90 && i<133) in.climb=1;
+        g.tick(in);
+        near(p.pos.x,before.x);
+        near(p.pos.y,before.y);
+        near(p.pos.z,before.z);
+        assert(p.background==behind && r.side==side && p.grounded);
+        if (i>=30 && i<175) {
+            assert(g.sight.active && g.sight.blend==1);
+            Vec3 head=g.sightPoint();
+            near(head.x,p.pos.x);
+            near(head.z,p.pos.z);
+            near(head.y,height);
+        }
+    }
+    assert(!g.sight.active);
+    g.markGround();
+    Save s{};
+    s.capture(g);
+    s.restore(g);
+    assert(g.location==s.location && r.side==side && p.background==behind);
+    near(p.pos.x,before.x);
+    near(p.pos.y,before.y);
+    near(p.pos.z,before.z);
+}
+
+void walk(unsigned firstIdle) {
+    for (unsigned k=0;k<155;++k) {
+        Input in{};
+        if (k>=15 && k<firstIdle) in.move=1;
+        g.tick(in);
+        if (g.location==Parlor) {
+            // Trace from the desktop game. The right corner touches
+            // the invisible fireplace volume one step before the push.
+            if (k==34) near(g.player.pos.z,7.932755f);
+            if (k==35) near(g.player.pos.z,7.853441f);
+            near(g.player.pos.x,k<35 ? 14.5f : 15.502f);
+            near(g.player.pos.y,1);
+        }
+    }
+}
+
+void touchView() {
+    enter(World);
+    Input button{};
+    button.back=true;
+    TouchControls control;
+    auto touch=[&](bool held,int x=0,int y=0) {
+        Input input{};
+        control.sample(input,TouchControls::Look,held,x,y);
+        assert(!input.view && !input.back);
+        g.tick(input);
+    };
+    touch(true,90,90);
+    touch(true,93,94);
+    assert(!g.sight.active && !g.looking);
+    touch(false);
+    assert(!g.sight.active);
+    touch(true,90,90);
+    for (int i=0;i<15;++i) touch(true,150,90);
+    touch(false);
+    assert(!g.sight.active && g.looking && g.player.glancing());
+    g.tick(button);
+    for (int i=0;i<32;++i) g.tick({});
+    assert(g.sight.active && g.sight.blend==1);
+    touch(true,120,115);
+    for (int i=0;i<12;++i) touch(true,170,75);
+    touch(false);
+    float yaw=g.sight.yaw,pitch=g.sight.pitch;
+    assert(g.sight.active && !g.sight.returning && fabsf(yaw)>.1f && fabsf(pitch)>.1f);
+    for (int i=0;i<35;++i) g.tick({});
+    near(g.sight.yaw,yaw);
+    near(g.sight.pitch,pitch);
+    touch(true,80,40);
+    touch(false);
+    assert(g.sight.active && !g.sight.returning);
+    g.tick(button);
+    for (int i=0;i<32;++i) g.tick({});
+    assert(!g.sight.active);
+    enter(World);
+    g.history.global&=~WorldHistory::FirstPerson;
+    g.tick(button);
+    assert(!g.sight.active);
+    enter(Village);
+    g.player.pos=g.story.sign;
+    g.player.pos.x+=.5f;
+    assert(g.interaction()==Sign);
+    g.tick(button);
+    assert(!g.sight.active && g.speech() && g.speech()->group==Sign);
+    g.tick(button);
+    assert(!g.sight.active);
+    std::puts("OK: B toggles unlocked glasses, signs keep priority, taps and swipes never toggle");
+}
+
+void rooms() {
+    enter(Parlor);
+    walk(38);
+    look(1,false,1.82125f);
+
+    enter(AreaLighthouseHouseA);
+    walk(77);
+    near(g.player.pos.z,10.502f);
+    look(0,false,1.82125f);
+
+    enter(Boiler);
+    walk(47);
+    near(g.player.pos.x,9.002f);
+    Input turn{};
+    turn.turn=1;
+    g.tick(turn);
+    for (unsigned i=0;i<60;++i) g.tick({});
+    look(2,true,7.80625f);
+    std::puts("OK: fireplace contact, lighthouse depth and boiler rear layer through pan, exit and reload");
+}
+
+void walls(const char* root) {
+    unsigned levels=0,count=0;
+    for (unsigned l=0;l<LocationCount;++l) {
+        auto& r=g.levels[l];
+        auto& h=r.info;
+        if (!h.walls) continue;
+        assert(!r.outside());
+        ++levels;
+        std::vector<Vertex> vertices(h.vertices);
+        std::vector<uint16_t> indices(h.indices+h.walls*6);
+        FILE* file=std::fopen((std::string(root)+"/"+sceneFiles[l]+".bin").c_str(),"rb");
+        assert(file && packed::mesh(file,r,vertices.data(),indices.data()));
+        std::fclose(file);
+        for (unsigned j=0;j<h.walls;++j) {
+            Wall w=r.walls[j];
+            const auto* index=indices.data()+h.indices+6*j;
+            for (int k=0;k<6;++k) assert(index[k]<h.vertices);
+            const auto& v=vertices[*index];
+            Vec3 a{v.x/64.f,v.y/64.f,v.z/64.f};
+            // The one horizontal interior plane is DRAPES_GROUND.
+            float ny=w.nx==0 && w.nz==0 ? 1.f : 0.f;
+            assert(!ny || l==AreaPurpleLodge);
+            for (int k=0;k<6;++k) {
+                const auto& point=vertices[index[k]];
+                near((point.x/64.f-a.x)*w.nx+(point.z/64.f-a.z)*w.nz+(point.y/64.f-a.y)*ny,0,.02f);
+            }
+            assert(w.faces(vertices.data(),index,{a.x+w.nx,a.y+ny,a.z+w.nz}));
+            assert(!w.faces(vertices.data(),index,{a.x-w.nx,a.y-ny,a.z-w.nz}));
+            ++count;
+        }
+    }
+    assert(levels>=35 && count>100);
+    std::printf("OK: both sides of %u wall planes in %u interiors\n",count,levels);
+}
+}
+
+int main(int argc,char** argv) {
+    assert(argc==2);
+    load(argv[1]);
+    touchView();
+    rooms();
+    walls(argv[1]);
+}
+

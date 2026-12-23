@@ -43,7 +43,7 @@ def build(content, output):
     check(len(defs)==len(set(name for _, name, _, _ in defs)) and len(defs)>60, "bank indices")
     fixed=len(defs)
     score=compile_score(content,defs)
-    check(len(defs)<=384,"music bank capacity")
+    check(len(defs)<=464,"music bank capacity")
     def encode(entry):
         kind, name, key, ms = entry
         ms=int(ms)
@@ -82,13 +82,16 @@ def build(content, output):
             records.append((f.tell(),frames,channels,gain))
             f.write(blob)
         total=f.tell()
+        # The tail shares the stream page cache once the resident budget is full.
+        resident=min(8*1024*1024,records[count][0])
+        check(total<=256*1024*1024,"streaming audio exceeds bank size")
         f.seek(0)
-        f.write(struct.pack("<4s6I",b"FZA3",RATE,count,fixed,len(defs),len(NAMES)*2,len(score)))
+        f.write(struct.pack("<4s6I",b"FZA3",RATE,count,fixed,len(defs),(len(NAMES)+1)*2,len(score)))
         for r in records: f.write(struct.pack("<IIIf",*r))
         f.write(score)
         check(f.tell()<=offset,"audio data overlap")
     return dict(rate=RATE,effects=count,streams=len(defs)-count,
-                resident=records[count][0],bytes=total,level_settings=len(levels),
+                resident=resident,bytes=total,level_settings=len(levels),
                 paths=[entry[2] for entry in defs])
 
 if __name__=="__main__":

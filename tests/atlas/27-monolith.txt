@@ -1,0 +1,76 @@
+walk 21.5
+face 1
+walk -25
+at core 1 40
+walk -21.4
+jump -18
+at core 1 42
+pad 14 r
+jump -14
+at core 1 44
+pad 14 r
+jump -10
+at core 1 46
+pad 14 r
+jump -6
+at core 1 48
+face 0
+jump 18
+at core 0 48
+door nature_hub
+falls 0
+press 512:27 32:48 16:10 32:6 129:10 0:60 16:14
+check d5
+door ritual
+falls 0
+mark ritual-arrival
+press 33:20 32:9 80:17 0:34 17:8 0:60 32:24 256:27 16:59
+check z 7.5 58 7.5 -1 .55
+falls 0
+pad 1 l
+pad 15
+check v0
+monolith idle
+collection 0 0
+mark first-rune
+press 0:6 64:2 0:3 256:30 0:1 64:2 0:3 1:2 0:3 128:2 0:3 512:30 0:1 64:2 0:3 128:2 0:3
+pad 150
+monolith rising
+mark monolith-rises
+pad 410
+monolith ready
+mark monolith
+press 32:35 256:27 32:28
+check v1
+idle
+check v1
+mark second-rune
+press 0:6 128:2 0:3 128:2 0:3 512:30 0:1 256:30 0:1 256:30 0:1 1:2 0:3 64:2 0:3
+pad 12
+monolith glitch
+mark ritual-shift
+pad 117
+monolith overlap
+mark ritual-heart
+pad 48
+monolith gone
+mark ritual-gone
+falls 0
+press 32:24 17:20 32:15 0:263
+check i0
+idle
+monolith taken
+collection 1 0
+mark first-heart
+press 256:27 32:17 129:10 16:15 0:24 129:10 32:15
+check d0
+door nature_hub
+falls 0
+pad 20
+door ritual
+pad 65
+monolith taken
+collection 1 0
+mark ritual-return
+door nature_hub
+falls 0

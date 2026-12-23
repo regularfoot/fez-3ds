@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FEZ³DS · Проверка анимаций</title>
+<style>
+:root{color-scheme:dark;--bg:#100f1c;--panel:#1a192a;--line:#39374e;--muted:#bcb7d4;--gold:#ffdb73;--blue:#bbb4ff;--pad:clamp(14px,2.4vw,36px);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#faf9ff;font-variant-numeric:tabular-nums}
+header,.row,figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+header{padding:15px var(--pad);border-bottom:1px solid var(--line);background:#161523}
+.brand{font-size:27px;font-weight:900;letter-spacing:-.08em;line-height:1}.brand sup{font-size:14px;color:var(--gold);letter-spacing:-.04em}
+a{color:var(--blue)}.brand{margin-right:auto}#marks button{font-size:13px;min-height:34px;padding:5px 9px}#marks{gap:7px}#build{max-width:100%}main{max-width:1580px;margin:auto;padding:20px var(--pad) 50px}
+label,small,p,figcaption{color:var(--muted)}
+h1{font-size:clamp(25px,3vw,34px);letter-spacing:-.025em;line-height:1.2;margin:.2em 0}
+p{margin:7px 0 16px;max-width:105ch}strong{color:#faf9ff}
+figcaption{justify-content:space-between;font-size:14px;min-height:44px}
+select,button{font:inherit;border:1px solid var(--line);padding:8px 13px;background:var(--panel);color:#fff;border-radius:7px;min-height:40px;cursor:pointer}
+button:hover,select:hover{border-color:var(--muted)}button:disabled,select:disabled{opacity:.55;cursor:default}
+#stages{gap:6px;margin-bottom:22px}
+#stages button{padding:7px 12px;font-size:14px}
+button[aria-pressed=true]{color:#11101c;background:var(--gold);border-color:var(--gold);font-weight:650}
+:focus-visible{outline:2px solid #fff;outline-offset:3px}
+#panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:12px 0}
+figure{margin:0;min-width:0}
+img{display:block;width:100%;height:auto;object-fit:contain;aspect-ratio:16/9;image-rendering:pixelated;background:#05050a;outline:1px solid #3c3b4e}
+#note{border-left:3px solid var(--gold);padding-left:12px;min-height:1.5em;margin-top:12px}
+#chapter{font-size:13px;font-weight:600;color:var(--gold);letter-spacing:.08em;text-transform:uppercase}
+#control{padding:12px 16px;background:var(--panel);border-radius:8px}
+input[type=range]{accent-color:var(--gold);flex:1;cursor:pointer;min-width:80px;margin:6px 0}
+summary{cursor:pointer}details{border-top:1px solid var(--line);padding-top:12px;margin:20px 0}
+.bar{background:var(--line);border-radius:2px;margin-top:10px;height:5px}
+.bar>div{border-radius:2px;height:100%;background:var(--blue)}
+#lt{background:var(--gold)}.data{font-size:13px;color:var(--muted);margin:7px 0}
+#step{max-width:100%}#eye{margin-left:auto}
+@media(max-width:700px){#panes{grid-template-columns:1fr;gap:2px}figcaption{font-size:13px}#stages{gap:5px;margin-bottom:16px}#stages button{flex:auto;font-size:13px;min-height:36px;padding:4px 8px}#control{padding:8px 6px;gap:6px}header{font-size:13px}#eye{margin-left:0}#step{width:100%}.data{font-size:12px}#at{display:none}}
+</style>
+<header><div class="brand">FEZ<sup>3DS</sup></div><a id="roomsLink" href="index.html">Локации</a><a id="scaleLink" href="screens.html">Масштаб</a><a id="other" hidden></a></header>
+<main>
+<nav class="row" id="stages" aria-label="Группа кадров"></nav>
+<div id="chapter"></div><h1 id="title"></h1>
+<p>Сравнение оригинала на Mac с портом в Azahar. Меняйте кадры стрелками ← →. <span id="hint">Клавиша B переключает сборку.</span></p>
+<div class="row">
+<select id="step" aria-label="Момент"></select>
+<select id="build" aria-label="Сборка 3DS"></select>
+<select id="eye" aria-label="Изображение 3DS"><option value="left">Левый глаз</option><option value="right">Правый глаз</option></select>
+</div>
+<div id="panes">
+<figure><figcaption><strong>FEZ · Mac</strong><span id="ma"></span></figcaption><img id="pc" alt="Кадр из FEZ на Mac" width="960" height="540"><div class="bar"><div id="mt"></div></div><div class="data" id="meta1"></div></figure>
+<figure><figcaption><strong id="version"></strong><span id="da"></span></figcaption><img id="ds" alt="Кадр из FEZ на 3DS" width="400" height="240"><div class="bar"><div id="lt"></div></div><div class="data" id="meta2"></div></figure>
+</div>
+<div id="control" class="row">
+<button id="back" aria-label="Предыдущий кадр">←</button>
+<input id="slider" type="range" min="0" max="0" value="0" aria-label="Номер контрольного момента"><button id="forward" aria-label="Следующий кадр">→</button>
+<small id="at"></small>
+</div>
+<p id="note" role="status"></p>
+<div id="marks" class="row"><small>Быстрый переход</small></div>
+<details><summary>Как сопоставлены кадры</summary>
+<p id="method">Время привязано к началу соответствующей фазы, а у логотипов к началу приближения. Первая и вторая заставки FEZ сняты по отдельности. В сцене получения фески на Mac воспроизведены четыре нажатия поворота из теста 3DS. Диалоги пропускались, поэтому общий хронометраж различается.</p>
+<p>Оба кадра показаны целиком с сохранением пропорций. Полосы под кадрами показывают примерный уровень яркости от 0 до 255. Для оценки яркости берётся среднее по всем пикселям кадра с удвоенным весом зелёного канала. Палитры, языки и случайные частицы влияют на результат. По отдельным моментам нельзя проверить плавность всей анимации.</p>
+<p id="scope">Сравнение охватывает заставки, приближения логотипа, встречу с Гексаэдром и возвращение в комнату. Диалоги и концовки в эту выборку не входят.</p>
+</details>
+</main>
+<script>
+'use strict'
+const cfg=/*CONFIG*/,frames=/*STEPS*/,$=s=>document.getElementById(s)
+const groups=[...new Set(frames.map(f=>f.group))]
+const fmt=n=>n.toLocaleString('ru-RU',{minimumFractionDigits:3,maximumFractionDigits:3})+' с'
+$('build').add(new Option(cfg.current,'now'))
+if(cfg.before)$('build').add(new Option(cfg.before,'old'))
+$('build').hidden=$('hint').hidden=!cfg.before
+$('roomsLink').hidden=!cfg.rooms
+$('scaleLink').hidden=!cfg.screens
+if(cfg.ending || cfg.endLink){
+ $('other').hidden=cfg.ending?!cfg.intro:false
+ $('other').href=cfg.ending?'ceremony.html':'endings.html'
+ $('other').textContent=cfg.ending?'Заставки и феска':'Финалы · спойлеры'
+}
+if(cfg.ending){
+ document.title='FEZ³DS · Финалы'
+ $('eye').hidden=true
+ $('method').textContent='Сравнение привязано к началу каждой фазы. В диагностическом режиме за один вывод проходит 25 игровых тактов. На экран передаётся предыдущий кадр. Для него взято время из повторного прогона на компьютере.'
+ $('scope').textContent=cfg.scope
+}
+for(const tag of cfg.marks||['Trixel Engine','В луче','Касание и свет','Разрушение','Фрагменты','Помехи']){
+ const i=frames.findIndex(f=>f.tag===tag)
+ if(i<0)continue
+ const b=document.createElement('button')
+ b.textContent=tag
+ b.onclick=()=>show(i)
+ $('marks').append(b)
+}
+let current=frames.findIndex(f=>f.tag===(cfg.first||'Разрушение'))
+if(current<0)current=0
+let init=Number(new URLSearchParams(location.hash.slice(1)).get('k'))
+if(location.hash.includes('k=')&&Number.isInteger(init)&&frames[init])current=init
+for(const g of groups){
+ const b=document.createElement('button')
+ b.textContent=g
+ b.onclick=()=>show(frames.findIndex(f=>f.group===g))
+ $('stages').append(b)
+}
+$('slider').max=frames.length-1
+let last=''
+function show(k){
+ if(!frames[k])return
+ current=k
+ const f=frames[k]
+ if(last!==f.group){
+  $('step').replaceChildren()
+  frames.forEach((v,i)=>{if(v.group===f.group)$('step').add(new Option(cfg.ending?v.tag+' · '+fmt(v.time):v.tag,String(i)))})
+  last=f.group
+ }
+ $('step').value=String(k)
+ $('slider').value=k
+ $('back').disabled=k===0
+ $('forward').disabled=k===frames.length-1
+ for(const b of $('stages').children)b.setAttribute('aria-pressed',String(b.textContent===f.group))
+ $('at').textContent=(k+1)+' / '+frames.length
+ $('title').textContent=f.tag
+ $('chapter').textContent=f.group+' · '+(k+1)+' / '+frames.length
+ const missing=$('build').value==='old'&&!f.old
+ const old=$('build').value==='old'&&!missing
+ const shot=old?f.old:f
+ const right=!!shot.right&&$('eye').value==='right'
+ const lum=right?shot.lum[2]:shot.lum[1]
+ $('eye').disabled=!shot.right
+ $('version').textContent='FEZ³DS · '+(old?cfg.before:cfg.current)
+ $('ma').textContent=fmt(f.original)
+ $('da').textContent=fmt(shot.time??f.time)
+ $('meta1').textContent='Кадр '+f.mp+' · яркость '+f.lum[0].toLocaleString('ru-RU')
+ $('meta2').textContent=(cfg.ending?'Кадр ':'Такт ')+(shot.dp??f.dp)+' · яркость '+lum.toLocaleString('ru-RU')+(shot.right?(right?' справа':' слева'):cfg.ending?' · левый глаз':' · одинаковые глаза')
+ $('mt').style.width=f.lum[0]/2.55+'%'
+ $('lt').style.width=lum/2.55+'%'
+ $('pc').src=f.mac
+ $('ds').src=right?shot.right:shot.left
+ const gap=shot.delta??f.delta
+ $('note').textContent=(missing?'В выбранной версии нет близкого кадра этой фазы. Показана '+cfg.current+'. ':'')+(gap?'Разница по времени внутри фазы составляет '+gap+' мс. ':'Время внутри фазы совпадает с точностью до миллисекунды. ')+f.note
+ try{history.replaceState(null,'','#k='+current)}catch{}
+}
+$('build').onchange=$('eye').onchange=()=>show(current)
+$('step').onchange=e=>show(Number(e.target.value))
+$('slider').oninput=e=>show(Number(e.target.value))
+$('back').onclick=()=>show(current-1)
+$('forward').onclick=()=>show(current+1)
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||/^(INPUT|SELECT)$/.test(e.target.tagName))return
+ if(e.code==='KeyB'&&cfg.before){
+  $('build').value=$('build').value==='old'?'now':'old'
+  show(current)
+ }else if(e.key==='ArrowLeft')show(current-1)
+ else if(e.key==='ArrowRight')show(current+1)
+ else return
+ e.preventDefault()
+})
+show(current)
+</script></html>

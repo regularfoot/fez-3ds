@@ -1,6 +1,9 @@
 """Directional mesh compilation for FEZ's fixed front-view prologue."""
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
+import re
+from support import schema
 
 from fez_content import Record, check
 
@@ -20,6 +23,10 @@ class Surface:
     uv0: tuple
     uv1: tuple
     door: int
+
+
+def neon(plane):
+    return 'NEON' in plane.name and plane.name.endswith('_GLOW')
 
 
 def front_faces(mesh, rotation, rotate):
@@ -54,6 +61,62 @@ def add_materials(atlas, visible, materials):
         atlas.add(key, materials[key], "mesh", Record(vertices=vertices))
 
 
+# Local action numbers are FezEngine's NpcAction values. The level may
+# omit Turn or an alternate idle; the original host resolves those by path.
+ACTIONS = ("None", "Idle", "Idle2", "Idle3", "Walk", "Turn", "Talk",
+           "Burrow", "Hide", "ComeOut", "TakeOff", "Fly", "Land")
+
+
+@lru_cache(maxsize=1)
+def wildlife_sounds():
+    paths=re.findall(r'^SFX\(\w+, "([^"]+)"',schema("sounds.inc"),re.M)
+    return {path:i for i,path in enumerate(paths) if path.startswith("wildlife/")}
+
+
+# Same order as the contiguous talk loops in sounds.inc. Owls use the
+# landing and departure host. A ghost's voice is driven by the lightning actor.
+VOICES = ("","ZuMan","ZuWoman","ZuGirl","ZuBoy","ZuElder","Geezer",
+          "Boy","Girl","Glasses","FuManchu","Blondette","Brunette")
+
+
+def npc_profile(content, npc, anims):
+    base="character animations/"+npc.name.lower()+"/"
+    path=base+"metadata"
+    if npc.actor==76:
+        return 0,npc.speed,0
+    meta=content.open(path)
+    meta.tag("NpcMetadata")
+    speed=meta.real()
+    flee=meta.boolean()
+    sound=meta.text()
+    triggers=meta.array(meta.integer,"List")
+    meta.done()
+    check(0<speed<10 and len(triggers)<=1 and len(anims.profiles)<48,
+          "invalid NPC metadata "+npc.name)
+    voice=0
+    if not flee and npc.actor!=38:
+        check(triggers==[6] and sound.startswith("Npc/TalkLoop"),"NPC voice "+npc.name)
+        voice=VOICES.index(sound[len("Npc/TalkLoop"):])
+    clips=[0]*len(ACTIONS)
+    for num,name in enumerate(ACTIONS):
+        if num in npc.actions:
+            animation=npc.actions[num].animation
+        elif num not in (0,1,4,6) and base+name.lower() in content.index:
+            animation=name
+        else:
+            continue
+        clips[num]=anims.add(base+animation)
+    check((clips[1] or clips[4]) and bool(clips[8])==bool(clips[9])
+          and bool(clips[10])==bool(clips[11]), "incomplete NPC clips "+npc.name)
+    check((clips[1] and clips[4] and not npc.speech) if flee else clips[6],
+          "NPC actions "+npc.name)
+    trigger=triggers[0] if flee and triggers else 0
+    effect=wildlife_sounds()[sound.lower()] if trigger else 0
+    check(not trigger or (0<trigger<len(clips) and clips[trigger]), "wildlife sound trigger")
+    anims.profiles.append((*clips,trigger,effect,npc.offset[1]))
+    return len(anims.profiles),speed,voice
+
+
 def decorations(content, level, anims, outside, group_motion):
     # Type, idle/walk/speech clips, source ID, position, patrol X/Z displacement, speed.
     sprites = []
@@ -61,7 +124,7 @@ def decorations(content, level, anims, outside, group_motion):
         keys=["flare_alpha","smooth_ray"]
         if level.name=="ELDERS":
             keys.extend("zuish_matrix/"+str(i) for i in range(1,9))
-            keys.extend(("verticalgradient","horizontalgradient"))
+            keys.extend(("verticalgradient","horizontalgradient","deal_with_it","deal_with_3d"))
         for i,k in enumerate(keys):
             seq=anims.still("fx/"+k,content.open("other textures/"+k).texture(),"sprite")
             sprites.append((6,seq,seq,seq,i,0,0,0,0,0,0))
@@ -79,7 +142,8 @@ def decorations(content, level, anims, outside, group_motion):
             anims.horizon=(len(sky.layers),flags,sky.offset,
                            sky.wind if sky.scrolling else 0.,*sky.spacing[:8])
         if sky.stars:
-            sprites.append((4,0,0,0,0,0,0,-36,0,0,0))
+            floor=(1. if level.sky in ("PYRAMID_SKY","ABOVE") else .25 if level.sky=="OBS_SKY" else 0.)
+            sprites.append((4,0,0,0,0,0,0,-36,floor,0,0))
         for i,layer in enumerate(sky.layers):
             tex=content.open(path+layer.name).texture()
             # Parallax uses the original extent even on a smaller atlas page.
@@ -110,17 +174,46 @@ def decorations(content, level, anims, outside, group_motion):
                 tex=Record(w=256,h=256,pixels=weights)
             frame=anims.still("layer:"+layer.name,tex,"sky")
             sprites.append((5,frame,frame,frame,i,width,height,-30+i,layer.opacity,layer.fog,0))
+        if sky.clouds:
+            check(sky.density==1 and 0<=sky.spacing[8]<=1 and len(sky.clouds)<=8,
+                  f"unexpected cloud distribution in {level.sky}")
         for i, name in enumerate(sky.clouds):
             frame = anims.still(name, content.open(path + name).texture(), "cloud")
-            sprites.append((2, frame, frame, frame, i, i*9.25, 0, -5, 0, 0, .13*sky.wind))
+            sprites.append((2, frame, frame, frame, i, 0, 0, -5, sky.density, sky.spacing[8], sky.wind))
     for i, plane in level.planes.items():
-        if not plane.animated:
+        moria=plane.name.upper()=="MORIA_GLOW"
+        if not plane.animated and not moria and not neon(plane):
             continue
-        check(not plane.lightmap, f"animated lightmap {i}")
-        clip = anims.add("background planes/" + plane.name)
-        check(0<=i<65536, "plane index")
-        binding=i | group_motion.get(plane.group,0)<<16
-        sprites.append((0, clip, clip, clip, binding, *plane.position, *plane.scale))
+        check(not plane.lightmap and not plane.repeat_x and plane.opacity==1 and
+              plane.color==(255,255,255,255), f"unexpected animated material {i}")
+        path="background planes/"+plane.name
+        # BackgroundPlane.Initialize rebuilds the plane using FrameWidth
+        # and FrameHeight. The serialized size can still include padding.
+        width,height=plane.size[:2]
+        if plane.actor==79:
+            anims.giant=True
+            clip=0
+            flow=content.open(path).animation()
+            width,height=flow.fw/16.,flow.fh/16.
+        elif moria or neon(plane):
+            clip=anims.still(path,content.open(path).texture(),"sprite")
+        else:
+            clip=anims.add(path)
+            width,height=anims.dimensions[clip]
+        splash=clip
+        if plane.actor in (46,47):
+            family="sewer/sewer" if level.liquid==4 else "waterpink/water" if level.liquid==5 else "water/water"
+            size="small" if plane.actor==47 else "large"
+            splash=anims.add("background planes/"+family+"_"+size+"_splash")
+        flags=(int(plane.double) | int(plane.cross)<<1 | int(plane.billboard)<<2 |
+               int(plane.repeat_y)<<3 | int(plane.fullbright)<<4 | int(plane.sync)<<5 |
+               int(moria)<<6 | int(neon(plane))<<7 | plane.actor<<8)
+        check(0<=i<65536 and len(anims.planes)<128, "plane index")
+        binding=i | group_motion.get(plane.group,0)<<16 | len(anims.planes)<<24
+        anims.planes.append((flags,*plane.rotation))
+        sprites.append((0,clip,splash,clip,binding,*plane.position,
+                        width*plane.scale[0],height*plane.scale[1],height))
+    owl_animations=False
     for i, npc in level.npcs.items():
         def clip(action):
             name = npc.actions[action].animation
@@ -129,5 +222,12 @@ def decorations(content, level, anims, outside, group_motion):
         walk = clip(4) if 4 in npc.actions else clip(1)
         idle = clip(1) if 1 in npc.actions else walk
         talk = clip(6) if 6 in npc.actions else idle
-        sprites.append((1, idle, walk, talk, i, *npc.position, npc.offset[0], npc.offset[2], npc.speed))
+        check(i<256 and npc.actor in (0,38,76),level.name+": NPC type")
+        if npc.actor==76 and not owl_animations:
+            sprites.append((6,clip(11),clip(10),clip(12),17,0,0,0,0,0,0))
+            sprites.append((6,clip(2),idle,idle,18,0,0,0,0,0,0))
+            owl_animations=True
+        behavior,speed,voice=npc_profile(content,npc,anims)
+        tag=i | behavior<<8 | npc.actor<<16 | voice<<24
+        sprites.append((1,idle,walk,talk,tag,*npc.position,npc.offset[0],npc.offset[2],speed))
     return sprites

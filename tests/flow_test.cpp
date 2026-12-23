@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <vector>
 #include <algorithm>
+#include <array>
 using namespace fez;
 using S=Screen;
 namespace {
@@ -26,6 +27,61 @@ void step(Input input={},int times=1) {
     }
 }
 void tap(Input input) { step(input); step(); }
+void splashes() {
+    auto keep=f.screen;
+    float time=f.time;
+    auto bounds=[]() {
+        int left=400,right=0,top=240,bottom=0;
+        for (int y=0;y<240;++y) for (int x=0;x<512;++x) {
+            unsigned pixel=ui[Canvas::offset(x,y)];
+            if (x>=400) assert(!pixel);
+            if ((pixel&255)<128) continue;
+            left=std::min(left,x); right=std::max(right,x);
+            top=std::min(top,y); bottom=std::max(bottom,y);
+        }
+        return std::array<int,4>{left,top,right,bottom};
+    };
+    auto check=[&](int left,int top,int right,int bottom) {
+        auto box=bounds();
+        assert(std::abs(box[0]-left)<=2 && std::abs(box[1]-top)<=2);
+        assert(std::abs(box[2]-right)<=2 && std::abs(box[3]-bottom)<=2);
+    };
+    // Source bounds in the Mac intro scaled to the top LCD by width.
+    f.screen=S::Polytron;
+    f.time=2.38f;
+    panel.emblem(ui,f);
+    check(126,27,271,172);
+    panel.splash(ui,f);
+    check(126,177,273,215);
+    f.screen=S::Trapdoor;
+    panel.splash(ui,f);
+    check(34,77,365,164);
+    f.screen=S::Trixel;
+    f.time=1.46f;
+    panel.splash(ui,f);
+    check(142,44,257,95);
+    panel.emblem(ui,f);
+    check(150,91,269,211);
+    // The projected CMY planes overlap to produce red, green, blue
+    // and black. A small cube made of three disjoint faces fails here.
+    for (unsigned ink:{0xff00ffu,0x00ffffu,0xffff00u,0xff0000u,0x00ff00u,0x0000ffu,0u}) {
+        unsigned n=0;
+        for (int y=90;y<213;++y) for (int x=148;x<272;++x)
+            n+=ui[Canvas::offset(x,y)]==((ink<<8)|255);
+        assert(n>100);
+    }
+    f.time=.65f; panel.emblem(ui,f);
+    auto in=bounds();
+    f.time=2.25f; panel.emblem(ui,f);
+    auto out=bounds();
+    assert(in[0]<140 && in[2]>275 && in[1]<75);
+    assert(out[1]>in[1] && out[3]>205);
+    f.time=.1f; panel.emblem(ui,f);
+    assert(bounds()[0]==400);
+    f.screen=keep;
+    f.time=time;
+}
+
 void screen(S s) {
     assert(f.screen==s);
     if (!f.menu()) return;
@@ -44,6 +100,8 @@ void load(const char* root) {
     assert(file && g.story.read(file)); fclose(file);
     file=fopen((base+"/panel.bin").c_str(),"rb");
     assert(file && panel.read(file)); fclose(file);
+    auto hint=std::u16string(panel.text(Label::FPVIEW_INSTRUCTIONS));
+    assert(hint.find(u"TOUCH")==hint.npos && hint.find(char16_t(0xe001))!=hint.npos);
     assert(g.linked());
     g.reset();
 }
@@ -51,7 +109,7 @@ void load(const char* root) {
 void lower(const char* path) {
     std::vector<uint16_t> atlas(1024*1024);
     std::ifstream src(std::string(path)+"/navigation.bin",std::ios::binary);
-    src.seekg(-std::streamoff(atlas.size()*2),std::ios::end);
+    src.seekg(-std::streamoff(atlas.size()*2+512*256*2),std::ios::end);
     src.read(reinterpret_cast<char*>(atlas.data()),atlas.size()*2);
     assert(src.good());
     std::vector<uint8_t> data(320*240*3+2,91);
@@ -88,8 +146,14 @@ void lower(const char* path) {
             if (i!=j && ((j && g.story.nodes[j].parent==i) || (i && g.story.nodes[i].parent==j))) ++links;
         assert(links<=24);
     }
+    // The map must change only the area to the right of the counters.
+    verify(LowerScreen::Counters,"before-map");
+    auto beforeMap=data;
     g.progress.hints|=1u<<WorldMap;
     verify(LowerScreen::Region,"region");
+    constexpr unsigned columnEnd=1+86*240*3;
+    assert(std::equal(beforeMap.begin(),beforeMap.begin()+columnEnd,data.begin()));
+    assert(!std::equal(beforeMap.begin()+columnEnd,beforeMap.end(),data.begin()+columnEnd));
     for (unsigned i=0;i<LocationCount;++i) g.progress.visit(i);
     g.change();
     verify(LowerScreen::Region,"region-full");
@@ -150,7 +214,26 @@ void menus(const char* path) {
     screen(S::Options);
     tap(A); screen(S::Controls); tap(B);
     tap(down); tap(A); screen(S::Settings);
-    tap(A); assert(!f.store.stereo); tap(B);
+    tap(A); assert(!f.store.stereo);
+    assert(f.store.worldScale==Store::DefaultScale && f.rows()==2);
+    tap(down);
+    for (unsigned i=0;i<4;++i) tap({-1});
+    for (unsigned scale=4;scale<=8;++scale) {
+        assert(f.choice==1 && !f.store.stereo && f.store.worldScale==scale);
+        screen(S::Settings);
+        if (auto* dump=getenv("FEZ_LCD")) {
+            std::ofstream out(std::string(dump)+"/scale-"+std::to_string(scale)+".raw",std::ios::binary);
+            for (int x=0;x<400;++x) for (int y=239;y>=0;--y) {
+                unsigned v=ui[Canvas::offset(x,y)];
+                out.put(char(v>>8)); out.put(char(v>>16)); out.put(char(v>>24));
+            }
+            assert(out.good());
+        }
+        tap({1});
+    }
+    assert(f.store.worldScale==8);
+    tap(A); assert(f.store.worldScale==4);
+    tap({1}); tap(B);
     tap(down); tap(A); screen(S::Audio);
     tap({-1}); tap(down); tap({-1}); tap({-1});
     assert(f.store.sound==9 && f.store.music==8);
@@ -205,7 +288,24 @@ void files(const char* path) {
     Store a{};
     a.load(path);
     assert(a.slots[0].used() && a.slots[1].used() && !a.slots[2].used());
-    assert(!a.stereo && a.sound==9 && a.music==8);
+    assert(!a.stereo && a.sound==9 && a.music==8 && a.worldScale==5);
+    // FSO1, FSO2 and a damaged options file must never change slot records.
+    a.worldScale=Store::DefaultScale;
+    assert(a.settings());
+    Store legacy{};
+    legacy.load(path);
+    assert(!legacy.stereo && legacy.sound==9 && legacy.music==8 && legacy.worldScale==6);
+    legacy.worldScale=8;
+    assert(legacy.settings());
+    Store chosen{};
+    chosen.load(path);
+    assert(chosen.worldScale==8 && chosen.stereo==legacy.stereo);
+    auto settings=root+"/settings.v1";
+    std::fstream(settings,std::ios::binary|std::ios::in|std::ios::out).seekp(16).put(7);
+    Store damaged{};
+    damaged.load(path);
+    assert(damaged.worldScale==6 && damaged.sound==10 && damaged.slots[1].used());
+    f.store.worldScale=Store::DefaultScale;
     a.slots[0].restore(g);
     assert(g.fez && g.dotDone && g.location==House3D);
     g.location=World;
@@ -242,6 +342,56 @@ void files(const char* path) {
     std::puts("OK: milestones, settings, slot isolation, time and progress, truncated writes and CRC");
 }
 
+void queuedSaves() {
+    char dir[]="/tmp/fez-queue-XXXXXX";
+    assert(mkdtemp(dir));
+    f=Flow{};
+    g.newGame();
+    f.boot(dir);
+    f.loaded=true;
+    f.show(S::Play);
+    f.startWriter();
+    // The main thread hasn't collected the first write yet. The last of
+    // the two newer states should replace the pending one.
+    for (int i=1;i<=3;++i) {
+        g.playTime=float(i);
+        g.change();
+        f.checkpoint(g);
+        assert(f.saving && !f.store.sequence[0]);
+    }
+    f.pollWrites(true);
+    assert(!f.saving && !f.writeError && f.store.sequence[0]==2);
+    assert(f.saved==g.revision && f.store.slots[0].seconds==3);
+    Input pause{};
+    pause.start=true;
+    step(pause);
+    assert(f.screen==S::Pause && !f.saving);
+    f.show(S::Play);
+    f.paused=false;
+
+    // Deny the next page, then ensure retry keeps the good one intact.
+    auto a=std::string(dir)+"/slot1.a",b=std::string(dir)+"/slot1.b";
+    assert(!std::remove(a.c_str()) && !mkdir(a.c_str(),0700));
+    g.playTime=4;
+    g.change();
+    f.checkpoint(g,true);
+    f.pollWrites(true);
+    assert(f.writeError && f.store.sequence[0]==2 && f.store.slots[0].seconds==3);
+    Store backup{};
+    backup.load(dir);
+    assert(backup.sequence[0]==2 && backup.slots[0].seconds==3);
+    assert(!rmdir(a.c_str()));
+    g.playTime=5;
+    g.change();
+    f.checkpoint(g,true);
+    f.stopWriter();
+    Store restored{};
+    restored.load(dir);
+    assert(!f.saving && !f.writeError && restored.sequence[0]==3 && restored.slots[0].seconds==5);
+    assert(!std::remove(a.c_str()) && !std::remove(b.c_str()) && !rmdir(dir));
+    std::puts("OK: queued checkpoints, duplicate pause, failed write, retry and shutdown");
+}
+
 void navigation() {
     f.active=false;
     g.resume(true);
@@ -267,6 +417,66 @@ void navigation() {
         tap(B);
     }
     assert(!g.speech() && g.overlay==Overlay::Map);
+    const auto initial=g.nav;
+    const auto first=g.cursor;
+    TouchControls touch;
+    Input drag{};
+    touch.sample(drag,TouchControls::Map,true,100,100);
+    touch.sample(drag,TouchControls::Map,true,102,101);
+    assert(!drag.dragX && !drag.dragY);
+    touch.sample(drag,TouchControls::Map,true,120,106);
+    touch.sample(drag,TouchControls::Map,true,132,116);
+    assert(drag.dragX==32 && drag.dragY==16);
+    touch.sample(drag,TouchControls::Map,false,0,0);
+    Input tapOnly{};
+    touch.sample(tapOnly,TouchControls::Map,true,12,86);
+    touch.sample(tapOnly,TouchControls::Map,false,0,0);
+    assert(!tapOnly.dragX && !tapOnly.dragY && !tapOnly.view);
+    for (int level=0;level<5;++level) for (int view=0;view<4;++view) {
+        auto& n=g.nav;
+        n=initial;
+        n.time=1;
+        n.level=level;
+        n.zoom=n.radius();
+        n.angle=n.target=float(view);
+        n.tilt=.55f;
+        const auto before=n;
+        step(drag);
+        assert(n.target>before.target && n.tilt>before.tilt);
+        const auto goal=n.target,tilt=n.tilt;
+        step({},48);
+        assert(n.angle==goal && n.tilt==tilt);
+        assert(!memcmp(&before.center,&n.center,sizeof(n.center)));
+        // A right/left or up/down stroke must orbit exactly like the C Stick.
+        for (int sign:{-1,1}) for (bool horizontal:{false,true}) {
+            Input stroke{},stick{};
+            if (horizontal) { stroke.dragX=3*sign; stick.lookX=float(sign); }
+            else { stroke.dragY=-3*sign; stick.lookY=float(sign); }
+            n=before;
+            step(stick,10);
+            auto reference=n;
+            n=before;
+            step(stroke,10);
+            assert(n.target==reference.target && n.angle==reference.angle && n.tilt==reference.tilt);
+            assert(!memcmp(&before.center,&n.center,sizeof(n.center)));
+        }
+        n=before;
+        Input swipe{};
+        swipe.dragY=239;
+        step(swipe);
+        assert(n.tilt==1.25f);
+        swipe.dragY=-239;
+        step(swipe);
+        assert(n.tilt==-1.25f);
+        n=before;
+        step({1});
+        assert(memcmp(&before.center,&n.center,sizeof(n.center)));
+        assert(n.target==before.target && n.tilt==before.tilt);
+    }
+    std::puts("OK: touch matches C Stick orbit at 5 zooms and 4 angles, Circle Pad pans");
+    g.nav=initial;
+    g.cursor=first;
+    g.mapSide=side;
     panel.inventory(ui,g);
     for (int y=0;y<240;++y) {
         for (int x=400;x<512;++x) assert(!ui[Canvas::offset(x,y)]);
@@ -313,33 +523,245 @@ void navigation() {
     std::puts("OK: 138 MapTree nodes, first-use help, map camera, zoom limits, inventory and freeze");
 }
 
+void tome() {
+    // All sixteen printed sides must be reachable, including the back
+    // of the eighth leaf. The endpaper is a separate, ninth sheet.
+    auto& n=g.nav;
+    n={};
+    n.face=2;
+    n.paper=1;
+    g.inventory.artifacts=1;
+    g.inventory.artifactOrder[0]=Tome-NumberCube;
+    g.overlay=Overlay::Treasure;
+    Input use{},left{},right{};
+    use.interact=true; left.turn=-1; right.turn=1;
+    step(use);
+    step({},51);
+    assert(n.bookOpen && n.cover<1 && n.cover>.98f);
+    step();
+    assert(n.spread(0));
+    tap(right);
+    assert(n.spread(0));
+    for (unsigned j=1;j<=9;++j) {
+        step(left);
+        step({},14);
+        assert(n.pages[j-1]>.95f && !n.spread(j));
+        step();
+        assert(n.spread(j));
+    }
+    tap(left);
+    assert(n.spread(9));
+    for (int j=8;j>=0;--j) {
+        step(right);
+        step({},15);
+        assert(n.spread(unsigned(j)));
+    }
+    for (int j=0;j<9;++j) tap(left);
+    assert(n.pages[8]>0 && n.pages[8]<n.pages[7]);
+    step({},16);
+    assert(n.spread(9));
+    step(B);
+    step({},16);
+    assert(!n.bookOpen && n.cover>0 && n.pages[8]==0 && n.pages[0]>0);
+    step({},10);
+    assert(!n.cover && !n.pages[0] && g.overlay==Overlay::Treasure);
+    tap(B);
+    assert(g.overlay==Overlay::Inventory);
+    tap(B);
+    assert(g.overlay==Overlay::None);
+    std::puts("OK: tome endpaper, all 16 printed sides, overlapping turns and staggered close");
+}
+
+void heartCodes() {
+    // Exercise the same inventory and directional input path as the hardware.
+    // The full journey checks the other artifact order and both reboots.
+    auto open=[](unsigned room, unsigned hearts) {
+        f.active=false;
+        g.resume(true);
+        g.location=room;
+        g.reset();
+        g.inventory.hearts=hearts;
+        g.inventory.artifacts=4;
+        for (unsigned i=0;i<4;++i) g.inventory.artifactOrder[i]=i;
+        g.overlay=Overlay::Inventory;
+        g.nav={};
+        g.nav.face=2;
+    };
+    auto inspect=[](unsigned kind) {
+        assert(g.overlay==Overlay::Inventory);
+        g.nav.selection[2]=kind-NumberCube;
+        g.menuStep(A);
+        assert(g.overlay==Overlay::Treasure);
+        for (int i=0;i<20;++i) g.menuStep({});
+    };
+    auto leave=[] {
+        g.menuStep(B);
+        assert(g.overlay==Overlay::Inventory);
+        for (int i=0;i<20;++i) g.menuStep({});
+    };
+    auto type=[](const char* text) {
+        for (;*text;++text) {
+            Input pad{};
+            pad.code=*text=='L' ? 16 : *text=='R' ? 32 : 64;
+            pad.turn=*text=='L' ? -1 : *text=='R' ? 1 : 0;
+            g.menuStep(pad);
+            g.menuStep({});
+        }
+    };
+    constexpr auto letters="LRRLRLLL", digits="RRRLRRLL";
+    for (unsigned n=0;n<3;++n) {
+        open(AreaTempleOfLove,n);
+        inspect(LetterCube); type(letters); leave();
+        inspect(NumberCube); type(digits);
+        assert(!g.nav.heartCodes && !(g.history.global&WorldHistory::HeartReboot));
+    }
+    open(House3D,3);
+    inspect(NumberCube); type(digits);
+    assert(!g.nav.heartCodes);
+    open(AreaTempleOfLove,3);
+    inspect(TriSkull); type(digits); type(letters); leave();
+    inspect(LetterCube); type(digits); leave();
+    inspect(NumberCube); type(letters); type("RRRL"); leave();
+    inspect(NumberCube); type("RRLL"); type("RRRLARRLL");
+    assert(!g.nav.heartCodes);
+    type(digits);
+    assert(g.nav.heartCodes==2 && g.heart.phase==Game::Heart::Waiting);
+    leave();
+    g.menuStep(B);
+    assert(g.overlay==Overlay::None);
+    Input bag{}; bag.inventory=true;
+    for (int i=0;i<40;++i) g.menuStep({});
+    g.menuStep(bag);
+    assert(g.overlay==Overlay::Inventory && !g.nav.heartCodes);
+    g.nav.face=2;
+    inspect(NumberCube); type(digits); leave();
+    inspect(LetterCube); type(letters);
+    assert(g.heart.phase==Game::Heart::Closing && g.overlay==Overlay::Inventory);
+    assert((g.history.global&WorldHistory::HeartReboot) && (g.progress.solved[g.location]&(1u<<30)));
+    for (int i=0;i<20;++i) g.menuStep({});
+    assert(g.overlay==Overlay::None && g.nav.closing>0);
+    g.reset();
+    assert(g.heart.phase==Game::Heart::Absent);
+    g.overlay=Overlay::Inventory;
+    g.nav.face=2;
+    inspect(NumberCube); type(digits);
+    assert(!g.nav.heartCodes);
+    std::puts("OK: temple heart, all prerequisites, split codes, inventory reset and reverse order");
+}
+
 void camera() {
     f.active=false;
     g.resume(true);
     g.location=World;
     g.reset();
     assert(g.room().zoom()==3 && g.levels[Village].zoom()==4 && g.levels[House].zoom()==5);
+    for (unsigned scale=4;scale<=8;++scale) {
+        f.store.worldScale=scale;
+        assert(g.zoom()*16/3==4*scale);
+        for (auto act:{Act::Meeting,Act::Delivery,Act::DotTour,Act::DotPan}) {
+            g.act=act;
+            assert(g.zoom()==g.room().zoom());
+        }
+        g.act=Act::Free;
+        auto screen=f.screen;
+        f.screen=Screen::Flight;
+        assert(g.zoom()==g.room().zoom());
+        f.screen=screen;
+        assert(g.zoom()*16/3==4*scale && f.store.worldScale==scale);
+        const auto start=g.camera;
+        const auto& world=g.room();
+        const float u=world.across(g.player.pos);
+        for (float direction:{-1.f,1.f}) {
+            for (float offset:{23.f,25.f}) {
+                g.camera=world.point(u-direction*offset/g.pixelsPerUnit(),start.y,world.depth(start));
+                float before=world.across(g.camera);
+                g.follow(Tick);
+                float moved=direction*(world.across(g.camera)-before);
+                assert(offset<24 ? moved==0 : moved>0);
+            }
+        }
+        g.camera=start;
+        for (const auto& r:g.levels) {
+            if (r.outside() && !r.fixed() && !r.pan()) assert(r.fieldZoom(scale)==.75f*scale);
+            else assert(r.fieldZoom(scale)==r.fieldZoom());
+        }
+    }
+    f.store.worldScale=Store::DefaultScale;
     assert(g.zoom()*16/3==24 && g.levels[Village].fieldZoom()==4.5f && g.levels[House].fieldZoom()==6);
     for (const auto& r:g.levels) {
         if (r.outside()) {
             assert(r.fieldZoom()==(!r.fixed() && !r.pan() ? 4.5f : float(r.zoom())));
             continue;
         }
+        if (!r.info.portals) {
+            assert(r.standalone() && r.fieldZoom()==r.zoom());
+            continue;
+        }
         float pixels=r.fieldZoom()*(16.f/3);
         assert(pixels==roundf(pixels) && r.fieldZoom()>r.zoom());
-        const auto& box=r.batches[0];
-        assert((box.high.y-r.info.focus.y)*pixels<=119);
-        assert((r.info.focus.y-box.low.y)*pixels<=119);
+        assert(r.info.batches || r.info.walls);
+        for (unsigned j=0;j<r.info.batches;++j) {
+            const auto& box=r.batches[j];
+            if (box.object!=Static) continue;
+            assert((box.high.y-r.info.focus.y)*pixels<=119);
+            assert((r.info.focus.y-box.low.y)*pixels<=119);
+        }
         for (unsigned i=0;i<r.info.portals;++i) {
             const auto& d=r.doors[i];
             assert((r.info.focus.y-d.bottom)*pixels<120);
         }
     }
+    TouchControls touch;
+    using T=TouchControls;
+    auto sample=[&](T::Mode mode,bool held,int x=0,int y=0) {
+        Input input{};
+        touch.sample(input,mode,held,x,y);
+        assert(!input.move && !input.climb && !input.dragX && !input.dragY);
+        return input;
+    };
+    for (int sign:{-1,1}) for (bool horizontal:{false,true}) {
+        auto press=sample(T::Look,true,120,90);
+        assert(!press.view && !press.lookX && !press.lookY);
+        int dx=horizontal ? sign : 0, dy=horizontal ? 0 : sign;
+        auto half=sample(T::Look,true,120+dx*28,90-dy*28);
+        assert(fabsf(half.lookX-dx*23.f/47)<.001f && fabsf(half.lookY-dy*23.f/47)<.001f);
+        for (int i=0;i<30;++i) {
+            auto hold=sample(T::Look,true,120+dx*75,90-dy*75);
+            assert(!hold.view && fabsf(hold.lookX-dx)<.001f && fabsf(hold.lookY-dy)<.001f);
+        }
+        auto back=sample(T::Look,true,120,90);
+        assert(!back.lookX && !back.lookY && !sample(T::Look,false).view);
+    }
+    for (auto mode:{T::Map,T::Off}) {
+        sample(mode,true,10,20);
+        auto held=sample(T::Look,true,140,104);
+        assert(!held.lookX && !held.lookY && !sample(T::Look,false).view);
+        sample(T::Look,true,10,20);
+        sample(mode,true,10,20);
+        assert(!sample(T::Look,false).view);
+    }
+    sample(T::Look,true,10,200);
+    auto diagonal=sample(T::Look,true,270,5);
+    assert(fabsf(diagonal.lookX-.8f)<.001f && fabsf(diagonal.lookY-.6f)<.001f);
+    Input physical{};
+    physical.lookY=-1;
+    touch.sample(physical,T::Look,true,270,5);
+    assert(!physical.lookX && physical.lookY==-1 && !sample(T::Look,false).view);
+    std::puts("OK: touch look, both axes, sustained hold, diagonal limit, C Stick priority, overlay changes");
     float x0=g.camera.x;
+    step(sample(T::Look,true,100,100));
+    const auto atRest=p.pos;
+    for (int i=0;i<80;i++) step(sample(T::Look,true,152,100));
+    assert(g.looking && !g.sight.active && g.camera.x>x0);
+    Vec3 touchEnd=g.camera;
+    assert(!memcmp(&atRest,&p.pos,sizeof(atRest)));
+    step(sample(T::Look,false));
+    g.reset();
     Input look{};
     look.lookX=1;
     step(look,80);
     Vec3 end=g.camera;
+    assert(fabsf(end.x-touchEnd.x)<.001f && fabsf(end.y-touchEnd.y)<.001f);
     const float limit=.4f*400/(g.zoom()*(16.f/3));
     assert(g.looking && end.x>x0+limit*.9f && end.x<=x0+limit+.001f);
     step({},400);
@@ -384,11 +806,15 @@ int main(int argc,char** argv) {
     char path[]="/tmp/fez-test-XXXXXX";
     assert(mkdtemp(path));
     load(argv[1]);
+    splashes();
     lower(argv[1]);
     menus(path);
     files(path);
     navigation();
+    tome();
     camera();
+    heartCodes();
+    queuedSaves();
     for (auto name:{"intro.v1","slot1.a","slot2.a","slot2.b","slot3.a","slot3.b","settings.v1"})
         std::remove((std::string(path)+"/"+name).c_str());
     assert(!rmdir(path));

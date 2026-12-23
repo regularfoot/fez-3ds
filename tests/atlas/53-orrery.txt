@@ -1,0 +1,50 @@
+mark visitor-column
+press 1:15 512:27 32:30 96:17 33:20 0:60 33:20 0:60 32:66
+check d2
+door orrery
+falls 0
+mark orrery-entry
+press 16:48 17:38
+check y 0 50 0 -1 1
+mark orrery-50
+falls 0
+press 32:10 33:20 32:15 64:22 0:29
+check y 0 52 0 -1 1
+mark orrery-52
+falls 0
+check y 0 54 0 -1 1
+face 0
+pad 5
+mark orrery-bridge
+press 16:24 1:15 0:33
+check y 0 55.5 0 -1 1
+mark orrery-stand
+pad 45
+mark orrery-orbit-1
+pad 135
+mark orrery-orbit-2
+face 1
+pad 78
+mark orrery-orbit-3
+falls 0
+press 512:27 16:6 129:10 32:15 129:10 0:60 16:19
+check d0
+door orrery_b
+mark planet-inner
+falls 0
+press 256:27 16:20 256:27 16:36 256:27 32:58 512:27 32:19 1024:1 0:470
+check i0
+idle
+falls 0
+collection 3 3
+mark orrery-prize
+press 512:27 32:44 512:27 32:36 256:27 32:53 512:27
+check d0
+door orrery
+falls 0
+mark orrery-return
+press 256:27 32:24 16:52
+check d1
+door visitor
+falls 0
+mark visitor-return

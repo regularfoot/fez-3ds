@@ -20,15 +20,15 @@ pad 17
 mark right
 pad 18
 pad 1 R
-pad 9
+pad 13
 mark back-corner
-pad 26
+pad 22
 mark behind
 pad 21
 pad 1 L
-pad 9
+pad 13
 mark back-return
-pad 29
+pad 25
 pad 1 L
 pad 9
 mark face-return

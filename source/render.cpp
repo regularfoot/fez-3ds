@@ -3,31 +3,79 @@
 #include <citro3d.h>
 #include "render.hpp"
 #include "collectible.hpp"
+#include "prop_faces.hpp"
 #include "dot.hpp"
 #include "starfield.hpp"
+#include "title_mesh.hpp"
+#include "endfilm.hpp"
 #include "panel.hpp"
 #include "packed.hpp"
+#include "startup.hpp"
+#include "light_mask.hpp"
+#include "vistas.hpp"
+#include "quantum.hpp"
+#include "portals.hpp"
 #include "watch.hpp"
+#include "benchmark.hpp"
+#include "visibility.hpp"
+#include "frame_budget.hpp"
+#include "terrain_filter.hpp"
+#include "support_shadow.hpp"
+#include "look_mesh.hpp"
+#include "stereo_queue.hpp"
 
 namespace fez {
 namespace {
 struct Mesh {
     Vertex* vertices=nullptr;
+private:
     u16* indices=nullptr;
+public:
+    // Only the horizontal renderer writes a standalone, repeated page.
+    // All logical offsets into a room must pass through at().
+    u16* quadPage() { return indices; }
     C3D_BufInfo buffers[PageCount]{};
     C3D_Tex atlas[2]{};
-    unsigned resident=LocationCount;
+    unsigned resident=LocationCount,quads=0,capacity=0;
+    quantum::Field* field=nullptr;
+    unsigned fieldStart=0,fieldPages=0;
+    PropFaces prop[2]{};
+    const u16* at(unsigned index) const { return indices+packed::offset(quads,index); }
     C3D_Tex& texture(const Room& room) { return atlas[room.info.atlas==1024]; }
-    bool reserve(const Game& game,bool outside);
-    bool load(const Room& room);
+    bool reserve(const Game& game,bool large);
+    bool load(const Room& room,uint32_t replayEpoch);
     void release();
 };
 
-// Keep the street resident across short trips indoors. There is no linear
+// Cache by atlas size so large interiors share the exterior pool. No linear
 // allocation in the frame loop, including when a much larger level is entered.
 Mesh meshes[2];
+terrain::Cache terrainCache[2];
+bool fixedWalls=false;
+#ifdef FEZ_DIAGNOSTICS
+unsigned terrainBuildMask=0;
+#endif
 
 C3D_RenderTarget* screen[2];
+unsigned maxSamples=1, activeSamples=1;
+ViewBudget sampleBudget;
+float previousCPU=0;
+constexpr u32 displayTransfer=GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0)
+    | GX_TRANSFER_RAW_COPY(0) | GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8)
+    | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8);
+
+// Render targets share a depth surface. Change the stride and resolve for
+// both eyes only after the previous display transfer has completed.
+void selectSamples(unsigned samples) {
+    if (!samples || samples>maxSamples) samples=maxSamples;
+    if (samples==activeSamples) return;
+    const auto scale=samples==4 ? GX_TRANSFER_SCALE_XY : samples==2 ? GX_TRANSFER_SCALE_X : GX_TRANSFER_SCALE_NO;
+    for (auto* target:screen) {
+        C3D_FrameBufAttrib(&target->frameBuf,samples>1 ? 480 : 240,samples==4 ? 800 : 400,false);
+        target->transferFlags=displayTransfer|GX_TRANSFER_SCALING(scale);
+    }
+    activeSamples=samples;
+}
 // FrameEnd skips the linear-heap flush with GX_CMDLIST_FLUSH. Every
 // split must therefore flush its own range, including the first eye.
 constexpr u8 CommandFlags=GX_CMDLIST_FLUSH;
@@ -38,11 +86,12 @@ struct CommandStats {
     u32* phase=nullptr;
 } commands;
 C3D_Tex speechTex;
-C3D_Tex playerTex;
-C3D_Tex starsTex,glitchTex;
+C3D_Tex playerTex, dustTex;
+C3D_Tex starsTex,glitchTex,holeStars,holeRips;
 C3D_Tex menuStars;
 C3D_Tex extraSky;
 bool menuReady=false;
+MenuSelector menuSelector;
 Bubble bubble;
 const Page* cachedPage;
 unsigned cachedLetters=0;
@@ -52,11 +101,14 @@ unsigned cachedVersion=0;
 int creditScroll=-1;
 shaderProgram_s program;
 DVLB_s* shader;
-int matrixLoc, eyeLoc;
+int matrixLoc, eyeLoc, starScaleLoc, vertexEffectLoc, orthoEyeLoc, dollyLoc;
+int shardModeLoc, faceLightLoc;
 // This program is assembled from room.v.pica, then linked into the executable.
 extern "C" {
     extern u32 _binary_room_shbin_start[];
     extern u8 _binary_room_shbin_end[];
+    extern u32 _binary_horizontal_shbin_start[];
+    extern u8 _binary_horizontal_shbin_end[];
 }
 
 bool fileRead(const char* path, void* dest, size_t count) {
@@ -68,19 +120,20 @@ bool fileRead(const char* path, void* dest, size_t count) {
 }
 
 static packed::SceneReader sceneReader;
+static startup::Lights lights;
 static FILE* openScene(unsigned location,bool geometry=false) {
     char path[80];
     snprintf(path,sizeof(path),FEZ_DATA_DIRECTORY "/%s.bin",sceneFiles[location]);
     return geometry ? sceneReader.open(path) : fopen(path,"rb");
 }
 
-bool Mesh::reserve(const Game& game,bool outside) {
+bool Mesh::reserve(const Game& game,bool large) {
     unsigned v=0,n=0;
     for (const auto& r:game.levels) {
-        if (outside!=r.outside()) continue;
+        if (large!=(r.info.atlas==1024)) continue;
         const auto& h=r.info;
         if (h.vertices>v) v=h.vertices;
-        if (h.indices+6*h.walls>n) n=h.indices+6*h.walls;
+        if (packed::indexCount(r)>n) n=packed::indexCount(r);
         C3D_Tex& tex=texture(r);
         if (!tex.data) {
             if (!C3D_TexInit(&tex,h.atlas,h.atlas,GPU_RGBA8)) return false;
@@ -88,6 +141,11 @@ bool Mesh::reserve(const Game& game,bool outside) {
             C3D_TexSetWrap(&tex,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
         }
     }
+    if (!large) {
+        if (n<packed::IndexPage) n=packed::IndexPage;
+        if (v<horizontal::MaxQuads*4) v=horizontal::MaxQuads*4;
+    }
+    capacity=v;
     vertices=(Vertex*)linearAlloc(v*sizeof(Vertex));
     indices=(u16*)linearAlloc(n*sizeof(u16));
     if (!vertices || !indices) return false;
@@ -98,24 +156,45 @@ bool Mesh::reserve(const Game& game,bool outside) {
     return true;
 }
 
-bool Mesh::load(const Room& room) {
+bool Mesh::load(const Room& room,uint32_t replayEpoch) {
     const auto& h=room.info;
     if (resident==h.location) return true;
     resident=LocationCount;
+    field=nullptr;
     FILE* f=openScene(h.location,true);
     if (!f) return false;
-    unsigned count=h.indices+6*h.walls;
-    bool ok=packed::mesh(f,room,vertices,indices);
+    unsigned count=packed::indexCount(room);
+    quads=room.quadIndices;
+    bool ok=packed::mesh(f,room,vertices,indices,true);
     fclose(f);
     if (!ok) return false;
-    unsigned batch=0;
-    for (unsigned i=0;i<count;++i) {
-        if (i<h.indices && i>=room.batches[batch].start+room.batches[batch].count) ++batch;
-        unsigned page=i<h.indices ? room.batches[batch].page : 0;
-        if (indices[i]>=PageSize || page*PageSize+indices[i]>=h.vertices) return false;
+    bool directional=false;
+    for (unsigned i=0;i<h.sprites;++i)
+        if (room.sprites[i].type==Sky && room.sprites[i].id) directional=true;
+    light::Basis basis;
+    // In caves and other fixed skies the combiner needs no extra stages.
+    // The CMY and sewer palettes have their own lighting path.
+    if (!directional) basis.constant(h);
+    bool lit=directional || (h.diffuse>0 && h.liquid!=Sewer);
+    for (unsigned i=0;i<h.batches;++i) {
+        const auto& b=room.batches[i];
+        if (b.start<quads) {
+            if (lit && (b.object<Dynamic || room.bodies[b.object-Dynamic].actor!=LightningPlatform))
+                light::orient(vertices+b.start/6*4,b.count/6,basis);
+            continue;
+        }
+        const u16* local=at(b.start);
+        for (unsigned j=0;j<b.count;++j)
+            if (local[j]>=PageSize || b.page*PageSize+local[j]>=h.vertices) return false;
+        if (h.location==Elders && (b.object==GoldMesh || b.object==CubeMesh))
+            PropFaces::shardSlots(vertices+b.page*PageSize,local,b.count);
+        if (h.location==Elders && (b.object==HatMesh || b.object==Hexahedron))
+            prop[b.object==HatMesh].group(vertices+b.page*PageSize,indices+packed::offset(quads,b.start),b.count);
     }
-    GSPGPU_FlushDataCache(vertices,h.vertices*sizeof(Vertex));
-    GSPGPU_FlushDataCache(indices,count*sizeof(u16));
+    for (unsigned i=0;i<6*h.walls;++i)
+        if (*at(h.indices+i)>=h.vertices) return false;
+    if (h.vertices) GSPGPU_FlushDataCache(vertices,h.vertices*sizeof(Vertex));
+    if (count) GSPGPU_FlushDataCache(indices,count*sizeof(u16));
     char path[80];
     snprintf(path,sizeof(path),FEZ_DATA_DIRECTORY "/%s%satlas.bin",h.location ? sceneFiles[h.location] : "",
              h.location ? "-" : "");
@@ -126,6 +205,24 @@ bool Mesh::load(const Room& room) {
     if (ok && (h.flags&32)) {
         ok=extraSky.data && packed::read(f,extraSky.data,extraSky.size);
         if (ok) C3D_TexFlush(&extraSky);
+    }
+    if (ok && h.location==AreaQuantum) {
+        // Other exterior maps use a much larger vertex allocation. QUANTUM
+        // uses the free tail of that allocation for its per-room material
+        // library. The dynamic region starts on the next 16-bit index page.
+        unsigned slots=(sizeof(quantum::Field)+sizeof(Vertex)-1)/sizeof(Vertex);
+        fieldStart=(h.vertices+PageSize-1)/PageSize;
+        if (capacity<=slots || (capacity-slots)/PageSize<=fieldStart) ok=false;
+        else {
+            fieldPages=(capacity-slots)/PageSize-fieldStart;
+            field=reinterpret_cast<quantum::Field*>(vertices+capacity-slots);
+            ok=field->read(f);
+            if (ok) {
+                // Keep trial-to-trial image comparisons reproducible. Live games have no replay epoch.
+                field->reset(replayEpoch ? replayEpoch : uint32_t(svcGetSystemTick()));
+                GSPGPU_FlushDataCache(field->indices,sizeof(field->indices));
+            }
+        }
     }
     ok=ok && fgetc(f)==EOF && !ferror(f);
     fclose(f);
@@ -146,23 +243,44 @@ struct View {
     float halfWidth,halfHeight,pixels,nx,nz;
     float eye,zero,depthUnit,horizontal,limit;
     unsigned mask;
+    bool perspective=false;
+    Vec3 eyePosition{};
     C3D_Mtx matrix;
     float right(Vec3 p) const { return (p.x-center.x)*nz-(p.z-center.z)*nx; }
     // Always resolve half-pixel ties in the same direction, including the
     // negative coordinates on the left side of the camera.
-    float snap(float a) const { return floorf(a*pixels+.5f)/pixels; }
+    float snap(float a) const { return perspective ? a : floorf(a*pixels+.5f)/pixels; }
     Vec3 point(float x,float y,float depth) const {
         return {center.x+x*nz+depth*nx,center.y+y,center.z-x*nx+depth*nz};
     }
     bool visible(const Batch& b) const {
+        if (perspective) {
+            // Reject only if every corner of the AABB is outside the same
+            // frustum plane. Near walls often span both sides of the eye.
+            for (int i=0;i<6;++i) {
+                auto p=matrix.r[i>>1];
+                if (i%2) p=FVec4_Scale(p,-1);
+                if (i!=5) p=FVec4_Add(p,matrix.r[3]);
+                if (p.w+p.x*(p.x>0 ? b.high.x : b.low.x)+
+                        p.y*(p.y>0 ? b.high.y : b.low.y)+
+                        p.z*(p.z>0 ? b.high.z : b.low.z)<-.01f) return false;
+            }
+            return true;
+        }
         if (!(b.mask&mask) || b.high.y<center.y-halfHeight || b.low.y>center.y+halfHeight)
             return false;
         Vec3 m=mix(b.low,b.high,.5f);
         float extent=(b.high.x-m.x)*fabsf(nz)+(b.high.z-m.z)*fabsf(nx);
         return fabsf(right(m))<=halfWidth+extent+.5f;
     }
+    bool visible(const Batch& b,Vec3 offset) const {
+        return perspective || visibility::translated(b,offset,center,nx,nz,halfWidth,halfHeight);
+    }
     void apply() const { C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&matrix); }
     void parallax(float amount) const {
+        const bool shifted=amount!=0 && limit!=0;
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER,orthoEyeLoc,shifted && !perspective);
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER,dollyLoc,shifted && perspective);
         C3D_FVUnifSet(GPU_VERTEX_SHADER,eyeLoc,zero,amount*eye/depthUnit,amount*limit,horizontal);
     }
     void stereo(bool on) const { parallax(on ? 1.f : 0.f); }
@@ -178,9 +296,9 @@ struct View {
 View viewFor(const Game& game, float inspect, float strength) {
     View v{};
     bool outside=game.room().outside();
-    v.pixels=game.zoom()*(16.f/3);
+    v.pixels=game.pixelsPerUnit();
     Vec3 g=game.hero(), focus=game.camera;
-    float turn=game.angle()+inspect, angle=turn*float(M_PI/2);
+    float turn=game.drawAngle()+inspect, angle=turn*float(M_PI/2);
     v.nx=sinf(angle);
     v.nz=cosf(angle);
     if (fabsf(v.nx)<.00001f) v.nx=0;
@@ -198,7 +316,25 @@ View viewFor(const Game& game, float inspect, float strength) {
     }
     // Keep the tracking camera continuous throughout Dot's flyby. Snapping
     // the camera but not the mesh adds a whole pixel to slow subpixel pans.
-    bool tracking=game.summoned() || (game.location==World && game.tour.visible);
+    if (game.machines.shake>0) {
+        float t=game.machines.shake;
+        unsigned seed=unsigned(t/Tick)*1664525u+1013904223u;
+        float delta=game.machines.strength*bounded(t*4);
+        float dx=(int(seed&255)-127)*delta/127;
+        focus.x+=v.nz*dx;
+        focus.z-=v.nx*dx;
+        focus.y+=(int((seed>>8)&255)-127)*delta/127;
+    }
+    if (game.location==AreaSkull) {
+        for (unsigned j=0;j<game.room().bodyCount;++j) if (game.room().bodies[j].actor==GiantSkull) {
+            unsigned seed=unsigned(game.clock/Tick)*1664525u+1013904223u;
+            float amplitude=game.machines.poses[j].amount;
+            focus.x+=(int(seed&255)-127)*amplitude/127;
+            focus.y+=(int((seed>>8)&255)-127)*amplitude/127;
+            focus.z+=(int((seed>>16)&255)-127)*amplitude/127;
+        }
+    }
+    bool tracking=game.ending.controls() || game.summoned() || (game.location==World && game.tour.visible);
     v.center=tracking ? focus : Vec3{v.snap(focus.x),v.snap(focus.y),v.snap(focus.z)};
     float distance=outside ? 80.f : 20.f;
     C3D_Mtx projection,view;
@@ -283,13 +419,18 @@ void billboard(const View& view, unsigned size, const Frame& a, Vec3 base,
     C3D_ImmDrawEnd();
 }
 
+#include "lantern.inc"
+
 void updateGomez(const Game& game) {
     const auto& p=game.player;
-    bool bare=game.room().bare(p.clip) && !(game.location==Elders && game.fez);
-    const auto& cel=gomez.cel(bare,p.clip,p.frameIndex);
+    bool bare=game.room().bare(p.clip);
+    const auto& cel=game.room().cel(p.clip,p.frameIndex);
     static const GomezLibrary::Cel* old=nullptr;
     static bool oldBare=false;
-    if (&cel==old && bare==oldBare) return;
+    static auto oldPalette=light::PlayerPalette::Normal;
+    auto palette=light::playerPalette(game.room());
+    if (&cel==old && bare==oldBare && palette==oldPalette) return;
+    oldPalette=palette;
     old=&cel;
     oldBare=bare;
     auto& a=cel.frame;
@@ -299,7 +440,7 @@ void updateGomez(const Game& game) {
         uint32_t color=gomez.palette[*src++];
         if (bare && (color>>24)>((color>>16)&255)+40) color=0;
         unsigned addr=Canvas::offset(x,y)%4096+(y/8)*512;
-        out[addr]=color;
+        out[addr]=light::playerColor(color,palette);
     }
     C3D_TexFlush(&playerTex);
 }
@@ -318,11 +459,22 @@ void shadowReceiver(bool enabled) {
 }
 
 void drawGomez(const View& v, const Game& game,u32 color) {
+    float opacity=game.hurtOpacity()*(1-game.sight.blend);
+    if (opacity<=0) return;
     const auto& player=game.player;
     const auto& room=game.room();
     const auto& a=room.frame(player.clip,player.frameIndex);
-    float center=player.clip==Wakeup ? 6.5f : a.w*.5f;
+    float center=player.spriteAnchor(room,a);
     Vec3 pos=game.hero();
+    const bool tour=game.act==Act::DotSpiral || game.act==Act::DotTour || game.act==Act::DotPan;
+    if (tour && game.location==World && !game.dotDone) {
+        // After ExitDoor the collision anchor is still inside the doorway.
+        // Use the same front face as in play, fixed to the village during
+        // the orbit. From the reverse side the house must still occlude it.
+        Vec3 front=Room::unproject(room.side,0,0,.5f);
+        pos.x+=front.x;
+        pos.z+=front.z;
+    }
     v.align(pos,center/16.f);
     // Both eyes see Gomez at exactly the same LCD coordinates.
     v.stereo(false);
@@ -330,29 +482,60 @@ void drawGomez(const View& v, const Game& game,u32 color) {
     bool normal=game.act==Act::Free && game.phase==Playing && !game.enteringTunnel && !game.warp.travelling &&
                 !game.presenting() && game.effect!=Reward::Chest && player.clip!=EnterDoor &&
                 player.clip!=ExitDoor && player.clip!=Victory;
+    // During the flyover the camera passes behind the village. The
+    // sprite and its contact patch must both go through the depth test,
+    // including the last turn before Dot starts talking.
+    // Keep the actor on his world plane while Dot's camera passes
+    // behind him. Advancing him toward the rotating eye crosses walls.
     if (normal) {
         // The source face sits on the front of a unit box. The centre
         // of a doorway is up to 7/16 of a block behind its painted door.
         // Move only in depth, including on intermediate camera angles.
-        pos.x+=v.nx*.5f;
-        pos.z+=v.nz*.5f;
+        float offset=.5f;
+        if (player.hanging>=0 || player.pulling()) {
+            // A straight ledge grab places the body a quarter of its
+            // width beyond the held face. Its collision anchor remains
+            // at the block center for the hoist. Project the extra depth
+            // onto the camera so the reverse view still hides the body.
+            float half=player.hanging>=0 ? room.platforms[player.hanging].halfDepth() : .5f;
+            float facing=(player.gripSide&1) ? v.nx : v.nz;
+            if (player.gripSide&2) facing=-facing;
+            float reach=fmaxf(0,half+Player::Radius*.5f-offset);
+            if (player.pulling()) reach*=bounded((player.hoistTo.y-player.pos.y)/.93f);
+            offset+=reach*fmaxf(0,facing);
+        }
+        pos.x+=v.nx*offset;
+        pos.z+=v.nz*offset;
+    }
+    if (normal) {
         // PICA depth is reversed. Only draw the hidden texels through a
         // nearer surface. A leaf or a single edge can cut through a frame,
         // and each eye has a different occlusion mask.
         if (stencilAvailable()) C3D_StencilTest(true,GPU_EQUAL,0,NoSilhouette,0);
         C3D_DepthTest(true,GPU_LESS,GPU_WRITE_COLOR);
-        texturedOpacity(.5f*(1-game.fade),0);
+        texturedOpacity(.5f*(1-game.fade)*opacity,0);
         billboard(v,64,a,pos,center/16.f,player.left);
         if (stencilAvailable()) C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
         C3D_DepthTest(true,GPU_GEQUAL,room.lesserGate() ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
     } else if (game.presenting() || game.warp.travelling) C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
-    else if (game.effect==Reward::Chest) C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+    else if (game.effect==Reward::Chest || tour) C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
     else C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
-    textured(color);
+    if (game.sight.active || opacity<1) texturedOpacity(opacity,color&0xffffff);
+    else textured(color);
     if (room.outside()) shadowReceiver(true);
     billboard(v,64,a,pos,center/16.f,player.left);
     if (room.outside()) shadowReceiver(false);
-    C3D_TexBind(0,&meshes[room.outside()].texture(room));
+    C3D_TexBind(0,&meshes[room.info.atlas==1024].texture(room));
+    if (game.location==Elders && game.glassesOpacity()>0) {
+        const auto& s=room.sprites[game.history.global&WorldHistory::Finished64 ? 13 : 12];
+        Vec3 anchor=game.hat();
+        v.parallax(smooth((anchor.y-player.pos.y-.796875f)/1.5f));
+        anchor.y-=.125f;
+        C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+        texturedOpacity(game.glassesOpacity(),0xffffff);
+        billboard(v,room.info.atlas,room.frame(s.idle,0),anchor,.5f,false,1,.25f);
+        textured();
+    }
     v.stereo(true);
 }
 
@@ -382,7 +565,7 @@ void screenQuad(const View& v) {
 
 // SkyHost samples the horizontal axis with the fraction of a day. The
 // middle row is also the fog colour used by the lighting post process.
-Daylight drawSky(const View& v,const Game& game,u32 fade) {
+Daylight drawSky(const View& v,const Game& game,u32 fade,bool gradientOnly=false) {
     const auto& r=game.room();
     const auto size=r.info.atlas;
     auto& atlas=meshes[1].texture(r);
@@ -390,11 +573,15 @@ Daylight drawSky(const View& v,const Game& game,u32 fade) {
     Daylight day;
     Vec3 clouds{1,1,1};
     const auto& sun=game.sun;
+    bool city=game.location==IndustrialCity;
+    bool rays=!gradientOnly && game.air.waterfront && !game.sight.active && sun.hour<=19.2 && sun.night()<.5f;
+    bool stencil=rays && stencilAvailable();
     C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
     C3D_AlphaTest(true,GPU_GREATER,0);
     for (unsigned i=0;i<r.info.sprites;++i) {
         const auto& s=r.sprites[i];
-        if (s.type!=Cloud && s.type!=Sky && s.type!=Stars && s.type!=SkyLayer) continue;
+        if (gradientOnly && s.type!=Sky) continue;
+        if (s.type!=Sky && s.type!=Stars && s.type!=SkyLayer) continue;
         const auto& frame=r.frame(s.idle,0);
         if (s.type==Sky) {
             day.apply=s.id!=0;
@@ -418,6 +605,19 @@ Daylight drawSky(const View& v,const Game& game,u32 fade) {
                 unsigned x=unsigned(step);
                 clouds=mix(color(tint,x,0),color(tint,x+1,0),step-x);
             }
+            day.fog=mix(color(frame,hour,frame.h/2),color(frame,hour+1,frame.h/2),phase-hour);
+            // The light manager interpolates CPU samples at hour and hour+1.
+            // The GPU background instead samples the same strip at normalized
+            // U with linear filtering and wrap, half a texel farther left.
+            if (city && !game.air.flash) {
+                solid(0xff000000);
+                screenQuad(v);
+                textured(fade);
+                continue;
+            }
+            float sample=phase-.5f;
+            if (sample<0) sample+=frame.w;
+            unsigned u=unsigned(sample),next=(u+1==frame.w) ? 0 : u+1;
             // Draw the eight bands in a single strip, interpolating both
             // vertical and time samples. No texture upload per frame.
             solid(fade);
@@ -428,8 +628,7 @@ Daylight drawSky(const View& v,const Game& game,u32 fade) {
             C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
             for (int j=-1;j<=int(frame.h);++j) {
                 int row=j<0 ? 0 : j>=frame.h ? frame.h-1 : j;
-                Vec3 ln=mix(color(frame,hour,row),color(frame,hour+1,row),phase-hour);
-                if (row==frame.h/2) day.fog=ln;
+                Vec3 ln=mix(color(frame,u,row),color(frame,next,row),sample-u);
                 float y=v.halfHeight*(1-2*bounded((j+.5f)/frame.h));
                 for (int side=-1;side<=1;side+=2) {
                     Vec3 p=v.point(side*(v.halfWidth+1),y,-42);
@@ -441,13 +640,14 @@ Daylight drawSky(const View& v,const Game& game,u32 fade) {
             C3D_ImmDrawEnd();
             *C3D_GetTexEnv(1)=saved;
             textured(fade);
+            if (!gradientOnly) skyClouds(game,v,fade,day.fog);
         } else if (s.type==Stars) {
-            float strength=day.night*(1-game.fade);
+            float strength=(r.rainy() ? 1 : s.dx+sun.night()*(1-s.dx))*(1-game.fade);
             if (strength<.002f) continue;
             C3D_TexBind(0,&starsTex);
             textured(rgb({strength,strength,strength}));
             C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE_MINUS_DST_COLOR,GPU_ONE,GPU_ONE,GPU_ZERO);
-            float dx=roundf(game.angle()*128+v.center.x*2.f),dy=roundf(v.center.y*2.f);
+            float dx=roundf(game.drawAngle()*128+v.center.x*2.f),dy=roundf(v.center.y*2.f);
             C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
             for (unsigned j=0;j<4;++j) {
                 float x=(j&1) ? 203 : -203,y=(j&2) ? 120 : -120;
@@ -458,19 +658,24 @@ Daylight drawSky(const View& v,const Game& game,u32 fade) {
             C3D_TexBind(0,&atlas);
             textured(fade);
         } else if (s.type==SkyLayer) {
+            if (city && game.air.flash) continue;
+            if (rays && !stencil) sunbeams(game,v,fade,2-int(s.id));
             bool separate=r.info.flags&32;
             if (separate) C3D_TexBind(0,&extraSky);
+            bool markSky=stencil || (game.machines.lightning>0 && stencilAvailable());
+            if (markSky) {
+                unsigned mark=1+3*s.id/r.sky.count;
+                C3D_StencilTest(true,GPU_ALWAYS,mark<<6,192,192);
+                C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_REPLACE);
+            }
+            playerLight.sky(true);
             skyLayer(game,v,s,frame,separate ? 512 : size,day.fog,clouds);
+            playerLight.sky(false);
+            if (markSky) {
+                C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
+                C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_KEEP);
+            }
             if (separate) C3D_TexBind(0,&atlas);
-        } else {
-            float dx=fmodf(s.pos.x+72+game.elapsed*s.speed-v.center.x*.32f,48.f)-24;
-            float dy=fmodf(i*5.25f+48-v.center.y*.2f,16.f)-8.f;
-            float half=frame.w/32.f;
-            if (fabsf(dx)>v.halfWidth+half+1) continue;
-            Vec3 white{1-game.fade,1-game.fade,1-game.fade};
-            textured(rgb(mix(white,day.fog,day.night*(1-game.fade))));
-            C3D_AlphaTest(true,GPU_GREATER,0);
-            billboard(v,size,frame,v.point(v.snap(dx),v.snap(dy),-22),half);
         }
     }
     textured(fade);
@@ -505,29 +710,60 @@ void colorGrade(const View& v,const Daylight& d,float brightness) {
     v.stereo(true);
 }
 
-void drawResidents(const View& v, const Game& game) {
+// Static and animated surfaces use the same ambient and night floor.
+// The moving surface only needs one colour per facing, never new vertices.
+struct SurfaceTint {
+    u32 ambient,minimum;
+    u32 shade(u32 diffuse,Vec3 normal) const {
+        if (!ambient) return diffuse;
+        float key=light::faceKey(normal);
+        if (key>=1) return diffuse;
+        u32 value=light::lerpRgb(ambient,minimum ? diffuse : 0xffffffffu,key);
+        auto channel=[&](unsigned shift) {
+            unsigned c=(value>>shift)&255,d=(diffuse>>shift)&255,low=(minimum>>shift)&255;
+            return (minimum ? (c<low ? low : c) : (c*d+127)/255)<<shift;
+        };
+        return channel(0)|channel(8)|channel(16)|0xff000000u;
+    }
+};
+
+#include "planes.inc"
+
+void drawResidents(const View& v,const Game& game,Mesh& mesh,u32 color,SurfaceTint tint={}) {
     const auto& room=game.room();
     C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
     for (unsigned i=0; i<room.info.sprites; ++i) {
         const auto& sprite=room.sprites[i];
         if (sprite.type!=Decoration && sprite.type!=Npc) continue;
+        float opacity=sprite.type==Npc ? game.npcOpacity(i) : 1;
+        if (opacity<=0) continue;
         auto pose=game.pose(i);
         Vec3 p=pose.pos;
         float time=(int(i)==game.speaker || game.act==Act::Delivery ? game.clock : game.elapsed)+.31f*i;
-        if (sprite.type==Npc && sprite.id==game.story.elder && game.mailAge>=0 &&
-            game.mailAge<game.insertAt+14.5f)
-            time=game.mailAge-(game.mailAge>=game.insertAt ? game.insertAt : game.mailAge>=3 ? 3 : 0);
-        const auto& a=room.frame(pose.clip,room.atTime(pose.clip,time));
-        float w=a.w/16.f,h=a.h/16.f;
         if (sprite.type==Decoration) {
-            w*=fabsf(sprite.dx);
-            h*=fabsf(sprite.dz);
-            p.y+=room.offsets[sprite.id>>16]-h*.5f;
+            drawPlane(v,game,sprite,time,mesh,color,tint);
+            continue;
         }
-        if (p.y>v.center.y+v.halfHeight || p.y+h<v.center.y-v.halfHeight ||
-            fabsf(v.right(p))>v.halfWidth+w*.5f+.5f) continue;
+        if (sprite.owl()) time=game.owlState(sprite).age;
+        if (game.delivering(sprite))
+            time=game.mailAge-(game.mailAge>=game.insertAt ? game.insertAt : game.mailAge>=3 ? 3 : 0);
+        // A non-looping action can hold its last frame, e.g. a closed shell.
+        unsigned cel=sprite.patrol() && !game.delivering(sprite) ?
+                     game.patrols[sprite.patrol()-1].cel(room,pose.clip) : room.atTime(pose.clip,time);
+        const auto& a=room.frame(pose.clip,cel);
+        float w=a.w/16.f,h=a.h/16.f;
+        if (!v.perspective && (p.y>v.center.y+v.halfHeight || p.y+h<v.center.y-v.halfHeight ||
+            fabsf(v.right(p))>v.halfWidth+w*.5f+.5f)) continue;
         v.align(p,w*.5f);
+        if (opacity<1) {
+            texturedOpacity(opacity,color);
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+        }
         billboard(v,room.info.atlas,a,p,w*.5f,pose.left,w,h);
+        if (opacity<1) {
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+            textured(color);
+        }
     }
     if (game.location==Village && !game.mailRead) {
         Vec3 p=game.capsule();
@@ -545,27 +781,215 @@ void orient(C3D_Mtx& matrix,CubePose q) {
     Mtx_Multiply(&matrix,&base,&rotation);
 }
 
-void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false) {
+#include "appearance.inc"
+
+terrain::Cache* filterFor(const View& v,const Game& game,const Mesh& mesh,unsigned side) {
+    auto& cache=terrainCache[side];
+    if (!cache.indices || game.sight.active || mesh.quads<1024*6 || mesh.resident!=game.location ||
+        v.perspective || !(v.mask&15) || (v.nx!=0 && v.nz!=0) ||
+        game.flow.screen!=Screen::Play || bench::reference()) return nullptr;
+    bool swap=v.nz==0;
+    Vec3 p=game.assembling ? game.player.pos : game.hero();
+    // ratio of maximum disparity to pixels per unit of depth. In this
+    // projection the same slider multiplier appears in both factors.
+    float reach=v.eye==0 ? 0.f : game.room().outside() ? 2.f/.23f : 2.f/.48f;
+    terrain::Window window{game.location,v.mask,swap,swap ? v.center.z : v.center.x,
+        v.center.y,swap ? p.x : p.z,v.halfWidth,v.halfHeight,reach};
+    if (activeSamples==1 && v.eye!=0 && v.pixels==24 && game.room().outside() &&
+        !game.cinematic() && !game.summoned() && !game.ending.controls() &&
+        game.player.grounded && game.player.speed==0 && fabsf(window.x)<128 &&
+        fabsf(window.x*24-roundf(window.x*24))<.001f)
+        window.slope=fabsf(v.eye);
+    if (!side && game.room().bodyCount>=16)
+        fixedWalls=terrain::restingWalls(game.room(),game.machines.poses);
+    window.walls=fixedWalls;
+#ifdef FEZ_DIAGNOSTICS
+    if (!cache.valid || !cache.window.contains(window) || !cache.finished) terrainBuildMask|=1u<<side;
+#endif
+    auto base=cache.update(window,game.room(),mesh.vertices,1024);
+    if (cache.used>base)
+        GSPGPU_FlushDataCache(cache.indices+base*6,(cache.used-base)*6*sizeof(u16));
+    return &cache;
+}
+
+void drawLitProp(const Mesh& mesh,const Room& room,const Batch& b,CubePose pose,float yaw,float opacity) {
+    const auto& groups=mesh.prop[b.object==HatMesh];
+    float c=cosf(yaw),s=sinf(yaw);
+    auto* env=C3D_GetTexEnv(0);
+    if (opacity<1) {
+        C3D_TexEnvSrc(env,C3D_Alpha,GPU_CONSTANT);
+        C3D_AlphaTest(false,GPU_ALWAYS,0);
+    }
+    const u16* list=mesh.at(b.start);
+    for (unsigned i=0;i<6;++i) {
+        unsigned count=groups.start[i+1]-groups.start[i];
+        if (!count) continue;
+        Vec3 n=pose.rotate(PropFaces::normal(i));
+        unsigned level=PropFaces::light(room.info,{n.x*c+n.z*s,n.y,n.z*c-n.x*s});
+        // Each draw consumes the dirty flag. Mark the combiner again for this face.
+        C3D_TexEnvColor(C3D_GetTexEnv(0),level*0x010101u|(unsigned(255*opacity)<<24));
+        bench::geometry(count/3,1);
+        C3D_DrawElements(GPU_TRIANGLES,count,C3D_UNSIGNED_SHORT,list+groups.start[i]);
+    }
+    textured();
+}
+
+// Only immutable bounds use the memo. Translating bodies use the same
+// stereo frustum but their offsets are always read from the current pose.
+struct GlassClip {
+    C3D_Mtx matrix{};
+    unsigned location=LocationCount;
+    visibility::Frustum frustum;
+    uint8_t memo[terrain::Cache::MaxBatches]{};
+    void prepare(const View& v,unsigned id) {
+        if (id==location && !memcmp(&matrix,&v.matrix,sizeof(matrix))) return;
+        matrix=v.matrix;
+        location=id;
+        frustum.set(matrix.r);
+        memset(memo,0,sizeof(memo));
+    }
+    bool visible(const Batch& b,unsigned i) {
+        if (i>=sizeof(memo)) return frustum.visible(b);
+        if (!memo[i]) memo[i]=frustum.visible(b) ? 2 : 1;
+        return memo[i]==2;
+    }
+};
+GlassClip glassClip;
+
+// Interpolate the actual ambient and the fully lit texture with the
+// world normal, then apply diffuse/night and the scene fade. State is
+// unchanged for the articulated props, NPCs and all UI geometry.
+struct TerrainLight {
+    using Tint=SurfaceTint;
+    C3D_TexEnv saved[5];
+    unsigned count;
+    bool enabled;
+    explicit TerrainLight(Tint tint):count(tint.minimum ? 5 : 3) { begin(tint); }
+    void begin(Tint tint) {
+        enabled=tint.ambient!=0;
+        if (!enabled) return;
+        for (unsigned i=0;i<count;++i) saved[i]=*C3D_GetTexEnv(i);
+        if (tint.minimum) {
+            // At night, subtract and restore the ambient contribution
+            // before sampling the texture. PICA saturates at zero.
+            auto* e=C3D_GetTexEnv(0);
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_CONSTANT);
+            C3D_TexEnvFunc(e,C3D_RGB,GPU_REPLACE);
+            e=C3D_GetTexEnv(1);
+            C3D_TexEnvColor(e,tint.ambient);
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT,GPU_PRIMARY_COLOR);
+            C3D_TexEnvFunc(e,C3D_RGB,GPU_INTERPOLATE);
+            for (unsigned i=2;i<4;++i) {
+                e=C3D_GetTexEnv(i);
+                C3D_TexEnvColor(e,tint.minimum);
+                C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT);
+                C3D_TexEnvFunc(e,C3D_RGB,i==2 ? GPU_SUBTRACT : GPU_ADD);
+            }
+            e=C3D_GetTexEnv(4);
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_TEXTURE0);
+            C3D_TexEnvFunc(e,C3D_RGB,GPU_MODULATE);
+            return;
+        }
+        C3D_TexEnvColor(C3D_GetTexEnv(0),tint.ambient);
+        auto* e=C3D_GetTexEnv(1);
+        C3D_TexEnvSrc(e,C3D_RGB,GPU_TEXTURE0,GPU_PREVIOUS,GPU_PRIMARY_COLOR);
+        C3D_TexEnvFunc(e,C3D_RGB,GPU_INTERPOLATE);
+        e=C3D_GetTexEnv(2);
+        C3D_TexEnvColor(e,saved[0].color);
+        C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT);
+        C3D_TexEnvFunc(e,C3D_RGB,GPU_MODULATE);
+    }
+    // All quads in a movable batch have the same normal. Change only
+    // the combiner constant while turning, leaving the shared VBO intact.
+    void rotated(float key,const Header& h) const {
+        auto* e=C3D_GetTexEnv(1);
+        if (!enabled) {
+            key=bounded(h.diffuse*(h.ambient+(1-h.ambient)*key));
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT);
+            C3D_TexEnvFunc(e,C3D_RGB,GPU_MODULATE);
+        } else if (count==5) {
+            auto tint=light::lerpRgb(e->color,C3D_GetTexEnv(0)->color,key);
+            C3D_TexEnvColor(e,tint);
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_CONSTANT);
+            C3D_TexEnvFunc(e,C3D_RGB,GPU_REPLACE);
+            return;
+        } else {
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_TEXTURE0,GPU_PREVIOUS,GPU_CONSTANT);
+        }
+        C3D_TexEnvColor(e,rgb({key,key,key}));
+    }
+    void end() {
+        if (!enabled) return;
+        for (unsigned i=0;i<count;++i) *C3D_GetTexEnv(i)=saved[i];
+        enabled=false;
+    }
+    ~TerrainLight() { end(); }
+};
+
+void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,terrain::Cache* cache=nullptr,
+                 GlassClip* clip=nullptr,TerrainLight::Tint terrainTint={}) {
+    TerrainLight sunlight(terrainTint);
     const auto& room=game.room();
     C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+    const bool optimize=!bench::reference();
+    auto visible=[&](const Batch& b,unsigned i) {
+        return clip ? clip->visible(b,i) : v.visible(b);
+    };
+    auto moved=[&](const Batch& b,Vec3 offset) {
+        return clip ? clip->frustum.translated(b,offset) : v.visible(b,offset);
+    };
+    auto resting=[&](const Batch& b) {
+        if (b.object<Dynamic || (b.mask&0x100)) return false;
+        unsigned k=b.object-Dynamic;
+        return visibility::restingWall(room.bodies[k],game.machines.poses[k]);
+    };
     int page=-1;
     int stencil=-1;
     if (stencilAvailable()) C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_REPLACE);
     for (unsigned i=0; i<room.info.batches; ++i) {
         const auto& b=room.batches[i];
+        if (sunlight.enabled && b.start>=mesh.quads) sunlight.end();
+        unsigned start=i;
+        bool filtered=cache && i<cache->ready && cache->accepts(room,b);
+        if (filtered) {
+            i=cache->last(start);
+            if (cache->ends[start]==cache->ends[i+1]) continue;
+        }
         if (ritual!=(b.object==HatMesh || b.object==Hexahedron)) continue;
+        if ((b.object>=HeartMesh && b.object<Dynamic) ||
+            ((b.mask&0x100) && game.heart.phase==Game::Heart::Absent)) continue;
         bool door=b.object>0 && b.object<=room.info.portals;
         bool gate=door && room.doors[b.object-1].gate();
         if (door && !gate && game.unlocked(b.object-1)) continue;
         bool swinging=door && b.object==game.portal+1 && game.effect==Reward::OpeningDoor;
         if (swinging && game.effectTime>=2.25f) continue;
+        float glow=0,glitch=-1;
+        bool vanishing=false,rotated=false;
         if (b.object==Hexahedron) {
             if (game.hexOpacity()<=0) continue;
         } else if (b.object==HatMesh) {
-            if (game.act!=Act::HatFall) continue;
+            if (game.act!=Act::HatFall || game.glasses()) continue;
         } else if (b.object==LesserGate) {
             const auto& p=room.gateOrigin;
-            if (fabsf(v.right(p))>v.halfWidth+4 || fabsf(p.y-v.center.y)>v.halfHeight+4) continue;
+            if (!v.perspective && (fabsf(v.right(p))>v.halfWidth+4 || fabsf(p.y-v.center.y)>v.halfHeight+4)) continue;
+        } else if (b.object>=Dynamic) {
+            unsigned index=b.object-Dynamic;
+            const auto& m=game.machines.poses[index];
+            if (m.hidden) continue;
+            const auto& body=room.bodies[index];
+            rotated=m.angle.x || m.angle.z || (m.angle.y && (body.actor!=Bolt || b.start>=room.quadIndices));
+            if (optimize && !filtered && !rotated && !moved(b,m.displacement)) continue;
+            if (body.actor==LightningPlatform) {
+                glow=game.machines.lightning;
+                if (glow<=0) continue;
+            }
+            glitch=m.glitch;
+            vanishing=body.actor==Bell || body.actor==Fork || body.actor==Qr ||
+                      body.actor==ClockHand || body.actor==Monolith || body.actor==SuckBlock;
+            if (game.machines.blockTime>0 && (body.actor==Box || body.actor==SinkBox)) {
+                glitch=game.machines.blockTime-(game.location==AreaZuTetris ? 1 : 0);
+                vanishing=true;
+            }
         } else if (b.object==Windmill) {
             // The rotating blades leave the axis-aligned bounds of the
             // initial pose. Draw their full six-sided mesh at every angle.
@@ -573,7 +997,35 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false) 
             // All faces of the hinged panel can become visible as it opens.
         } else if (gate || (b.object>=Moving && b.object<GoldMesh)) {
             if (!(b.mask&v.mask)) continue;
-        } else if (!v.visible(b)) continue;
+            if (optimize) {
+                // Decals use only the depth bias below, even on gates.
+                auto offset=gate ? ((b.mask&0x100) ? Vec3{} : game.gateOffset(b.object-1))
+                                 : Vec3{0,v.snap(room.offsets[b.object-Moving+1]),0};
+                if (!moved(b,offset)) continue;
+            }
+        } else if (!filtered && !visible(b,i)) continue;
+        // Resting breakable tiles share the world matrix. Split the run as
+        // soon as an individual tile moves, disappears or starts to glitch.
+        bool wall=optimize && resting(b);
+        unsigned count=b.count;
+        if (optimize && !filtered && (b.object==Static ||
+            (b.object>=Dynamic && !rotated && glitch<0 && !glow && !game.ending.wash))) {
+            while (i+1<room.info.batches) {
+                const auto& next=room.batches[i+1];
+                if (!visibility::adjacent(room.batches[i],next) ||
+                    (wall ? !resting(next) : b.object!=next.object) ||
+                    (b.start<mesh.quads && next.start>=mesh.quads)) break;
+                if (b.object==Static ? !visible(next,i+1) :
+                    !moved(next,game.machines.poses[b.object-Dynamic].displacement)) break;
+                count+=next.count;
+                ++i;
+            }
+        }
+        const u16* elements=mesh.at(b.start);
+        if (filtered) {
+            elements=cache->range(start,i,count,elements);
+            if (!count) continue;
+        }
         int flags=WorldSurface|((b.mask&0x200) ? NoSilhouette : 0);
         if (flags!=stencil && stencilAvailable()) {
             stencil=flags;
@@ -583,11 +1035,31 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false) 
             page=int(b.page);
             C3D_SetBufInfo(&mesh.buffers[page]);
         }
-        // Bias in clip Z only. The shadows stay registered with the wall
+        // PICA maps -Z to depth. Bring coplanar paint toward the viewer
+        // without changing screen X/Y. The shadows stay registered with the wall
         // even at grazing angles. Less than a trixel, including on D16.
         bool decal=(b.mask&0x100)!=0;
         bool statue=decal && game.location==Elders && game.skyFade()>0;
-        if (decal) {
+        if (wall) {
+            // No pivot translation or rotation while the tiles are at rest.
+        } else if (b.object>=Dynamic) {
+            unsigned k=b.object-Dynamic;
+            const auto& m=game.machines.poses[k];
+            const auto& body=room.bodies[k];
+            Vec3 p=body.pivot,d=m.displacement;
+            if (body.actor==Bell) p.y+=3.5f;
+            C3D_Mtx spin=v.matrix;
+            Mtx_Translate(&spin,p.x+d.x,p.y+d.y,p.z+d.z,true);
+            if (m.angle.y && (body.actor!=Bolt || b.start>=room.quadIndices))
+                Mtx_RotateY(&spin,m.angle.y,true);
+            if (m.angle.x) Mtx_RotateX(&spin,m.angle.x,true);
+            if (m.angle.z) Mtx_RotateZ(&spin,m.angle.z,true);
+            Mtx_Translate(&spin,-p.x,-p.y,-p.z,true);
+            if (optimize && rotated && !v.perspective &&
+                (!visibility::overlaps(b,spin.r[0]) || !visibility::overlaps(b,spin.r[1]))) continue;
+            if (decal) spin.r[2].w-=1.f/8192;
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&spin);
+        } else if (decal) {
             if (statue) {
                 float fade=1-game.skyFade();
                 if (!fade) continue;
@@ -596,12 +1068,12 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false) 
             C3D_Mtx paint=v.matrix;
             if (b.object>=Moving && b.object<GoldMesh)
                 Mtx_Translate(&paint,0,v.snap(room.offsets[b.object-Moving+1]),0,true);
-            paint.r[2].w+=1.f/8192;
+            paint.r[2].w-=1.f/8192;
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&paint);
         } else if (swinging) {
             C3D_Mtx hinge=v.matrix;
             const auto& d=room.doors[game.portal];
-            Vec3 axis=Room::unproject(d.side,d.center(),0,d.depth+.5f);
+            Vec3 axis=Room::unproject(d.side,d.center(),0,d.gateDepth());
             float t=game.doorSwing(), angle=t*float(M_PI/2);
             Vec3 shift=room.point(.20710678f*sinf(2*angle)-.1875f*t,0,-1.125f*t);
             Mtx_Translate(&hinge,axis.x+shift.x,0,axis.z+shift.z,true);
@@ -665,22 +1137,23 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false) 
             C3D_Mtx spin=v.matrix;
             Vec3 gem=game.gem();
             Mtx_Translate(&spin,gem.x,gem.y,gem.z,true);
+            float orbit=0;
             CubePose pose=CubePose::receiver(game.ritual.rotation);
             if (game.act==Act::Beam) {
                 float t=bounded((game.actTime-1)/3.5f);
                 pose=pose.towards(CubePose::aligned(),sineEase(t));
             } else if (game.act>Act::Beam && game.act<=Act::Disappear) {
-                if (game.act==Act::Matrix) Mtx_RotateY(&spin,game.ritual.orbit*float(2*M_PI),true);
+                if (game.act==Act::Matrix) {
+                    orbit=game.ritual.orbit*float(2*M_PI);
+                    Mtx_RotateY(&spin,orbit,true);
+                }
                 pose=CubePose::aligned();
             }
             orient(spin,pose);
-            if (game.hexOpacity()<1) {
-                auto* env=C3D_GetTexEnv(0);
-                C3D_TexEnvSrc(env,C3D_Alpha,GPU_CONSTANT);
-                C3D_TexEnvColor(env,0xffffff|(unsigned(255*game.hexOpacity())<<24));
-                C3D_AlphaTest(false,GPU_ALWAYS,0);
-            }
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&spin);
+            drawLitProp(mesh,room,b,pose,orbit,game.hexOpacity());
+            v.apply();
+            continue;
         } else if (b.object==HatMesh) {
             C3D_Mtx spin=v.matrix;
             Vec3 p=game.hat();
@@ -688,16 +1161,62 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false) 
             // Bring it onto his stereo plane before the LookUp cel takes over.
             v.parallax(smooth((p.y-game.player.pos.y-17.5f/16)/1.5f));
             Mtx_Translate(&spin,p.x,p.y,p.z,true);
-            Mtx_RotateY(&spin,20*(1-game.hatStep()),true);
+            float yaw=20*(1-game.hatStep());
+            Mtx_RotateY(&spin,yaw,true);
             // TINY_CHAPEAUAO occupies a corner of its unit art-object box.
             // Rotate the rendered portion about the centre of its bounds.
             Mtx_Translate(&spin,-.125f,.40625f,-.125f,true);
             C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&spin);
+            drawLitProp(mesh,room,b,{0,0,0,1},yaw,1);
+            v.stereo(true);
+            v.apply();
+            continue;
         }
-        C3D_DrawElements(GPU_TRIANGLES,b.count,C3D_UNSIGNED_SHORT,mesh.indices+b.start);
-        if (b.object==Hexahedron || statue) textured();
-        if (b.object==HatMesh) v.stereo(true);
-        if (b.object || decal) v.apply();
+        bool effect=sunlight.enabled && (glow>0 || glitch>=0);
+        if (effect) sunlight.end();
+        bool spinning=rotated && b.start<mesh.quads && !glow && glitch<0 &&
+                      !playerLight.active && (sunlight.enabled || room.info.diffuse>0);
+        C3D_TexEnv savedLight;
+        if (spinning) {
+            savedLight=*C3D_GetTexEnv(1);
+            auto direction=light::rotateFace(b.mask,game.machines.poses[b.object-Dynamic].angle);
+            sunlight.rotated(light::faceKey(direction),room.info);
+        }
+        C3D_TexEnv saved{};
+        bool tint=glow>0;
+        if (tint) {
+            saved=*C3D_GetTexEnv(0);
+            texturedOpacity(glow,0xeee4df);
+        }
+        auto draw=[&]() {
+            bench::geometry(count/3,1);
+            C3D_DrawElements(GPU_TRIANGLES,count,C3D_UNSIGNED_SHORT,elements);
+        };
+        // Filtered artwork carries authored alpha (sometimes below 1/2).
+        // Keep the solid wall's depth and only blend the visible texels.
+        if (b.mask&0x400) {
+            C3D_AlphaTest(true,GPU_GREATER,0);
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+            draw();
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+            C3D_AlphaTest(true,GPU_GREATER,127);
+        } else if (glitch>=0) drawAppearance(v,glitch,vanishing,b.object,mesh.texture(room),draw);
+        else draw();
+        if (game.ending.wash>0 && b.object>=Dynamic &&
+            room.bodies[b.object-Dynamic].actor==StargateRing) {
+            saved=*C3D_GetTexEnv(0);
+            solid(0xffffffu|(unsigned(game.ending.wash*255)<<24));
+            C3D_DrawElements(GPU_TRIANGLES,b.count,C3D_UNSIGNED_SHORT,mesh.at(b.start));
+            tint=true;
+        }
+        if (tint) {
+            *C3D_GetTexEnv(0)=saved;
+            C3D_AlphaTest(true,GPU_GREATER,127);
+        }
+        if (spinning) *C3D_GetTexEnv(1)=savedLight;
+        if (effect) sunlight.begin(terrainTint);
+        if (statue) textured();
+        if (!wall && (b.object || decal)) v.apply();
     }
     if (stencil>=0) {
         C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
@@ -707,26 +1226,31 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false) 
 
 // Flat effects use world-space quads and the same depth mapping as the mesh.
 constexpr unsigned quad[]={0,1,2,2,1,3};
-void rect(const View& v, Vec3 p, float w, float h) {
+template<class Emit> void forRect(const View& v,Vec3 p,float w,float h,Emit emit) {
     for (unsigned i: quad) {
         float s=(i&1 ? .5f : -.5f)*w;
-        vertex({p.x+s*v.nz,p.y+(i&2 ? .5f : -.5f)*h,p.z-s*v.nx});
+        emit(Vec3{p.x+s*v.nz,p.y+(i&2 ? .5f : -.5f)*h,p.z-s*v.nx});
     }
 }
 
-void contactShadow(const View& v,const Game& game) {
+void rect(const View& v,Vec3 p,float w,float h) {
+    forRect(v,p,w,h,[](Vec3 q){ vertex(q); });
+}
+
+void contactShadow(const View& v,const Game& game,unsigned side) {
     const auto& p=game.player;
     if (game.summoned() || game.presenting() || game.turning() || game.fade>=1 ||
         p.climbing>=0 || p.swimming() || p.sinking) return;
     const auto& r=game.room();
     auto plane=r.collision(p.background);
     float sign=p.background ? -1.f : 1.f;
-    float along=sign*r.across(p.pos),depth=sign*r.depth(p.pos),y=p.pos.y-4;
-    for (const auto& ledge:plane.contacts(along-.06f,along+.06f)) {
-        if (ledge.y>p.pos.y+.01f || ledge.y<y || along<ledge.lo-.06f || along>ledge.hi+.06f) continue;
-        if (!ledge.solid() || !plane.supportsFeet(ledge,along,depth)) continue;
-        y=ledge.y;
-    }
+    static float y;
+    const float along=sign*r.across(p.pos),depth=sign*r.depth(p.pos);
+#ifdef FEZ_DIAGNOSTICS
+    if (bench::reference()) y=shadow::brute(plane,along,p.pos.y,depth);
+    else
+#endif
+    if (!side) y=shadow::floor(plane,along,p.pos.y,depth);
     float height=p.pos.y-y;
     if (height>=4) return;
     float opacity=bounded(1-height*.25f)*(1-game.fade);
@@ -734,7 +1258,8 @@ void contactShadow(const View& v,const Game& game) {
     v.align(pos,0);
     pos.y=v.snap(y)-.03125f;
     v.stereo(false);
-    if (game.effect==Reward::Chest || p.background) C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
+    if (game.effect==Reward::Chest || p.background || game.act==Act::DotSpiral ||
+        game.act==Act::DotTour || game.act==Act::DotPan) C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
     else C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
     for (unsigned i=0;i<2;++i) {
         solid((unsigned(opacity*(i ? 84 : 46))<<24)|0x2d0d24u);
@@ -755,7 +1280,8 @@ void drawFinds(const View& v,const Game& game,Mesh& mesh,u32 color) {
         if (b.object>CubeMesh) continue;
         models[b.object-GoldMesh]=&b;
     }
-    auto model=[&](unsigned tag,Vec3 p,float angle,float roll=0) {
+    auto model=[&](unsigned tag,Vec3 p,float angle,float roll=0,
+                     const Game::Appearance* effect=nullptr,unsigned seed=0) {
         const auto* part=models[tag-GoldMesh];
         if (!part) return;
         C3D_Mtx spin=v.matrix;
@@ -768,21 +1294,28 @@ void drawFinds(const View& v,const Game& game,Mesh& mesh,u32 color) {
         }
         C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&spin);
         C3D_SetBufInfo(&mesh.buffers[part->page]);
-        C3D_DrawElements(GPU_TRIANGLES,part->count,C3D_UNSIGNED_SHORT,mesh.indices+part->start);
+        auto draw=[&]() { C3D_DrawElements(GPU_TRIANGLES,part->count,C3D_UNSIGNED_SHORT,mesh.at(part->start)); };
+        if (effect) drawAppearance(v,effect->age,!effect->incoming(),seed,mesh.texture(room),draw);
+        else draw();
         v.apply();
     };
     float time=game.clock;
     if (room.outside()) shadowReceiver(true);
     for (unsigned i=0;i<room.info.items;++i) {
         const auto& item=room.items[i];
-        if (!game.available(i) || (!item.looseGold() && item.kind!=AntiCube)) continue;
+        const auto& show=game.puzzle.exhibits[i];
+        bool spawning=show.active() && show.phase!=Game::Appearance::Replace;
+        if ((!game.available(i) && !spawning) ||
+            (!item.looseGold() && item.kind!=AntiCube && item.kind!=SmallKey)) continue;
         if (!game.turning() && item.looseGold() && !(item.side&(1u<<room.side))) continue;
-        Vec3 p=game.floatingItem(i);
-        if (fabsf(v.right(p))>v.halfWidth+1 || fabsf(p.y-v.center.y)>v.halfHeight+1) continue;
+        Vec3 p=spawning ? ((game.puzzle.moved&(1u<<i)) ? game.puzzle.positions[i] : room.itemPos(i))
+                        : game.floatingItem(i);
+        if (!v.perspective && (fabsf(v.right(p))>v.halfWidth+1 || fabsf(p.y-v.center.y)>v.halfHeight+1)) continue;
         C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
         textured(color);
-        if (item.kind==AntiCube || item.kind==WholeCube) {
-            model(item.kind==WholeCube ? CubeMesh : AntiMesh,p,2*game.collector.time);
+        if (item.kind==AntiCube || item.kind==WholeCube || item.kind==SmallKey) {
+            model(item.kind==WholeCube ? CubeMesh : item.kind==SmallKey ? KeyMesh : AntiMesh,
+                  p,spawning ? 0 : 2*game.collector.time,0,spawning ? &show : nullptr,i);
         } else {
             auto pose=GoldPose::at(time,item.variant);
             auto* env=C3D_GetTexEnv(1);
@@ -832,7 +1365,7 @@ void drawFinds(const View& v,const Game& game,Mesh& mesh,u32 color) {
         }
         normalBlend();
         textured();
-        if (s>.5f) {
+        if (s>.5f && item.actor()!=TreasureMap && !item.artifact()) {
             C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
             unsigned tag=item.actor()==SmallKey ? KeyMesh : item.actor()==WholeCube ? CubeMesh : AntiMesh;
             model(tag,c,-2*(t-1));
@@ -907,23 +1440,44 @@ void dialogue(const View& v, const Game& game) {
         }
         return;
     }
-    Vec3 anchor=game.hero();
-    if (game.speaker>=0) anchor=game.pose(game.speaker).pos;
-    else if (line && dotSpeech(line->group)) anchor=game.dot();
-    int x=int(roundf(v.right(anchor)*v.pixels));
-    int limit=194-bubble.w/2;
-    x=x<-limit ? -limit : x>limit ? limit : x;
-    int y=int(roundf((anchor.y-v.center.y)*v.pixels))+25;
-    if (line->group==MapHelp) { x=0; y=112-bubble.h; }
-    else if (line->below()) { if (line->zu()) x=0; y=-108; }
-    else if (y+bubble.h>114) y=114-bubble.h;
-    else if (y<0) y=0;
-    int left=200+x-bubble.w/2, bottom=120-y;
+    auto clamp=[](int x,int low,int high) { return x<low ? low : x>high ? high : x; };
+    const int w=bubble.w,h=bubble.h;
+    int left,top,prompt;
     texturedOpacity(game.pageTime*5);
-    uiStrip(v,left,bottom-bubble.h,bubble.w,bubble.h,0,0,bubble.w,bubble.h);
+    if (line->below()) {
+        Vec3 cube=game.gem();
+        left=clamp(200+int(roundf(v.right(cube)*v.pixels))+int(3.2f*v.pixels),6,394-w);
+        top=clamp(120-int(roundf((cube.y-v.center.y)*v.pixels))-h+6,5,226-h);
+        uiStrip(v,left,top,w,h,0,0,w,h);
+        prompt=top+h-8;
+    } else {
+        Vec3 anchor=game.hero();
+        float height=Player::Height;
+        if (game.speaker>=0) {
+            auto pose=game.pose(game.speaker);
+            anchor=pose.pos;
+            height=game.room().frame(pose.clip,0).h/16.f;
+        } else if (dotSpeech(line->group)) {
+            anchor=game.dot();
+            height=.75f;
+        }
+        // Follow the projected head throughout camera moves. Clamp the box
+        // separately so its pointer still tracks a speaker near either edge.
+        int x=200+int(roundf(v.right(anchor)*v.pixels));
+        int feet=120-int(roundf((anchor.y-v.center.y)*v.pixels));
+        int head=feet-int(roundf(height*v.pixels))-3;
+        bool map=line->group==MapHelp;
+        bool flip=!map && head-h<5 && feet+3+h<=235;
+        left=map ? 200-w/2 : clamp(x-w/2,6,394-w);
+        top=map ? 8 : clamp(flip ? feet+3 : head-h,5,235-h);
+        int tail=map ? w/2 : clamp(x-left,16,w-16);
+        uiStrip(v,left,top+(flip ? 8 : 0),w,h-8,0,0,w,h-8);
+        uiStrip(v,left+tail-6,top+(flip ? 0 : h-8),8,8,w/2-6,flip ? h : h-8,8,flip ? -8 : 8);
+        prompt=top+h-16;
+    }
     if (game.pageTime>game.promptAt) {
         texturedOpacity(5*(game.pageTime-game.promptAt));
-        uiStrip(v,left+bubble.w-12,bottom-(line->below() ? 8 : 16),16,16,448,0,16,16);
+        uiStrip(v,left+w-12,prompt,16,16,448,0,16,16);
     }
 }
 
@@ -955,59 +1509,6 @@ void fadeQuad(const View& v,unsigned col,float amount) {
 
 
 
-// StarField's 49 cubed lattice is mostly outside the 75 degree frustum.
-// Rasterize just the visible rows at native resolution. Reuse the UI texture
-// so the two eyes see the very same colors, with no second geometry pass.
-void starFlight(Canvas c,float travel,float initial=1) {
-    constexpr unsigned palette[]={
-        0x14011c,0x6c1b2c,0xe17d35,0xf6e76c,0x9be2b1,0x43f6ff,
-        0x649ae0,0xd685b4,0xbd3f75,0x621558,0xffffff
-    };
-    c.clear();
-    float zoom=initial+travel/3,scale=1+travel/6;
-    float focal=120.f/tanf(37.5f*float(M_PI)/180);
-    for (unsigned plane=0;plane<49;++plane) {
-        float z=2400-125*zoom+(plane-24.5f)*100;
-        if (z<=.1f || z>=1000) continue;
-        float stride=100*scale*focal/z;
-        float fog=.00175f*z;
-        float light=expf(-fog*fog*fog);
-        for (int j=0;j<49;++j) {
-            float y=120+stride*(j-24.5f);
-            if (y<0 || y>=240) continue;
-            for (int i=0;i<49;++i) {
-                float x=200+stride*(i-24.5f);
-                if (x<0 || x>=400) continue;
-                unsigned seed=(i*49+j)*49+plane;
-                unsigned color=palette[unsigned(noise01(seed)*10.999f)];
-                unsigned rgb=0;
-                for (unsigned shift=0;shift<24;shift+=8)
-                    rgb|=unsigned(((color>>shift)&255)*light+.5f)<<shift;
-                // The point shader offsets the corners by two source pixels.
-                // Preserve sub-pixel coverage when downsampling 720p to 240p.
-                constexpr float radius=2.f/3;
-                for (int py=int(y)-1;py<=int(y)+1;++py) {
-                    if (unsigned(py)>=240) continue;
-                    float h=bounded(fminf(y+radius,py+1)-fmaxf(y-radius,py));
-                    if (!h) continue;
-                    for (int px=int(x)-1;px<=int(x)+1;++px) {
-                        if (unsigned(px)>=400) continue;
-                        float weight=h*bounded(fminf(x+radius,px+1)-fmaxf(x-radius,px));
-                        if (!weight) continue;
-                        auto& dot=c.tile[Canvas::offset(px,py)];
-                        unsigned sum=255;
-                        for (unsigned k=8;k<32;k+=8) {
-                            unsigned total=((dot>>k)&255)+unsigned(((rgb>>(k-8))&255)*weight+.5f);
-                            sum|=(total>255 ? 255 : total)<<k;
-                        }
-                        dot=sum;
-                    }
-                }
-            }
-        }
-    }
-}
-
 // Intro and SaveIndicator use the same red unit face in a 14-unit high
 // orthographic projection. Draw it at screen depth, after the world in
 // both eyes. LCD Y runs downward, reversing the sign of the Z rotation.
@@ -1027,22 +1528,36 @@ void saveIndicator(const View& v,float x,float y,float angle,float opacity) {
     C3D_ImmDrawEnd();
 }
 
+void drawMenuCursor(const View& v,const MenuBox& box) {
+    if (!box.present()) return;
+    solid(0xffffffff);
+    C3D_ImmDrawBegin(GPU_TRIANGLES);
+    auto strip=[&](float x,float y,float w,float h) {
+        for (auto k:quad) vertex(lcd(v,x+(k&1 ? w : 0),y+(k&2 ? h : 0)));
+    };
+    strip(box.x,box.y,box.w,1);
+    strip(box.x,box.y+box.h-1,box.w,1);
+    strip(box.x,box.y+1,1,box.h-2);
+    strip(box.x+box.w-1,box.y+1,1,box.h-2);
+    C3D_ImmDrawEnd();
+}
+
+void drawTitle(const View& v,const Flow& f);
+
 void frontEnd(const View& v,const Flow& f) {
     using S=Screen;
     auto s=f.screen;
     float t=f.time;
     v.stereo(false);
     C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
-    if (s==S::Flight) {
-        C3D_TexBind(0,&speechTex);
-        textured();
-        uiStrip(v,0,0,400,240,0,0,400,240);
+    if (s==S::Fez || s==S::Stars || s==S::Flight) {
+        drawTitle(v,f);
         return;
     }
     if (f.paused) fadeQuad(v,0,.78f);
     else if (s<=S::SaveNotice) fadeQuad(v,0xffffff,1);
-    else if (s!=S::Fez && s!=S::Stars) backdrop(v,f.elapsed,2);
-    if (s==S::Polytron || s==S::Trixel || s==S::Fez || s==S::Stars) {
+    else backdrop(v,f.elapsed,2);
+    if (s==S::Polytron || s==S::Trixel) {
         C3D_TexBind(0,&menuStars);
         textured();
         uiStrip(v,0,0,400,240,0,0,400,240);
@@ -1050,34 +1565,29 @@ void frontEnd(const View& v,const Flow& f) {
     C3D_TexBind(0,&speechTex);
     textured();
     C3D_AlphaTest(true,GPU_GREATER,0);
-    if (s==S::Fez && f.fake && fmodf(t,1.43f)<.115f) {
-        unsigned n=unsigned(t*60);
-        for (unsigned y=0;y<240;y+=8) {
-            unsigned hash=(n*15731+y*47)%31;
-            int dx=hash<6 ? int(hash*4)-11 : 0;
-            uiStrip(v,0,y,400,8,float(dx),y,400,8);
-        }
-    } else if (s!=S::White && s!=S::Exit) {
-        if (s==S::Polytron) {
+    if (s!=S::White && s!=S::Exit) {
+        if (s==S::Polytron || s==S::Trixel) {
+            float in=bounded(2*t-.5f),out=bounded(2*(t-2));
+            float remaining=1-bounded(4*(t-1.5f));
+            float opacity=s==S::Polytron ? 1-remaining*remaining : in*in*(1-out*out);
             auto* env=C3D_GetTexEnv(0);
             C3D_TexEnvSrc(env,C3D_Alpha,GPU_TEXTURE0,GPU_CONSTANT);
             C3D_TexEnvFunc(env,C3D_Alpha,GPU_MODULATE);
-            C3D_TexEnvColor(env,0xffffff|(unsigned(255*smooth((t-1.5f)*4))<<24));
+            C3D_TexEnvColor(env,0xffffff|(unsigned(255*opacity)<<24));
             C3D_AlphaTest(true,GPU_GREATER,0);
         }
         uiStrip(v,0,0,400,240,0,0,400,240);
     }
     if (s==S::Polytron) fadeQuad(v,0xffffff,(t-3)*4);
     if (s==S::Trapdoor) fadeQuad(v,0xffffff,fmaxf(1-8*t,(t-1.625f)*4));
-    if (s==S::Trixel) fadeQuad(v,0xffffff,fmaxf(1-2*t,(t-2)*2));
     if (s==S::SaveNotice) {
         saveIndicator(v,0,2.5f,t*3,1);
         fadeQuad(v,0xffffff,fmaxf(1-8*t,(t-3)*4));
     }
-    if (s==S::Fez) fadeQuad(v,0xffffff,1-t/.75f);
+    if (f.menu()) drawMenuCursor(v,menuSelector.rect);
 }
 
-void reboot(const View& v, const Game& game) {
+void reboot(const View& v, const Game& game, const Room& room) {
     if (game.actTime<=3) return;
     // The original boot screen is a 512x360 bitmap. Reflow its title and
     // footer at word boundaries to keep the tiny type at native resolution.
@@ -1089,7 +1599,6 @@ void reboot(const View& v, const Game& game) {
         {8,141,391,82,5,112},
         {8,321,207,13,8,196}, {222,321,261,13,8,210}, {8,339,194,12,8,225}
     };
-    const auto& room=game.room();
     const auto& source=room.frame(Boot,0);
     v.stereo(false);
     C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
@@ -1108,17 +1617,44 @@ void reboot(const View& v, const Game& game) {
 
 #include "transition.inc"
 #include "navigation.inc"
+#include "title_draw.inc"
 #include "dot.inc"
 #include "treasure.inc"
 #include "liquid.inc"
+#include "vistas.inc"
 #include "clouds.inc"
+#include "portals.inc"
 #include "lesser.inc"
 #include "starfield.inc"
+#include "environment.inc"
+#include "finale_draw.inc"
+#include "heart_draw.inc"
+#include "endfilm_draw.inc"
+#include "first_person.inc"
+#include "horizontal_draw.inc"
+#include "quantum_draw.inc"
+#include "holes_draw.inc"
+#include "telescope_draw.inc"
+#include "rain_draw.inc"
 
-void drawLayers(const Game& game,const View& v,float inspect,unsigned side,float depth) {
-    const Room& room=game.room();
-    Mesh& mesh=meshes[room.outside()];
-    C3D_RenderTargetClear(screen[side],C3D_CLEAR_ALL,0x000000FF,0);
+void drawLayers(const Game& game,const View& ui,float inspect,unsigned side,float depth) {
+    bool first=game.sight.active && game.sight.blend>0;
+    View v=first ? throughGlasses(ui,game,depth) : ui;
+    const Room& room=game.displayRoom();
+    Mesh& mesh=meshes[room.info.atlas==1024];
+    bool white=game.flow.screen==Screen::Fez || game.flow.screen==Screen::Stars ||
+               (game.flow.screen==Screen::Play && game.ending.stage==Finale::LastVillage &&
+                game.ending.film==Finale::Splash);
+    // The drum set is hidden while the violet field fades to black.
+    // Clear in LCD space to avoid quantising the edges at extreme zoom.
+    if (game.ending.stage==Finale::LastVillage && game.ending.film==Finale::DrumZoom &&
+        game.ending.time<.75f && !game.flow.paused) {
+        u32 c=FilmMesh::fade(FilmMesh::violet,1-game.ending.time/.75f);
+        C3D_RenderTargetClear(screen[side],C3D_CLEAR_ALL,__builtin_bswap32(c),0);
+        C3D_FrameDrawOn(screen[side]);
+        return;
+    }
+    C3D_RenderTargetClear(screen[side],C3D_CLEAR_ALL,white ? 0xFFFFFFFF : 0x000000FF,0);
     C3D_FrameDrawOn(screen[side]);
     C3D_SetBufInfo(&mesh.buffers[0]);
     C3D_TexBind(0,&mesh.texture(room));
@@ -1141,17 +1677,38 @@ void drawLayers(const Game& game,const View& v,float inspect,unsigned side,float
         return;
     }
     if (game.act==Act::Restart) {
-        reboot(v,game);
+        reboot(v,game,room);
         return;
     }
+    if (game.ending.rebuild() && endProjection.held && sceneImage.views) {
+        v.stereo(false);
+        C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+        sceneImage.blend(v,side,false,1);
+        return;
+    }
+    if (endProjection.standalone(game.ending)) {
+        endProjection.draw(v,game,side);
+        return;
+    }
+    endProjection.begin();
     if (game.overlay!=Overlay::None) {
         navigation(v,game,depth,side);
         return;
     }
     Daylight day;
+    bench::split(bench::Setup);
     if (room.outside()) {
-        day=drawSky(v,game,color);
+        if (first) { ui.apply(); ui.stereo(true); }
+        playerLight.begin(ui,v,game,side);
+        day=drawSky(ui,game,color);
+        distantViews.draw(v,ui,game,day,mesh,color);
+        if (first) { ui.apply(); ui.stereo(true); }
+        if (game.air.waterfront) sunbeams(game,ui,color,stencilAvailable() ? -1 : 3);
+        if (game.machines.lightning>0) lightningSky(ui,game,mesh);
+        if (first) { v.apply(); v.stereo(true); }
         if (game.location==Elders) templeSky.draw(v,game,side);
+        // Keep the rays behind the kit, the player and the platform.
+        if (game.location==AreaDrum) endProjection.drum(v,game,mesh);
         if (game.act==Act::Warp && game.actTime>12) {
             v.stereo(false);
             fadeQuad(v,0,(game.actTime-12)/2.75f);
@@ -1161,40 +1718,141 @@ void drawLayers(const Game& game,const View& v,float inspect,unsigned side,float
             Vec3 light=mix({1,1,1},day.fog,.4f*day.night);
             color=rgb(mix({0,0,0},light,1-game.fade));
         }
-        drawLiquid(v,game,true);
+        // INDUS_CITY already has its authored diffuse and face key.
+        // The flickering grid only changes the sky and sprite illumination.
         textured(color);
-        drawBatches(v,game,mesh);
+        if (!side) stereoQueue.submitPrefix(CommandFlags);
+        bench::split(bench::Sky);
+        if (room.info.location==AreaQuantum) drawQuantum(v,game,mesh,side);
+        auto* clip=first && !room.loops() && !bench::reference() ? &glassClip : nullptr;
+        if (clip && !side) clip->prepare(v,game.location);
+        if (first && playerLight.active) playerLight.bind(playerLight.uv,playerLight.projected);
+        playerLight.terrain(room,color);
+        TerrainLight::Tint tint{};
+        if (day.apply && skyShadows.directional && !playerLight.active) {
+            const auto& layer=skyShadows.layers[game.location];
+            Vec3 a=light::ambient(room.info.ambient,day.fog,day.night,layer.foliage);
+            tint.ambient=rgb(a);
+            if (skyShadows.enabled && !layer.foliage && day.night>0) {
+                Vec3 d=mix({1,1,1},day.fog,.4f*day.night);
+                float f=1-game.fade;
+                tint.ambient=rgb({f*a.x*d.x,f*a.y*d.y,f*a.z*d.z});
+                tint.minimum=rgb({f*a.x,f*a.y,f*a.z});
+            }
+        }
+        drawBatches(v,game,mesh,false,filterFor(v,game,mesh,side),clip,tint);
+        // In first person the vertical mesh is the largest list. Let PICA
+        // process it while the CPU prepares floors, residents and effects.
+        if (first && !side) stereoQueue.submitPrefix(CommandFlags);
+        if (first) horizontalFaces.draw(v,game,mesh,!side || room.loops());
+        bench::split(bench::Terrain);
         shadowReceiver(true);
-        drawResidents(v,game);
+        drawResidents(v,game,mesh,color,tint);
         shadowReceiver(false);
+        playerLight.end(v);
         if (game.summoned() && game.location==Elders) {
             radiance(v,game);
             drawBatches(v,game,mesh,true);
-            spinRays(v,game);
             fragments(v,game,mesh);
+            spinRays(v,game);
         }
     } else {
+        if (first) { v.apply(); v.stereo(true); }
         C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
-        drawBatches(v,game,mesh);
+        drawBatches(v,game,mesh,false,filterFor(v,game,mesh,side));
         C3D_SetBufInfo(&mesh.buffers[0]);
         for (unsigned i=0; i<room.info.walls; ++i) {
             Wall w=room.walls[i];
-            if (w.nx*v.nx+w.nz*v.nz>0)
-                C3D_DrawElements(GPU_TRIANGLES,6,C3D_UNSIGNED_SHORT,mesh.indices+room.info.indices+6*i);
+            const auto* indices=mesh.at(room.info.indices+6*i);
+            if (!(first ? w.faces(mesh.vertices,indices,v.eyePosition) : w.nx*v.nx+w.nz*v.nz>0))
+                continue;
+            const bool horizontal=w.nx==0 && w.nz==0;
+            if (horizontal) {
+                // Floor decals can be coplanar with hundreds of trile
+                // triangles. Bias only clip Z so the texels stay put.
+                C3D_Mtx raised=v.matrix;
+                raised.r[2].w-=1.f/1024;
+                C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER,matrixLoc,&raised);
+            }
+            C3D_DrawElements(GPU_TRIANGLES,6,C3D_UNSIGNED_SHORT,indices);
+            if (horizontal) v.apply();
         }
     }
-    if (!room.outside()) drawResidents(v,game);
+    if (!room.outside()) {
+        bench::split(bench::Terrain);
+        drawResidents(v,game,mesh,color);
+    }
+    bench::split(bench::Residents);
+    drawEnvironment(v,game,mesh);
+    if (room.loops() && (first || v.center.y-v.halfHeight<0 ||
+                         v.center.y+v.halfHeight>=room.info.height)) {
+        // Draw the same triles and planes in the adjacent vertical span.
+        // The player, UI and rewards under presentation have only one copy.
+        View loop=v;
+        float offset=game.player.pos.y<room.info.height*.5f ? -room.info.height : room.info.height;
+        loop.center.y-=offset;
+        Mtx_Translate(&loop.matrix,0,offset,0,true);
+        loop.apply();
+        C3D_TexBind(0,&mesh.texture(room));
+        textured(color);
+        drawBatches(loop,game,mesh);
+        if (first) { loop.eyePosition.y-=offset; horizontalFaces.draw(loop,game,mesh,true); }
+        drawResidents(loop,game,mesh,color);
+        drawEnvironment(loop,game,mesh);
+        if (!game.presenting() && room.info.items) drawFinds(loop,game,mesh,color);
+        v.apply();
+        v.stereo(true);
+        C3D_TexBind(0,&mesh.texture(room));
+    }
+    bench::split(bench::Environment);
+    if (game.holes.enabled) rifts.draw(v,ui,game,mesh,day.fog,side);
+    if (room.hubGate()) gateRenderer.draw(v,game);
     drawGateLights(v,game,mesh);
     if (room.info.items || game.effect!=Reward::None) drawFinds(v,game,mesh,color);
-    if (game.act!=Act::Delivery && !game.warp.hidden()) {
-        contactShadow(v,game);
-        drawGomez(v,game,color);
+    if (game.ending.stage==Finale::LastVillage) {
+        if (game.ending.film==Finale::Pixelizer) {
+            UnlitPass pass;
+            v.stereo(false);
+            C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+            fadeQuad(v,FilmMesh::violet,powf(sinf(bounded(game.ending.time/57)*float(M_PI/2)),4));
+            v.stereo(true);
+        }
     }
-    skyShadows.draw(v,game,day);
-    drawLiquid(v,game,false);
-    colorGrade(v,day,1-game.fade);
-    if (room.lesserGate()) drawLesserWarp(v,game);
+    bench::split(bench::Collectibles);
+    bool intoGrid=game.ending.stage==Finale::LastVillage && game.ending.film==Finale::Pixelizer &&
+                  game.ending.time>=54;
+    if (game.act!=Act::Delivery && !game.warp.hidden() && game.ending.stage!=Finale::Exhibit && !intoGrid) {
+        if (!first) contactShadow(v,game,side);
+        bench::split(bench::Contact);
+        if (game.location==IndustrialCity && !game.air.flash) {
+            float hero=.68f*(1-game.fade);
+            drawGomez(v,game,rgb({hero,hero,hero}));
+        } else drawGomez(v,game,color);
+    }
+    bench::split(bench::PlayerSprite);
+    if (first) ui.apply();
+    skyShadows.draw(ui,game,day);
+    if (first) v.apply();
+    bench::split(bench::Shadows);
+    drawLiquid(v,game,day,side);
+    bench::split(bench::Liquid);
+    if (room.rainy()) rainfall.draw(v,ui,game,mesh,side);
+    if (first) ui.apply();
+    bench::split(bench::Rain);
+    colorGrade(ui,day,1-game.fade);
+    bench::split(bench::Grade);
+    if (first) { v.apply(); v.stereo(true); }
+    drawBeams(v,game,mesh);
+    if (room.hasGate()) drawGateFx(v,game);
     drawPrizes(v,game,side);
+    bench::split(bench::Prizes);
+    drawFinale(v,game,mesh);
+    if (game.location==AreaTempleOfLove) loveTemple.draw(v,game,mesh,side,day);
+    if (game.ending.stage==Finale::LastVillage &&
+        (game.ending.film==Finale::ZoomOut || game.ending.film==Finale::Pixelizer)) {
+        endProjection.draw(v,game,side);
+        return;
+    }
     if (game.act==Act::Warp) {
         float t=game.actTime, expansion=bounded((t-12)/2.75f);
         v.stereo(false);
@@ -1209,30 +1867,55 @@ void drawLayers(const Game& game,const View& v,float inspect,unsigned side,float
         warp(v,game);
     } else if (game.tour.visible) {
         const auto& d=game.tour;
-        drawDot(v,game,game.dot(),d.spin,d.scale,nullptr,nullptr,1,(d.yaw-game.angle())*float(M_PI/2));
+        drawDot(v,game,game.dot(),d.spin,d.scale,nullptr,nullptr,1,(d.yaw-game.drawAngle())*float(M_PI/2));
     }
     else if (game.preview.visible() && inspect==0) {
         const auto& d=game.preview;
-        drawDot(v,game,d.center,d.time,d.scale,d.node<0 ? nullptr : &game.story.nodes[d.node],
+        // The spinning silhouette and the destination image move as one.
+        // Match Dot's interpolated camera, cancelling the LCD rounding
+        // applied to the terrain. Otherwise the two independent motions can
+        // put the image a pixel ahead for one frame as the camera settles.
+        Vec3 center=d.center;
+        if (!first && !game.cinematic()) {
+            center.x+=v.snap(game.camera.x)-game.camera.x;
+            center.y+=v.snap(game.camera.y)-game.camera.y;
+            center.z+=v.snap(game.camera.z)-game.camera.z;
+        }
+        drawDot(v,game,center,d.time,d.scale,d.node<0 ? nullptr : &game.story.nodes[d.node],
                 d.node==-2 ? &room : nullptr);
     }
-    if (game.flash()>0) {
+    if (first) {
+        v=ui;
+        v.apply();
+        v.stereo(true);
+    }
+    // The full-screen fade covers the glitch layer during the explosion.
+    if (game.summoned()) faults(v,game);
+    const float flash=game.flash();
+    if (flash>0) {
         v.stereo(false);
         C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
         if (game.act==Act::Matrix) {
             C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE,GPU_ONE,GPU_ZERO);
-            fadeQuad(v,0xffffffu,.6f*game.flash());
+            fadeQuad(v,0xffffffu,.6f*flash);
             normalBlend();
-        } else fadeQuad(v,0xffffffu,game.flash());
+        } else fadeQuad(v,0xffffffu,flash);
     }
-    if (game.warp.white>0 || game.warp.black>0) {
+    if (game.puzzle.flash>0) {
+        v.stereo(false);
+        C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+        fadeQuad(v,0xffffffu,bounded(game.puzzle.flash/.4f));
+        v.stereo(true);
+    }
+    float death=game.deathFade();
+    if (game.warp.white>0 || game.warp.black>0 || game.pipe.black>0 || death>0) {
         v.stereo(false);
         C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
         fadeQuad(v,0xffffffu,game.warp.white);
-        fadeQuad(v,0,game.warp.black);
+        fadeQuad(v,0,fmaxf(death,fmaxf(game.warp.black,game.pipe.black)));
     }
-    if (game.summoned()) faults(v,game);
     if (game.flow.paused) frontEnd(v,game.flow);
+    else if (game.scope.visible()) drawTelescope(ui,game,side);
     else if (game.flow.screen==Screen::Zoom) {
         v.stereo(false);
         C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
@@ -1252,6 +1935,7 @@ void drawLayers(const Game& game,const View& v,float inspect,unsigned side,float
 void drawEye(const Game& game,float inspect,unsigned side,float depth) {
     View v=viewFor(game,inspect,depth);
     drawLayers(game,v,inspect,side,depth);
+    bench::split(bench::Effects);
     float opacity=game.flow.indicatorOpacity();
     if (opacity>0) {
         constexpr float aspect=400.f/240;
@@ -1265,9 +1949,6 @@ const uint16_t* mapPixels() { return static_cast<const uint16_t*>(navResources.a
 
 const char* startRenderer(Game& game) {
     if (!C3D_Init(CommandBytes)) return "Citro3D";
-    constexpr u32 transfer=GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0)
-        | GX_TRANSFER_RAW_COPY(0) | GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8)
-        | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8);
     // Sample a 2x2 grid per LCD pixel. The 3DS display transfer averages
     // the four samples after depth testing. Pixel-aligned UI texels cover
     // all four samples identically, preserving the original font edges.
@@ -1282,7 +1963,8 @@ const char* startRenderer(Game& game) {
         if (screen[0] && screen[1]) {
             C3D_FrameBufDepth(&screen[1]->frameBuf,screen[0]->frameBuf.depthBuf,fmt);
             screen[1]->ownsDepth=false;
-            u32 flags=transfer|GX_TRANSFER_SCALING(scale==2 ? GX_TRANSFER_SCALE_XY : GX_TRANSFER_SCALE_NO);
+            maxSamples=activeSamples=scale*scale;
+            u32 flags=displayTransfer|GX_TRANSFER_SCALING(scale==2 ? GX_TRANSFER_SCALE_XY : GX_TRANSFER_SCALE_NO);
             for (unsigned i=0; i<2; ++i)
                 C3D_RenderTargetSetOutput(screen[i],GFX_TOP,i ? GFX_RIGHT : GFX_LEFT,flags);
             break;
@@ -1295,25 +1977,47 @@ const char* startRenderer(Game& game) {
     bool ok=game.story.read(f);
     fclose(f);
     if (!ok) return "story data";
+    startup::Bundle bundle;
+    if (storage::bundled() && !bundle.open(sceneReader.open(FEZ_DATA_DIRECTORY "/boot.bin"),lights))
+        return "boot.bin";
+    storage::loading(11);
     auto bytes=uintptr_t(_binary_room_shbin_end)-uintptr_t(_binary_room_shbin_start);
     shader=DVLB_ParseFile(_binary_room_shbin_start,bytes);
     if (!shader || R_FAILED(shaderProgramInit(&program)) ||
         R_FAILED(shaderProgramSetVsh(&program,&shader->DVLE[0]))) return "shader";
+    if (!horizontalFaces.init()) return "horizontal shader";
     C3D_BindProgram(&program);
     matrixLoc=shaderInstanceGetUniformLocation(program.vertexShader,"transform");
     eyeLoc=shaderInstanceGetUniformLocation(program.vertexShader,"eye");
-    if (matrixLoc<0 || eyeLoc<0) return "projection";
+    starScaleLoc=shaderInstanceGetUniformLocation(program.vertexShader,"starScale");
+    vertexEffectLoc=shaderInstanceGetUniformLocation(program.vertexShader,"vertexEffect");
+    orthoEyeLoc=shaderInstanceGetUniformLocation(program.vertexShader,"orthoEye");
+    dollyLoc=shaderInstanceGetUniformLocation(program.vertexShader,"dolly");
+    shardModeLoc=shaderInstanceGetUniformLocation(program.vertexShader,"litShards");
+    faceLightLoc=shaderInstanceGetUniformLocation(program.vertexShader,"faceLight");
+    if (faceLightLoc<0 || shardModeLoc<0x68 || shardModeLoc>=0x78) return "shard lighting";
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER,shardModeLoc,false);
+    // citro3d expects DVLE register IDs, including the base for booleans.
+    if (matrixLoc<0 || eyeLoc<0 || starScaleLoc<0 || orthoEyeLoc<0x68 || orthoEyeLoc>=0x78 ||
+        dollyLoc<0x68 || dollyLoc>=0x78 || vertexEffectLoc<0x68 || vertexEffectLoc>=0x78) return "projection";
+    C3D_BoolUnifSet(GPU_VERTEX_SHADER,vertexEffectLoc,false);
+    if (!playerLight.init()) return "player light";
     auto* a=C3D_GetAttrInfo();
     AttrInfo_Init(a);
     AttrInfo_AddLoader(a,0,GPU_SHORT,4);
     AttrInfo_AddLoader(a,1,GPU_SHORT,2);
     AttrInfo_AddLoader(a,2,GPU_UNSIGNED_BYTE,4);
     for (unsigned i=0;i<LocationCount;++i) {
-        FILE* file=openScene(i);
-        if (!file) return sceneFiles[i];
-        bool valid=game.levels[i].read(file);
-        fclose(file);
-        if (!valid) return sceneFiles[i];
+        if (storage::bundled()) {
+            if (!bundle.read(i,game.levels[i])) return "boot.bin";
+        } else {
+            FILE* file=openScene(i);
+            if (!file) return sceneFiles[i];
+            bool valid=game.levels[i].read(file) && game.levels[i].info.location==i;
+            fclose(file);
+            if (!valid) return sceneFiles[i];
+        }
+        storage::loading(11+63*(i+1)/LocationCount);
     }
     if (!meshes[0].reserve(game,false) || !meshes[1].reserve(game,true)) return "scene memory";
     for (auto& level:game.levels) if (level.info.flags&32) {
@@ -1323,25 +2027,56 @@ const char* startRenderer(Game& game) {
         break;
     }
 
+    if (!C3D_TexInit(&cascadeTexture,128,128,GPU_RGBA8)) return "waterfall";
+    C3D_TexSetFilter(&cascadeTexture,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexSetWrap(&cascadeTexture,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
+    activeCascade=nullptr;
     if (!game.linked()) return "unlinked door volumes";
     if (!skyShadows.open()) return "shadows.bin";
+    storage::loading(76);
     if (!navResources.load()) return "navigation.bin";
+    storage::loading(83);
     if (!C3D_TexInit(&speechTex,512,256,GPU_RGBA8)) return "speech texture";
     if (!C3D_TexInit(&playerTex,64,64,GPU_RGBA8)) return "Gomez";
     C3D_TexSetFilter(&playerTex,GPU_NEAREST,GPU_NEAREST);
     C3D_TexSetWrap(&playerTex,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
+    // The 4 by 4 dust mask has one bright texel and a quarter-strength
+    // horizontal and vertical neighbour. Use the corner of one PICA tile.
+    if (!C3D_TexInit(&dustTex,8,8,GPU_L8)) return "beam dust";
+    C3D_TexSetFilter(&dustTex,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexSetWrap(&dustTex,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
+    for (int y=0;y<8;++y) for (int x=0;x<8;++x) {
+        int d=abs(x-2)+abs(y-1);
+        static_cast<u8*>(dustTex.data)[Canvas::offset(x,y)]=!d ? 255 : d==1 ? 64 : 0;
+    }
+    C3D_TexFlush(&dustTex);
     if (!C3D_TexInit(&starsTex,512,256,GPU_RGBA8) ||
         !fileRead(FEZ_DATA_DIRECTORY "/stars.bin",starsTex.data,starsTex.size)) return "stars texture";
     C3D_TexSetFilter(&starsTex,GPU_NEAREST,GPU_NEAREST);
     C3D_TexSetWrap(&starsTex,GPU_REPEAT,GPU_REPEAT);
     C3D_TexFlush(&starsTex);
+    storage::loading(85);
     if (!C3D_TexInit(&glitchTex,512,512,GPU_RGBA8) ||
         !fileRead(FEZ_DATA_DIRECTORY "/glitch.bin",glitchTex.data,glitchTex.size)) return "glitch texture";
     C3D_TexSetFilter(&glitchTex,GPU_NEAREST,GPU_NEAREST);
     C3D_TexSetWrap(&glitchTex,GPU_REPEAT,GPU_REPEAT);
     C3D_TexFlush(&glitchTex);
+    storage::loading(88);
+    if (!C3D_TexInit(&holeStars,64,64,GPU_RGBA8) ||
+        !fileRead(FEZ_DATA_DIRECTORY "/hole-stars.bin",holeStars.data,holeStars.size)) return "hole stars";
+    C3D_TexSetFilter(&holeStars,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexSetWrap(&holeStars,GPU_REPEAT,GPU_REPEAT);
+    C3D_TexFlush(&holeStars);
+    if (!C3D_TexInit(&holeRips,64,64,GPU_RGBA8) ||
+        !fileRead(FEZ_DATA_DIRECTORY "/hole-rips.bin",holeRips.data,holeRips.size)) return "hole fringe";
+    C3D_TexSetFilter(&holeRips,GPU_NEAREST,GPU_NEAREST);
+    C3D_TexSetWrap(&holeRips,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
+    C3D_TexFlush(&holeRips);
     if (!sceneImage.init()) return "screen capture textures";
     if (!C3D_TexInit(&menuStars,512,256,GPU_RGBA8)) return "menu star field";
+    if (!endProjection.start()) return "noise.bin";
+    storage::loading(91);
+    if (!gateRenderer.start()) return "portals.bin";
     C3D_TexSetFilter(&menuStars,GPU_NEAREST,GPU_NEAREST);
     C3D_TexSetWrap(&menuStars,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
     C3D_TexSetFilter(&speechTex,GPU_NEAREST,GPU_NEAREST);
@@ -1349,13 +2084,90 @@ const char* startRenderer(Game& game) {
     C3D_TexEnvInit(C3D_GetTexEnv(0));
     C3D_CullFace(GPU_CULL_NONE);
     C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,GPU_ONE_MINUS_SRC_ALPHA,GPU_ONE,GPU_ZERO);
+    // Keep the eye-specific index lists intact while looking around.
+    // The two stereo masks can expose different sides of a wall. Never
+    // edit the left list while the GPU might still be reading it.
+    constexpr size_t lists=2*terrain::Cache::Bytes;
+    static_assert(sizeof(horizontal::Data)>=lists && lists%64==0);
+    auto* base=static_cast<u16*>(linearAlloc(sizeof(horizontal::Data)+lists));
+    horizontalFaces.shared=!base;
+    // Retain the previous memory floor when the full pool cannot fit.
+    if (!base) base=static_cast<u16*>(linearAlloc(sizeof(horizontal::Data)));
+    if (!base) return "view memory";
+    terrainCache[0].indices=base;
+    terrainCache[1].indices=base+terrain::Cache::Quads*6;
+    horizontalFaces.memory=reinterpret_cast<horizontal::Data*>(
+        base+(horizontalFaces.shared ? 0 : lists/sizeof(u16)));
+    waves.init();
+    if (!distantViews.start(endProjection.noise)) return "vistas.bin";
     game.reset();
+    storage::loading(94);
     return nullptr;
 }
+
+#ifdef FEZ_DIAGNOSTICS
+namespace {
+struct ViewTiming {
+    unsigned samples, cpuUs, gpuUs, captureUs, terrainWork;
+};
+ViewTiming viewHistory[ViewReturnFrames];
+unsigned viewCount=0;
+float captureMs=0;
+}
+
+void recordViewTiming(unsigned frame,uint64_t readbackTicks) {
+    // The displayed image, CPU/GPU timings and previous capture cost
+    // all describe the preceding submission. Log in RAM until the end.
+    if (frame<ViewReturnFrames) {
+        viewHistory[frame]={screenSamples(),unsigned(previousCPU*1000+.5f),
+                            unsigned(C3D_GetDrawingTime()*1000+.5f),unsigned(captureMs*1000+.5f),
+                            terrainBuildMask};
+        viewCount=frame+1;
+    }
+    captureMs=float(readbackTicks)*(1000.f/SYSCLOCK_ARM11);
+}
+
+void resetProbeViews() {
+    // Test Lab can run several jobs in the same process. Keep the
+    // allocations but never carry view costs or counts across jobs.
+    sampleBudget.reset();
+    previousCPU=captureMs=0;
+    viewCount=terrainBuildMask=0;
+    for (auto& c:terrainCache) c.valid=false;
+    glassClip.location=LocationCount;
+    auto& h=horizontalFaces;
+    h.location=LocationCount;
+    h.available=h.retained=h.useMesh=false;
+    h.merged=h.mergedPeak=h.mergedCalls=h.reuses=0;
+    h.loads=h.frames=h.peak=h.calls=h.clipped=0;
+    stereoQueue.frames=0;
+    titleRenderer.frames=titleRenderer.pulses=titleRenderer.peak=titleRenderer.overflow=0;
+}
+#endif
 
 void rendererStats(FILE* log) {
     if (!log || !screen[0] || !screen[1]) return;
     auto& fb=screen[0]->frameBuf;
+#ifdef FEZ_DIAGNOSTICS
+    bench::report(log);
+    for (unsigned j=1;j<viewCount;++j) {
+        const auto& t=viewHistory[j];
+        fprintf(log,"aaFrame=%u samples=%u cpuUs=%u gpuUs=%u captureUs=%u terrainWork=%u\n",
+                j,t.samples,t.cpuUs,t.gpuUs,t.captureUs,t.terrainWork);
+    }
+    fprintf(log,"parallelEyes=%u\nlookReuses=%u\n",stereoQueue.frames,horizontalFaces.reuses);
+#endif
+    if (titleRenderer.frames) fprintf(log,"titleFrames=%u titlePulses=%u titlePeak=%u titleOverflow=%u\n",
+            titleRenderer.frames,titleRenderer.pulses,titleRenderer.peak,titleRenderer.overflow);
+    fprintf(log,"lookFrames=%u lookPeak=%u lookCalls=%u\n",horizontalFaces.merged,horizontalFaces.mergedPeak,horizontalFaces.mergedCalls);
+    if (horizontalFaces.frames) fprintf(log,"viewFrames=%u viewLoads=%u viewQuads=%u viewCalls=%u viewOverflow=%u\n",
+            horizontalFaces.frames,horizontalFaces.loads,horizontalFaces.peak,horizontalFaces.calls,horizontalFaces.clipped);
+    fprintf(log,"distantLoads=%u noiseRestores=%u\n",distantViews.loads,distantViews.restores);
+    if (rifts.frames) fprintf(log,"holeFrames=%u holePeak=%u holeClipped=%u\n",rifts.frames,rifts.peak,rifts.clipped);
+    if (quantumStats.frames) fprintf(log,"quantumFrames=%u quantumPeak=%u quantumClipped=%u quantumFrozen=%u\n",
+            quantumStats.frames,quantumStats.peak,quantumStats.clipped,quantumStats.still);
+    fprintf(log,"endingFrames=%u peakVertices=%u pixelSamples=%u lostTriangles=%u\n",
+            endProjection.frames,endProjection.peak,endProjection.points,endProjection.overflow);
     fprintf(log,"eye=%ux%u depth=%u shared=%d vram=%lu\n",fb.height,fb.width,
             fb.depthFmt==GPU_RB_DEPTH16 ? 16 : 24,fb.depthBuf==screen[1]->frameBuf.depthBuf,
             (unsigned long)vramSpaceFree());
@@ -1368,11 +2180,27 @@ void rendererStats(FILE* log) {
             templeSky.frames,templeSky.uploads,templeSky.peak,templeSky.clipped);
 }
 
-bool render(const Game& game, const Panel& panel, float inspect, float depth, bool fullBright) {
+bool render(const Game& game, const Panel& panel, float inspect, float depth, bool fullBright, bool adaptive) {
+    fixedWalls=false;
+#ifdef FEZ_DIAGNOSTICS
+    terrainBuildMask=0;
+#endif
+    unsigned samples=bench::samples();
+    // Screens whose appearance depends on oversampling (the title, zoom,
+    // map and pause transitions) stay at the full resolution.
+    if (!samples && adaptive && game.flow.screen==Screen::Play && !game.flow.tileTurning() &&
+        game.overlay==Overlay::None && !game.ending.controls() && game.act!=Act::Restart) {
+        unsigned key=game.location*2+(depth>0);
+        samples=sampleBudget.update(key,game.sight.active,previousCPU,C3D_GetDrawingTime());
+    } else sampleBudget.reset();
+    selectSamples(samples);
     watch::mark(watch::Geometry,game);
-    if (!meshes[game.room().outside()].load(game.room())) return false;
+    const auto& display=game.displayRoom();
+    if (!meshes[display.info.atlas==1024].load(display,game.replayEpoch)) return false;
+    if (!horizontalFaces.prepare(game)) return false;
     watch::mark(watch::Lighting,game);
     if (!skyShadows.prepare(game,fullBright)) return false;
+    if (!distantViews.prepare(game,endProjection.noise)) return false;
     watch::mark(watch::Scene,game);
     updateGomez(game);
     auto* lighting=C3D_GetTexEnv(1);
@@ -1396,13 +2224,9 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
             C3D_TexFlush(&menuStars);
         }
         menuReady=false;
-    } else if (flow.screen==Screen::Fez || flow.screen==Screen::Stars) {
-        if (cachedScreen!=flow.screen || flow.screen==Screen::Stars) {
-            float t=flow.screen==Screen::Stars ? 1-cosf(bounded(flow.time/5)*float(M_PI/2)) : 0;
-            float z=t<.5f ? 2*t*t : 1-2*(1-t)*(1-t);
-            starFlight({panel,(uint32_t*)menuStars.data},0,z);
-            C3D_TexFlush(&menuStars);
-        }
+    } else if (flow.screen==Screen::Fez || flow.screen==Screen::Stars || flow.screen==Screen::Flight) {
+        titleRenderer.prepare(flow.screen==Screen::Stars ? flow.time : 0,&flow.logo,
+                              flow.screen==Screen::Flight ? flow.starTravel() : -1);
         menuReady=false;
     } else if (game.overlay==Overlay::Inventory || game.overlay==Overlay::Treasure) {
         Label title=game.nav.caption.shown;
@@ -1429,6 +2253,16 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
     if (!navigating && oldOverlay!=Overlay::None && game.nav.closing>0) sceneImage.save(false);
     static bool wasReturning=false,wasOpening=false;
     bool returning=flow.screen==Screen::Play && flow.tileTurning();
+    if (returning && !wasReturning && menuSelector.rect.present()) {
+        // The turning page samples the outgoing pause image directly.
+        auto b=menuSelector.rect;
+        int x=int(roundf(b.x)),y=int(roundf(b.y)),w=int(roundf(b.w)),h=int(roundf(b.h));
+        Canvas c{panel,(uint32_t*)speechTex.data};
+        c.rect(x,y,w,1,0xffffff); c.rect(x,y+h-1,w,1,0xffffff);
+        c.rect(x,y,1,h,0xffffff); c.rect(x+w-1,y,1,h,0xffffff);
+        C3D_TexFlush(&speechTex);
+    }
+    if (cachedScreen!=flow.screen || !flow.menu()) menuSelector={};
     if (wasOpening || flow.openingPause() || returning!=wasReturning) changed=true;
     wasOpening=flow.openingPause();
     wasReturning=returning;
@@ -1453,13 +2287,12 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
     if (returning) {
         // The last pause page is still the outgoing face of the cube.
     } else if (flow.screen==Screen::Flight) {
-        starFlight({panel,(uint32_t*)speechTex.data},flow.starTravel());
-        C3D_TexFlush(&speechTex);
+        // The entire flight now uses the title's vertex stream.
     } else if (boot || flow.title() || flow.menu()) {
-        if (changed || flow.screen==Screen::Stars) {
+        if (changed) {
             auto* data=(uint32_t*)speechTex.data;
             if (flow.title()) panel.splash(data,flow);
-            else if (flow.menu()) panel.menu(data,game);
+            else if (flow.menu()) panel.menu(data,game,&menuSelector.target);
             else {
                 Canvas c{panel,data};
                 c.clear(128);
@@ -1487,11 +2320,26 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
             C3D_TexFlush(&speechTex);
         }
     }
+    if (game.ending.stage==Finale::LastVillage && flow.screen==Screen::Play) menuReady=false;
+    // Animate geometry, leaving the full menu texture cached. Advance
+    // once per update for both eyes, including catch-up after a stall.
+    static float lastMenuTime=0;
+    if (flow.menu()) {
+        float steps=(flow.time-lastMenuTime)/Tick;
+        menuSelector.advance(unsigned(fmaxf(0,fminf(6,roundf(steps)))));
+        lastMenuTime=flow.time;
+    }
+    endProjection.prepare(game);
     bool stereo=depth>0;
+    stereoQueue.begin(stereo && !bench::reference() && display.outside() &&
+                      flow.screen==Screen::Play && !flow.tileTurning() && !game.ending.controls() &&
+                      !game.cinematic() && game.overlay==Overlay::None);
     watch::mark(watch::DrawLeft,game);
     drawEye(game,inspect,0,depth);
     u32 used,capacity;
     GPUCMD_GetBuffer(nullptr,&capacity,&used);
+    used+=stereoQueue.partial;
+    capacity+=stereoQueue.partial;
     if (used*4>commands.firstEye) commands.firstEye=used*4;
     // Both eyes draw the same geometry. Reserve extra state and alignment
     // space for the second list instead of ever appending past the end.
@@ -1503,6 +2351,7 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
     if (stereo) {
         watch::mark(watch::DrawRight,game);
         C3D_FrameSplit(CommandFlags);
+        stereoQueue.handoff();
         drawEye(game,inspect,1,-depth);
         ++commands.stereo;
     }
@@ -1513,8 +2362,18 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
     return true;
 }
 
+unsigned screenSamples() { return activeSamples; }
+
 void submitFrame() {
+    stereoQueue.complete();
+    bench::overlap(stereoQueue.submitted);
     C3D_FrameEnd(CommandFlags);
+    previousCPU=C3D_GetProcessingTime();
+#ifdef FEZ_DIAGNOSTICS
+    // FrameBegin starts citro3d's CPU clock before LCD readback. Three
+    // adjacent captures on a slow SD must not count as slow game frames.
+    if (captureMs>0) previousCPU=fmaxf(0,previousCPU-captureMs);
+#endif
     ++commands.frames;
     u32 bytes=u32(C3D_GetCmdBufUsage()*CommandBytes);
     if (commands.total<bytes) commands.total=bytes;
@@ -1523,16 +2382,28 @@ void submitFrame() {
 
 void stopRenderer() {
     C3D_FrameSync();
+    waves.close();
+    if (terrainCache[0].indices) linearFree(terrainCache[0].indices);
+    for (auto& cache:terrainCache) { cache.indices=nullptr; cache.valid=false; }
     if (skyShadows.texture.data) C3D_TexDelete(&skyShadows.texture);
     navResources.release();
     C3D_TexDelete(&speechTex);
     C3D_TexDelete(&playerTex);
+    C3D_TexDelete(&dustTex);
     C3D_TexDelete(&starsTex);
     C3D_TexDelete(&glitchTex);
+    C3D_TexDelete(&holeStars);
+    C3D_TexDelete(&holeRips);
+    if (gateRenderer.texture.data) C3D_TexDelete(&gateRenderer.texture);
+    if (distantViews.vertices) linearFree(distantViews.vertices);
+    if (endProjection.noise.data) C3D_TexDelete(&endProjection.noise);
     C3D_TexDelete(&menuStars);
     sceneImage.release();
     if (extraSky.data) C3D_TexDelete(&extraSky);
+    if (cascadeTexture.data) C3D_TexDelete(&cascadeTexture);
     for (Mesh& mesh:meshes) mesh.release();
+    horizontalFaces.close();
+    playerLight.close();
     shaderProgramFree(&program);
     DVLB_Free(shader);
     C3D_Fini();

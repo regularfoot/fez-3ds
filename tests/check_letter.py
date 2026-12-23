@@ -20,7 +20,13 @@ def verify(directory, sharp=False):
         assert previous<dark,(name,len(previous),len(dark))
         previous=dark
     assert 3000<len(dark)<3700
-    assert any(index>170*151 for index in dark),"signature missing"
+    # The English line breaks place the signature one line higher
+    # than the Russian ones. It must be a separate, complete final line.
+    rows=sorted({i//151 for i in dark})
+    gaps=[j for j in range(1,len(rows)) if rows[j]-rows[j-1]>=8]
+    assert gaps and 150<=rows[gaps[-1]]<=178, "signature missing"
+    signature=[i for i in dark if i//151>=rows[gaps[-1]]]
+    assert len(signature)>55 and max(i%151 for i in signature)>43, "signature clipped"
     assert min(i%151 for i in dark)>0 and max(i%151 for i in dark)<150
     middle=sum(65<v<220 for v in ink)
     assert (middle<120 if sharp else middle>2200),middle

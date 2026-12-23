@@ -1,0 +1,75 @@
+press 256:27 16:48 128:18 32:15 16:6 129:10 0:60 32:14 128:18 129:10 0:15 80:17 96:17 129:10 0:60 32:24 128:90 16:13 129:10 0:60 16:7 129:10 0:60 32:18
+check d1
+door zu_library
+falls 0
+mark library-outside
+press 16:39 17:8 0:60 16:13 17:8 0:40
+check p 41.5 14.9375 16.5 1 .6
+falls 0
+mark low-watcher
+face 0
+pad 72
+mark first-library-raise
+falls 0
+pad 15
+mark first-library-warning
+face 1
+pad 34
+mark evade-first-pair
+falls 0
+press 0:60 256:27
+mark first-lift-library
+press 0:120 1:33 64:16 0:120 32:7
+check z 41.5 22.98 38.5 2 .29
+falls 0
+mark library-second-watcher
+face 3
+mark watcher-pair
+pad 86
+mark watcher-rise
+falls 0
+face 0
+pad 45
+mark evade-second-pair
+falls 0
+press 32:10 1:15 0:84
+mark watcher-arc
+pad 48
+mark halfway-zu
+falls 0
+press 256:27 16:120
+check d1
+mark library-porch
+falls 0
+press 32:13 33:20 0:60 33:20 0:60 32:13 33:20 0:28
+check p 13.75 32 38.5 1 .45
+falls 0
+mark last-library-watcher
+face 0
+pad 84
+mark last-watcher-raise
+face 3
+pad 33
+mark evade-last-pair
+falls 0
+pad 15 A
+face 0
+pad 90
+falls 0
+mark last-library-ride
+press 0:33
+check y 0 38 0 -1 1
+mark library-roof
+falls 0
+press 32:10 256:27 16:10 17:38 64:16 80:17 17:20 0:60 17:20 0:21
+check i0
+idle
+falls 0
+mark library-shard
+bag 197 1 28 8
+press 16:24 32:24 129:10 32:7 129:10 16:2 129:10 0:15 129:10 0:25
+check d1
+falls 0
+door library_interior
+mark library-inside
+falls 0

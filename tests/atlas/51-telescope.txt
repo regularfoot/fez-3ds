@@ -1,0 +1,126 @@
+press 32:117 33:20 512:27 32:18 64:22 0:34 32:13 129:10 16:13 32:13 0:60
+check p 28.5 22.5 29.5 0 .76
+falls 0
+mark revolving-step
+press 32:10 1:15 0:28
+check y 0 24 0 -1 1
+mark higher-telescope-step
+falls 0
+press 32:10 1:15 0:34
+check y 0 26 0 -1 1
+mark telescope-base
+falls 0
+press 32:34 1:15 0:33
+check y 0 27.5 0 -1 1
+mark telescope-post
+falls 0
+press 33:20 0:60 33:38 64:22 0:29
+check y 0 32.5 0 -1 1
+mark telescope-seat
+falls 0
+face 3
+mark first-eyepiece
+falls 0
+pad 10531
+scope night
+pad 1 X
+pad 48
+scope field 3
+mark scope-first
+falls 0
+scope bit 0 0
+mark scope-zero
+scope bit 0 2
+mark scope-gap
+scope bit 1 1
+mark scope-one
+scope bit 95 0
+mark scope-last
+scope bit 98 2
+mark scope-rewind
+scope bit 0 0
+mark scope-repeat
+pad 1 B
+pad 12
+mark scope-closing
+pad 61
+scope off
+mark scope-exit
+falls 0
+press 0:6 256:30 0:1 512:30 0:1 512:30 0:1 256:30 0:1 256:30 0:1 512:30 0:1
+pad 122
+mark scope-first-gift
+press 16:4 33:20 0:270
+idle
+check i0
+falls 0
+collection 3 2
+mark scope-heart
+press 0:6 16:2 0:3 256:30 0:1 32:2 0:3 256:30 0:1 256:30 0:1 1:2 0:3 1:2 0:3 16:2 0:3
+pad 120
+mark scope-second-gift
+press 256:27 16:8 0:329
+check i1
+idle
+check i1
+falls 0
+bag 206 1 29 8
+mark scope-anti
+press 129:10 256:27 32:39 0:13 16:3 129:10 0:60 32:11
+check p 19.1 27.5 20 0 .22
+pad 1 X
+pad 128
+falls 0
+mark scope-turn-1
+press 33:20 32:15 64:16 17:38 16:13 64:22 0:18
+check z 18 32.5 23.2 0 .47
+falls 0
+scope night
+pad 1 X
+pad 57
+scope field 0
+mark scope-field-1
+pad 1 X
+pad 56
+scope off
+falls 0
+press 16:13 129:10 0:60 32:23
+check p 19.1 27.5 20 0 .22
+pad 1 X
+pad 128
+falls 0
+mark scope-turn-2
+press 256:27 17:20 0:60 33:20 16:5 96:17 0:24
+check z 21.2 32.5 20 1 .47
+falls 0
+scope night
+pad 1 X
+pad 57
+scope field 1
+mark scope-field-2
+pad 1 X
+pad 56
+scope off
+falls 0
+press 512:27 32:13 0:60 32:16
+check p 19.1 27.5 20 0 .22
+pad 1 X
+pad 128
+falls 0
+mark scope-turn-3
+press 33:20 32:9 256:27 16:9 256:27 64:16 1:15 16:9 32:28 64:22 0:18
+check z 18 32.5 16.8 2 .47
+falls 0
+scope night
+pad 1 X
+pad 57
+scope field 2
+mark scope-field-3
+pad 1 X
+pad 56
+scope off
+falls 0
+press 512:27 32:24 0:60 16:34 32:39 16:10 32:2 129:10 0:60 32:6
+check d0
+door observatory
+falls 0

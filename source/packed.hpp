@@ -101,13 +101,28 @@ inline bool read(FILE* file,void* dest,size_t size) {
     return true;
 }
 
-inline bool mesh(FILE* file,const Room& room,Vertex* vertices,uint16_t* indices) {
+// Each batch uses local 16-bit indices within one page. All the
+// projected quads use the same pattern, so one page suffices on PICA.
+// Arbitrary triangles and wall planes follow the shared prefix.
+constexpr unsigned IndexPage=PageSize/4*6;
+inline unsigned prefix(const Room& room) {
+    return room.quadIndices<IndexPage ? room.quadIndices : IndexPage;
+}
+inline unsigned indexCount(const Room& room) {
+    return prefix(room)+room.info.indices-room.quadIndices+6*room.info.walls;
+}
+inline unsigned offset(unsigned quads,unsigned index) {
+    return index<quads ? index%IndexPage : index-quads+(quads<IndexPage ? quads : IndexPage);
+}
+
+inline bool mesh(FILE* file,const Room& room,Vertex* vertices,uint16_t* indices,bool compact=false) {
     const auto& h=room.info;
     uint32_t n=0;
     if (fseek(file,room.meshOffset,SEEK_SET)!=0 ||
         !read(file,vertices,h.vertices*sizeof(Vertex)) || !sizeField(file,n) || n%6 || n>h.indices ||
-        n/6*4>h.vertices) return false;
-    for (unsigned i=0,k=0;i<n;i+=6) {
+        n/6*4>h.vertices || n!=room.quadIndices) return false;
+    unsigned generated=compact ? prefix(room) : n;
+    for (unsigned i=0,k=0;i<generated;i+=6) {
         indices[i]=indices[i+3]=uint16_t(k);
         indices[i+1]=uint16_t(k+1);
         indices[i+2]=indices[i+4]=uint16_t(k+2);
@@ -115,6 +130,6 @@ inline bool mesh(FILE* file,const Room& room,Vertex* vertices,uint16_t* indices)
         k+=4;
         if (k==PageSize) k=0;
     }
-    return read(file,indices+n,(h.indices+6*h.walls-n)*sizeof(uint16_t)) && fgetc(file)==EOF && !ferror(file);
+    return read(file,generated ? indices+generated : indices,(h.indices+6*h.walls-n)*sizeof(uint16_t)) && fgetc(file)==EOF && !ferror(file);
 }
 } // namespace fez::packed

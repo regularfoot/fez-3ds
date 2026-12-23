@@ -1,3 +1,50 @@
+// Screen-blending the background over white cloud coverage is equivalent
+// to blending that coverage over the gradient. Keep the two passes adjacent,
+// behind the star field, wall cutouts and the scrolling sky layers.
+void skyClouds(const Game& g,const View& v,u32 fade,Vec3 fog) {
+    const auto& field=g.air.clouds;
+    if (!field.masks) return;
+    const auto& r=g.room();
+    const float uv=16384.f/r.info.atlas;
+    const float ambient=fmaxf(.1f,(fog.x+fog.y+fog.z)/3);
+    const float peak=255*ambient*(field.legacy ? .75f : 1.f);
+    bool started=false;
+    for (const auto& p:field.items) {
+        if (!p.visibility) continue;
+        const auto& f=r.frame(r.sprites[field.first+p.mask].idle,0);
+        float dx=v.right({p.x,p.y,p.z}),dy=p.y-v.center.y;
+        float w=f.w/32.f,h=f.h/32.f;
+        if (fabsf(dx)>v.halfWidth+w+1 || fabsf(dy)>v.halfHeight+h) continue;
+        float opacity=p.layer==0 ? 1.f : p.layer==1 ? .6f : .3f;
+        float alpha=peak*opacity*p.visibility*p.visibility;
+        if (alpha<.5f) continue;
+        if (!started) {
+            textured(fade);
+            auto* env=C3D_GetTexEnv(0);
+            C3D_TexEnvSrc(env,C3D_Alpha,GPU_TEXTURE0,GPU_PRIMARY_COLOR);
+            C3D_TexEnvFunc(env,C3D_Alpha,GPU_MODULATE);
+            // Older packs encoded a third of the original mask coverage.
+            if (field.legacy) C3D_TexEnvScale(env,C3D_Alpha,GPU_TEVSCALE_4);
+            C3D_AlphaTest(true,GPU_GREATER,0);
+            C3D_ImmDrawBegin(GPU_TRIANGLES);
+            started=true;
+        }
+        dx=v.snap(dx-w); dy=v.snap(dy-h);
+        static constexpr unsigned order[]={0,1,2,2,1,3};
+        for (unsigned j:order) {
+            Vec3 a=v.point(dx+((j&1) ? 2*w : 0),dy+((j&2) ? 0 : 2*h),-38);
+            C3D_ImmSendAttrib(a.x*64,a.y*64,a.z*64,64);
+            C3D_ImmSendAttrib((f.x+((j&1) ? f.w : 0))*uv,(f.y+((j&2) ? f.h : 0))*uv,0,1);
+            C3D_ImmSendAttrib(255,255,255,alpha);
+        }
+    }
+    if (started) {
+        C3D_ImmDrawEnd();
+        if (field.legacy) C3D_TexEnvScale(C3D_GetTexEnv(0),C3D_Alpha,GPU_TEVSCALE_1);
+        textured(fade);
+    }
+}
+
 // ResizeLayers uses the original texture size in triles for both the
 // view scale and camera parallax. Atlas coordinates can be a different size.
 void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
@@ -9,7 +56,14 @@ void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
     float x=sky.continuous() ? ((g.camera.x-.5f*r.info.width)*v.nz-
                                 (g.camera.z-.5f*r.info.depth)*v.nx) : g.skySide;
     float y=g.camera.y-.5f*r.info.height;
-    float u=sky.baseX+(sky.continuous() ? 0 : g.angle()*.25f)+
+    // The inside of the sky box uses Left, Back, Right, Front in
+    // that order. Its point-sampled texture matrix negates U, including
+    // the horizontal camera and wind offsets. Represent it in wrapping
+    // coordinates first, then reverse both ends of each atlas strip.
+    float skyTurn=-(g.drawAngle()+1)*.25f;
+    if (g.location==AreaTelescope && s.id<4)
+        skyTurn-=g.machines.poses[unsigned(r.sprites[r.eyepiece].dx)].angle.y/float(2*M_PI);
+    float u=sky.baseX+(sky.continuous() ? 0 : skyTurn)+
             (sky.scrollX+sky.stepX*layer)*x/s.pos.x-
             (sky.windDistance+sky.windParallax*layer)*g.skyWind;
     float t=sky.baseHeight+sky.spacing*row-(sky.scrollY+sky.stepY*row)*y/s.pos.y;
@@ -37,7 +91,7 @@ void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
         C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
         for (unsigned j=0;j<4;++j)
             vertex(v.point((j&1) ? x1 : x0,(j&2) ? -y1 : -y0,s.pos.z),
-                   (f.x+f.w*((j&1) ? u1 : u0))*inv,(f.y+f.h*((j&2) ? t1 : t0))*inv);
+                   (f.x+f.w*(1-((j&1) ? u1 : u0)))*inv,(f.y+f.h*((j&2) ? t1 : t0))*inv);
         C3D_ImmDrawEnd();
     };
     float py=-t*h;
@@ -58,5 +112,68 @@ void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
             if (py>-top) quad(x0,x1,-top,fminf(top,py),u0,u1,edge,edge);
             if (py+h<top) quad(x0,x1,fmaxf(-top,py+h),top,u0,u1,1-edge,1-edge);
         }
+    }
+}
+
+// The sky has three independently scrolling layers. Draw the four ray
+// groups against their stencil values, or interleave them with those same
+// layers on targets without stencil. Age and movement never advance here.
+void sunbeams(const Game& g,const View& v,u32 fade,int layerOnly=-1) {
+    if (!g.air.waterfront || g.sight.active || g.sun.hour>19.2) return;
+    float dusk=g.sun.dusk(),dawn=g.sun.dawn();
+    float power=(1-g.fade)*(1-bounded(fmaxf(g.sun.night()*2,dusk/.85f)));
+    if (power<=0) return;
+    float green=1-(dusk ? dusk : dawn*.5f);
+    const auto& r=g.room();
+    bool stencil=layerOnly<0;
+    bool started=false;
+    for (unsigned layer=0;layer<4;++layer) {
+        if (!stencil && layer!=unsigned(layerOnly)) continue;
+        bool batch=false;
+        for (unsigned face=0;face<4;++face) {
+            // Rays attach to a face of the sky box. During a turn both
+            // faces slide through the view, with the old one foreshortened.
+            float nx=face==1 ? 1 : face==3 ? -1 : 0;
+            float nz=face==0 ? 1 : face==2 ? -1 : 0;
+            float alignment=nx*v.nx+nz*v.nz;
+            if (alignment<=.0001f) continue;
+            const auto& group=g.air.faces[face];
+            float depth=(r.info.width*.5f-v.center.x)*nx+(r.info.depth*.5f-v.center.z)*nz-2*v.halfWidth;
+            float offset=depth*(nx*v.nz-nz*v.nx);
+            for (unsigned j=0;j<group.count;++j) {
+                const auto& a=group.rays[j];
+                if (a.layer!=layer || offset+alignment*a.x < -v.halfWidth-1 ||
+                    offset+alignment*(a.x-a.width-a.length)>v.halfWidth+1) continue;
+                float light=255*power*a.opacity*sinf(a.age*float(M_PI/8));
+                if (light<.5f) continue;
+                if (!started) {
+                    started=true;
+                    solid(0xffffffff);
+                    C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ONE,GPU_ONE,GPU_ZERO);
+                }
+                if (!batch) {
+                    if (stencil && layer!=3) C3D_StencilTest(true,GPU_GREATER,(3-layer)<<6,192,0);
+                    else if (stencil) C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
+                    C3D_ImmDrawBegin(GPU_TRIANGLES);
+                    batch=true;
+                }
+                static constexpr unsigned corners[]={0,1,2,2,1,3};
+                for (unsigned k:corners) {
+                    float y=(k&2) ? a.length : 0;
+                    float x=a.x-((k&1) ? a.width : 0)-y;
+                    float brightness=(k&2) ? 0 : light;
+                    Vec3 p={v.center.x+nx*depth+nz*x,v.center.y+v.halfHeight-y,v.center.z+nz*depth-nx*x};
+                    C3D_ImmSendAttrib(p.x*64,p.y*64,p.z*64,64);
+                    C3D_ImmSendAttrib(0,0,0,1);
+                    C3D_ImmSendAttrib(brightness,brightness*green,0,255);
+                }
+            }
+        }
+        if (batch) C3D_ImmDrawEnd();
+    }
+    if (started) {
+        if (stencil) C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
+        normalBlend();
+        textured(fade);
     }
 }

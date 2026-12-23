@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FEZ³DS · Проверка кампании</title>
+<style>
+:root{color-scheme:dark;--base:#10141e;--panel:#1a2130;--line:#303a50;--text:#edf1fa;--muted:#aebbd2;--gold:#ffda78;--cyan:#83e5d7}
+*{box-sizing:border-box}body{margin:0 auto;padding:32px 4vw 3rem;max-width:1260px;background:var(--base);color:var(--text);font:15px/1.5 system-ui,sans-serif}
+h1{font-size:clamp(28px,4vw,48px);letter-spacing:-.04em;margin:.18em 0}h2{font-size:21px;margin:1.55em 0 .45em}
+header{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:12px;color:var(--cyan);font-weight:650;letter-spacing:.08em}
+header a{letter-spacing:normal;color:var(--muted)}p{max-width:90ch;color:var(--muted);margin:.45em 0}
+#evidence:not(:empty){border-left:3px solid var(--cyan);padding-left:14px;margin:16px 0}
+#evidence b{color:var(--text);font-weight:600}
+#totals{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:24px 0 16px}
+#totals div{background:var(--panel);padding:16px;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
+strong{display:block;color:var(--gold);font-size:clamp(24px,3vw,34px);line-height:1.3;font-variant-numeric:tabular-nums}
+#totals div:nth-child(n+3) strong{color:var(--cyan)}
+details{margin:.5em 0}summary{cursor:pointer;color:var(--cyan)}details p{font-size:14px}
+form{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+input,select{min-width:0;max-width:100%;padding:10px 12px;border:1px solid #53617b;background:var(--panel);color:var(--text);font:inherit;border-radius:6px}
+input{flex:1 1 270px}input::placeholder{color:var(--muted)}:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+#count{min-width:6em;text-align:right;font-size:14px;color:var(--muted)}
+#grid{overflow:auto;max-height:68vh;border:1px solid var(--line);border-radius:8px}
+table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-size:14px;font-variant-numeric:tabular-nums}
+th{background:#242d40;position:sticky;top:0;z-index:1;font-weight:600;white-space:nowrap}td,th{padding:10px 13px;border-bottom:1px solid var(--line);vertical-align:top}
+tbody tr:hover{background:#1b2233}td:first-child{min-width:190px}td:nth-child(2){min-width:130px}td:nth-child(3){min-width:182px}td:last-child{min-width:170px}
+td details{margin:0}td ul{list-style:none;padding:0;max-height:190px;overflow:auto;white-space:nowrap;font-size:12px}small,code{color:var(--muted);overflow-wrap:anywhere}small{display:block}
+td[title]{color:var(--gold)}.probe{color:#e6b7ff}footer{margin-top:24px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);padding-top:10px}
+@media(max-width:680px){#totals{grid-template-columns:1fr 1fr}#totals div{padding:12px}body{padding:22px 14px}form select{flex:auto}td,th{padding:8px}#count{text-align:left}}
+</style></head>
+<body>
+<header><span>3DS TEST LAB &nbsp; / &nbsp; FEZ³DS</span><a href="coverage.json" download>Скачать JSON ↓</a></header>
+<h1>Проверка кампании</h1>
+<p>Маршрут сверяется в Azahar и в сборке для компьютера. Для часовой башни имитируется время с закрытой крышкой. <span id="hardware"></span></p>
+<div id="totals"></div>
+<p id="summary"></p>
+<div id="evidence"></div>
+<details><summary>Как считали награды и прохождение</summary>
+<p id="calc"></p>
+<p>Две общие головоломки с QR-кодом дают отметки сразу в нескольких местах. Здесь 34 локальные отметки соответствуют 31 уникальному антикубу. Ещё один антикуб даёт глобальный код. Сундук с наградой учитывается и в счётчике сундуков, и по своему содержимому.</p>
+<p>Золотой узел означает, что выполнены условия карты. «На маршруте» отмечает дополнительные сцены вне карты. Для трёх оставшихся сцен во входных данных нет перехода. Проверка загрузки и поворота выполняется отдельно для каждой из 156 сцен.</p>
+<p id="checks"></p>
+<p>Ускоренный прогон сверяет состояние игры в контрольных точках. Отдельно проверена целостность последовательности сохранений на компьютере. Сходство изображения и темпа анимаций с оригиналом эти показатели не измеряют.</p>
+</details>
+<h2>Локации и награды</h2>
+<form id="filters">
+<input id="search" type="search" placeholder="Поиск по сцене или контрольной точке" aria-label="Поиск по сцене или контрольной точке" autocomplete="off">
+<select id="status" aria-label="Способ проверки"><option value="">Все сцены</option><option value="gold">Золотые узлы</option><option value="route">Вне карты на маршруте</option><option value="load">Только загрузка и поворот</option></select>
+<select id="reward" aria-label="Награда"><option value="">Все награды</option></select>
+<output id="count" aria-live="polite"></output>
+</form>
+<div id="grid" tabindex="0" aria-label="Таблица локаций">
+<table><thead><tr><th>Сцена</th><th>Проверка</th><th>Находки</th><th>Сохранения</th><th>Контрольные точки</th></tr></thead><tbody id="rows"></tbody></table>
+</div>
+<footer id="meta"></footer>
+<script>
+const report=/*REPORT*/;
+const t=report.totals, p=report.probes, $=id=>document.getElementById(id);
+const fmt=x=>x.toLocaleString("ru-RU");
+const categories={bits:"Осколки",loose:"Целые кубы",inside:"Кубы из сундуков",antiFlags:"Отметки антикубов",hearts:"Части сердца",artifacts:"Артефакты",maps:"Карты",keys:"Ключи",chests:"Сундуки"};
+function add(where,tag,text){const el=document.createElement(tag);el.textContent=text;where.append(el);return el}
+for(const [n,label] of [[t.cubes+" + "+t.anti,"Кубы и антикубы"],[t.gold+" / 138","Золотые узлы"],[t.visited+" / "+report.rows.length,"Сцены на маршруте"],[fmt(t.stops),"Контрольные точки"]]){
+ const card=add($("totals"),"div","");add(card,"strong",n);card.append(label)
+}
+$("hardware").textContent=report.console?"Включены результаты с физической 3DS.":"Данные с физической 3DS не включены.";
+function evidence(title,note){
+ const line=add($("evidence"),"p","");add(line,"b",title+" · ");line.append(note);
+}
+if(report.journal)evidence("Полный прогон в Azahar",fmt(report.journal.frames)+" стереокадров. Все "+fmt(report.journal.saves)+" автосохранений побайтово совпали с эталоном.");
+if(report.loopback)evidence("Клиент в эмуляторе",report.loopback.routes+" сценария. Передача отчётов проверена на одном компьютере.");
+if(report.console){
+ const samples=Object.values(report.console.audio);
+ const buffers=samples.reduce((n,a)=>n+a.buffers,0);
+ const actual=samples.every(a=>a.heap>0&&a.heap===samples[0].heap);
+ const ram=actual?" Память приложения — "+(samples[0].heap/1048576).toLocaleString("ru-RU",{maximumFractionDigits:2})+" МиБ.":"";
+ evidence("3DS по Wi-Fi",report.console.routes+" сценария. Совпали игровые события и число стереокадров ("+fmt(report.console.frames)+"). Обработано "+fmt(buffers)+" аудиобуферов без пропусков и ошибок чтения."+ram);
+}
+$("summary").textContent=`Собраны все части сердца (${t.hearts}), артефакты (${t.artifacts}) и карты (${t.maps}). Найдено сов — ${t.owls}, ключей — ${t.keys}. Открыто сундуков — ${t.chests}.`;
+$("calc").textContent=`${t.bits} осколков дают ${t.bits/8} кубов. Ещё ${t.loose} кубов собраны целиком и ${t.inside} получены из сундуков. Проверено ${t.saves} сохранений и ${t.flags} отметки об объектах.`;
+$("checks").textContent=`В ленте ${fmt(t.ticks)} шагов управления. Стереокадры по тестам — загрузка и поворот ${fmt(p.rooms)}, порталы ${fmt(p.gates)}, концовки ${fmt(p.endings)}, ускоренная кампания ${fmt(p.atlas)}.`;
+$("meta").textContent=`Отчёт собран ${report.recorded} · Манифест ${report.manifest.slice(0,12)} · Управление ${report.tape.slice(0,12)}${report.client?" · Клиент "+report.client.slice(0,12):""}`;
+for(const [key,value] of Object.entries(categories))add($("reward"),"option",value).value=key;
+function render(){
+ const q=$("search").value.trim().toLowerCase(),s=$("status").value,r=$("reward").value;
+ const sheet=document.createDocumentFragment();
+ for(const a of report.rows){
+  const status=a.node>=0?"gold":a.stops.length?"route":"load";
+  if((s&&s!==status)||(r&&!a[r]))continue;
+  if(q&&![a.title,a.asset,a.scene,...a.stops.map(x=>x[1])].some(x=>x.toLowerCase().includes(q)))continue;
+  const tr=add(sheet,"tr",""),name=add(tr,"td",a.title);
+  if(a.title!==a.asset)add(name,"small",a.asset);
+  const state=add(tr,"td",status==="gold"?"◆ Золото":status==="route"?"На маршруте":"Только загрузка и поворот");
+  if(status==="gold")state.title="Узел "+a.node;
+  if(status==="load")state.className="probe";
+  const items=add(tr,"td","");
+  for(const [key,title] of Object.entries(categories))if(a[key])add(items,"div",title+" · "+a[key]);
+  if(!items.childNodes.length)items.textContent="—";
+  add(tr,"td",!a.firstSave?"—":a.firstSave===a.lastSave?String(a.firstSave):a.firstSave+"–"+a.lastSave);
+  const cell=add(tr,"td",a.stops.length?"":"—");
+  if(!a.stops.length)continue;
+  const d=add(cell,"details","");add(d,"summary",String(a.stops.length));
+  d.addEventListener("toggle",()=>{
+   if(!d.open||d.children.length>1)return;
+   const ul=add(d,"ul","");
+   for(const [frame,label] of a.stops)add(ul,"li",frame+" · "+label)
+  })
+ }
+ $("count").textContent=sheet.childElementCount+" из "+report.rows.length;
+ $("rows").replaceChildren(sheet);$("grid").scrollTop=0
+}
+$("filters").addEventListener("submit",e=>e.preventDefault());
+$("filters").addEventListener("input",render);render();
+</script></body></html>

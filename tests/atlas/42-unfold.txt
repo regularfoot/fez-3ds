@@ -1,0 +1,55 @@
+face 0
+pad 136
+mark unfold-grid
+falls 0
+press 16:24 256:27 16:48 256:27 1024:79
+check b3
+mark unfold-lift-3
+press 256:27 32:8 256:27 32:24 256:27 16:24 32:48 512:27 1056:56 0:15
+check t3 9 57.5 12 0 .025
+pad 45
+mark unfold-fit-3
+falls 0
+press 256:27 1024:79
+check b4
+mark unfold-lift-4
+press 32:24 512:27 1056:56 0:19
+check t4 11 57.5 12 0 .025
+pad 45
+mark unfold-fit-4
+falls 0
+press 512:27 32:10 1024:79
+check b2
+mark unfold-lift-2
+press 256:27 16:67 1040:56 0:14
+check t2 7 58.5 11 0 .025
+pad 45
+mark unfold-fit-2
+falls 0
+face 2
+press 33:8 16:13 33:8 32:2 0:9 80:17 32:7
+check p 6.25 58 6.5 2 .29
+pad 1
+press 1024:79
+check b0
+falls 0
+mark unfold-lift-0
+press 32:48 256:27 16:24 256:27 32:24 256:27 1056:56 32:24 16:24 32:17 512:27 16:24 1024:48 0:60
+mark unfold-clearing
+pad 218
+mark unfold-reward
+press 1:15 0:262
+check i0
+idle
+bag 180 1 23 7
+falls 0
+press 16:24 32:16 129:10 32:15 16:15
+check d0
+door throne
+falls 0
+mark unfold-exit
+press 256:27 16:58 64:22 256:27 64:16 128:54 129:10 512:27 16:24 32:87
+check d2
+door zu_bridge
+falls 0
+mark bridge-entry

@@ -1,24 +1,23 @@
-"""Read the unmodified slot rotation during a four-cube replay, then compare to the host."""
+"""Read the unmodified slot rotation during a controller replay, then compare to the host."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
-import struct
 import time
-import zlib
+from save_record import FOUR_WRITES, record, valid_record
 
 from check_resume import journal
 
 
 def sequence(data, suffix):
-    if len(data) != 2400 or struct.unpack_from("<I", data, -4)[0] != zlib.crc32(data[:-4]):
+    if not valid_record(data):
         return None  # The guest can be halfway through writing a slot.
-    magic, serial, index = struct.unpack_from("<4sII", data)
-    assert magic == b"F3S2" and serial > 0 and index == 0
+    serial, index, _ = record(data)
+    assert index == 0
     assert (serial % 2 == 1) == (suffix == "a")
     return serial
 
 
-def capture(root):
+def capture(root, expected=FOUR_WRITES):
     # A passive observer on the host. A and B alternate, so even saves
     # one tick apart remain readable until the next write to the same file.
     samples = root / "journal"
@@ -46,17 +45,20 @@ def capture(root):
         if trace.is_file():
             with trace.open("rb") as f:
                 f.seek(max(0, trace.stat().st_size - 512))
-                done = b"99999,stable," in f.read()
-        time.sleep(0.1)
-    events, last = journal(root, 0)
-    assert last == 104 and len(list(samples.glob("[0-9]*.bin"))) == len(events)
+                tail = f.read()
+                done = b"\n99999,stable," in tail
+                if b"\n99999,input-error," in tail or b"\n99999,buffer-error," in tail:
+                    raise RuntimeError("3DS diagnostic replay failed")
+        time.sleep(0.02)
+    events, last = journal(root, 0, four=expected == FOUR_WRITES)
+    assert last == expected and len(list(samples.glob("[0-9]*.bin"))) == len(events)
 
 
-def verify(root, host, details):
-    events, last = journal(root, 0)
+def verify(root, host, details, expected=FOUR_WRITES):
+    events, last = journal(root, 0, four=expected == FOUR_WRITES)
     samples = root / "journal"
     # macOS can create ._ sidecars when copying sample sets to FAT.
-    assert last == 104 and len(list(samples.glob("[0-9]*.bin"))) == last
+    assert last == expected and len(list(samples.glob("[0-9]*.bin"))) == last
     if details:
         print("serial,tick,level,bits,side,sha256")
     for serial, event in enumerate(events, 1):
@@ -69,11 +71,11 @@ def verify(root, host, details):
         if serial >= last - 1:
             assert data == (root / "fez-replay" / ("slot1." + suffix)).read_bytes()
         if details:
-            fields = struct.unpack_from("<5I5f3I", data, -56)
+            _, _, fields = record(data)
             print(serial, int(event["frame"]) + 1, fields[1], fields[-3], fields[3],
                   sha256(data).hexdigest(), sep=",")
     if not details:
-        print(f"OK: all {last} ARM autosaves match the host byte for byte, {last * 2400} bytes with CRC")
+        print(f"OK: all {last} ARM autosaves match the host byte for byte, {last * len(data)} bytes with CRC")
 
 
 if __name__ == "__main__":
@@ -82,10 +84,12 @@ if __name__ == "__main__":
     parser.add_argument("snapshots", type=Path, nargs="?")
     parser.add_argument("--capture", action="store_true", help="start before the replay on an empty test SD")
     parser.add_argument("--details", action="store_true", help="emit CSV with hashes after comparison")
+    parser.add_argument("--writes", type=int, default=FOUR_WRITES,
+                        help="expected saves from a longer host run")
     args = parser.parse_args()
     if args.capture:
-        capture(args.sd)
+        capture(args.sd, args.writes)
     if args.snapshots:
-        verify(args.sd, args.snapshots, args.details)
+        verify(args.sd, args.snapshots, args.details, args.writes)
     elif not args.capture:
         parser.error("Pass either --capture or the path to the host snapshots.")

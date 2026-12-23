@@ -1,0 +1,162 @@
+at sewer_hub 2 41
+mark gate-sewer
+water 20
+press 512:27 17:20 32:15 128:18 32:39 16:24 17:20 64:44 0:34 16:32
+check d3
+door sewer_qr
+falls 0
+mark sewer-qr
+press 17:5
+check i0
+idle
+falls 0
+bag 133 1 11 5
+press 32:22
+check d0
+door sewer_hub
+falls 0
+mark back-qr
+press 32:58 0:60 32:24 256:27 16:10 256:27 32:24 16:54
+check d1
+falls 0
+mark catch-mid
+check d1
+door sewer_geyser
+falls 0
+mark spray-again
+press 32:10 17:20 16:15 32:15 33:20 32:15 17:20 32:15 33:13
+idle
+falls 0
+press 16:96 80:17 16:35 1:33 80:17 0:15 16:10 32:24 16:24 32:24 256:27 16:10 32:24 33:38 64:16
+check r2
+falls 0
+mark spray-cross
+press 256:27 32:10 33:38 64:16
+check r3
+falls 0
+press 512:27 32:24 33:38 96:17 32:28
+check d1
+door sewer_pillars
+falls 0
+mark return-lower
+press 17:20 32:30 64:22 96:19 256:27 129:8
+check y 0 18 0 -1 1
+falls 0
+press 64:66 1:15 64:18
+check p 30.5 22 6.5 -1 .6
+falls 0
+press 0:8 1024:45 1280:1 1024:48 0:48
+pad 305
+water 21
+falls 0
+press 16:10 256:27 32:20 1:15 64:44
+check p 24.5 21.2 24.5 0 1.65
+falls 0
+check r0
+face 1
+press 33:38 64:22 32:15
+check p 6.5 22 30.5 1 1.85
+falls 0
+press 512:27 32:30
+check d3
+mark return-pillar-mid
+press 33:20 64:22 0:34 17:20 32:30 33:20 64:22 0:19
+check y 0 30 0 -1 1
+falls 0
+press 17:20 32:15 64:22 0:34 33:20 32:30 17:20 64:22 0:19
+check y 0 38 0 -1 1
+falls 0
+press 16:24 256:27 16:24 256:27
+check p 6.5 38 30.5 2 .55
+falls 0
+mark drain-again
+press 0:8 1024:45 1536:1 1024:48 0:48
+pad 280
+water 12
+press 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 128:18 16:2
+check d0
+door sewer_fork
+falls 0
+mark return-tuning
+press 32:32 256:27 32:10 256:27 32:10 16:38 32:29
+check d0
+passage open
+door sewer_hub
+falls 0
+mark return-fork
+water 20
+press 32:10 17:20 0:60 33:20 0:60 17:20 16:10 0:60 33:20 0:60 17:20 0:60 33:19
+check i1
+idle
+falls 0
+mark wet-hub
+press 16:24 256:27 16:10 256:27 32:7 128:18 129:10 0:15 129:10 0:27
+check d5
+door sewer_to_lava
+falls 0
+wall 0 closed
+mark before-lava
+press 256:27 16:10 32:41 16:24 33:20 16:9 256:27 16:15 33:20 64:16 0:34 33:6
+check i0
+idle
+falls 0
+press 256:27 32:24 96:16
+check p 11.56 37 13.5 -1 .5
+press 0:8 1024:45 1536:1 1024:48 0:48
+pad 650
+water 25
+falls 0
+mark drained-lava
+press 32:28 0:60 16:11 129:10 32:15 16:10 32:7 129:10 0:60 16:24 32:6
+check d0
+wall 0 closed
+falls 0
+press 0:6 16:2 0:3 64:2 0:3 32:2 0:3 128:2 0:3 1:2 0:3 512:30 0:1 256:30 0:1 1:2 0:3
+pad 47
+falls 0
+wall 0 closed
+mark lava-seal
+pad 490
+wall 0 open
+mark gate-lava
+check d0
+door lava
+falls 0
+mark lava-entry
+press 512:27 32:61
+check d0
+door lava_fork
+falls 0
+mark lava-fork
+press 17:20 0:60 16:10 17:20 16:15 64:16 0:34 256:27 33:20 0:60 33:20 32:30 33:38 512:27 96:17 32:34 33:20 0:60 33:20 0:60 16:24 1:15 0:29
+check y 0 42 0 -1 1
+falls 0
+press 32:24 1:15 0:33
+check p 16.5 43.5 16.5 -1 1.65
+falls 0
+pad 530
+mark lava-note-tone
+press 512:1 0:29 512:1 0:29 256:1 0:29 512:1 0:29 512:1 0:29 256:1 0:29 256:1 0:29 256:1 0:29
+mark lava-note-correct
+pad 22
+appearance 0 stars
+mark lava-note-star
+pad 48
+appearance 0 colour
+mark lava-note-colour
+pad 48
+appearance 0 flash
+mark lava-note-flash
+pad 62
+falls 0
+press 17:20 0:260
+check i0
+idle
+falls 0
+mark lava-note-anti
+bag 135 1 12 5
+press 129:10 16:48 32:82 64:16 80:17 64:16 512:27 16:15 256:27 32:24 96:17 32:24 16:10 32:2 129:10 32:10
+check d0
+door lava
+falls 0
+mark lava-begin

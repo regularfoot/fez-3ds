@@ -1,0 +1,40 @@
+press 16:24 17:20 16:15 17:11
+check i0
+press 32:26
+check p 21 49 7 -1 1
+falls 0
+mark first-bridge-bit
+press 32:24 33:38 64:16 0:25
+check p 26.5 52 15.5 2 2.45
+falls 0
+pad 15
+press 0:6 32:2 0:3 32:2 0:3 128:2 0:3 128:2 0:3 16:2 0:3 16:2 0:3 64:2 0:3 64:2 0:3
+pad 156
+mark bridge-code
+press 256:27 16:96 17:38 96:17
+check p 15.5 53 22 3 3.78
+mark bridge-bend
+falls 0
+press 16:72 32:15
+check p 50.5 50 31 3 3.5
+mark last-bend
+press 16:48 17:20 32:15 17:38 16:4
+check p 39.5 53 39 3 4
+mark final-span
+press 256:27 17:20 32:15 256:27 512:27 32:8 256:27 64:22 0:29
+check p 38.5 56 41.5 -1 .55
+idle
+falls 0
+mark cipher-summit
+press 33:5
+check i1
+press 16:2 0:270
+check i2
+idle
+bag 182 1 24 7
+falls 0
+press 256:27 32:10 0:24 16:15 129:10 32:27
+check d1
+door zu_city_ruins
+falls 0
+mark ruins-east

@@ -16,9 +16,9 @@ struct Glyph {
     uint16_t code;
     int8_t left, top;
     uint8_t width, height, advance, reserved;
-    uint16_t rows[18];
+    uint32_t rows[18];
 };
-static_assert(sizeof(Glyph)==44,"panel.bin glyph");
+static_assert(sizeof(Glyph)==80,"panel.bin glyph");
 
 struct Picture {
     uint16_t w=0,h=0;
@@ -43,7 +43,7 @@ struct Panel {
     bool read(FILE* file);
     Bubble bubble(uint32_t* tiled,const Page& page,unsigned characters=159) const;
     Bubble scroll(uint32_t* tiled,Label id) const;
-    void menu(uint32_t* tiled,const Game& g) const;
+    void menu(uint32_t* tiled,const Game& g,MenuBox* selector=nullptr) const;
     void splash(uint32_t* tiled,const Flow& flow) const;
     void emblem(uint32_t* tiled,const Flow& flow) const;
     void inventory(uint32_t* tiled,const Game& g) const;

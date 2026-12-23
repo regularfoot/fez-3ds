@@ -1,0 +1,102 @@
+press 32:24 33:38 64:22 16:24 512:27 32:10 256:27 32:24 16:15 17:20 32:9 16:15 33:20 32:9
+check d2
+door nuzu_boilerroom
+mark enter-nuzu-boilerroom
+falls 0
+check d0
+door industrial_city
+falls 0
+press 32:56 256:27 16:10 256:27 32:10 16:48 32:39
+check d5
+door showers
+mark enter-showers
+falls 0
+press 16:24 33:6
+check i0
+idle
+falls 0
+press 129:10 32:19
+check d0
+door industrial_city
+falls 0
+press 33:20 64:22 0:34 33:20 16:15 33:20 512:27 64:22 0:34 32:58 256:27 32:24 512:27 32:10 512:27 16:24 512:27 16:24 512:27 16:13 512:27
+check d1
+door nuzu_abandoned_a
+mark enter-nuzu-abandoned-a
+falls 0
+press 256:27 32:24 256:27 32:24 17:20 32:7 64:16 0:34 33:5
+check i0
+idle
+falls 0
+press 16:87 256:27 32:10 256:27
+check d0
+door industrial_city
+falls 0
+press 256:27 32:53 16:39
+check d3
+door nuzu_dorm
+mark enter-nuzu-dorm
+falls 0
+check d0
+door industrial_city
+falls 0
+press 256:27 16:72 128:18 129:10 0:15 129:10 32:15
+check d4
+door nuzu_school
+falls 0
+walk -6.2
+pad 25
+press 64:1 0:7 32:1 0:7 256:1 0:29 1:2 0:9 512:1 0:29 16:1 0:7 1:2 0:9 128:1 0:7
+pad 25
+appearance 0 stars
+mark school-stars
+pad 39
+appearance 0 colour
+mark school-colour
+pad 51
+appearance 0 reveal
+mark school-reveal
+pad 68
+appearance 0 loose
+falls 0
+mark school_coded
+press 17:20 0:267
+check i0
+idle
+falls 0
+bag 54 1 4 2
+press 16:33
+check d0
+walk -4
+door industrial_city
+falls 0
+press 256:27 16:72 64:22 16:25 128:36 16:63 32:62
+check d0
+door core
+falls 0
+mark eight_return
+face 0
+walk 21.5
+face 1
+walk -21.4
+jump -18
+at core 1 42
+pad 14 r
+jump -14
+at core 1 44
+pad 14 r
+jump -10
+at core 1 46
+pad 14 r
+jump -6
+at core 1 48
+face 0
+jump 18
+at core 0 48
+door nature_hub
+falls 0
+press 32:58 512:27 32:48 512:27 16:34 1:15 0:60 16:39
+check d1
+door lighthouse
+falls 0
+mark lighthouse-arrive

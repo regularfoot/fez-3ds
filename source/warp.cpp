@@ -19,7 +19,7 @@ Vec3 LesserWarp::origin(Vec3 anchor,bool mask) const {
 
 void LesserWarp::scatter(Vec3 anchor,float dt) {
     if (hidden()) fade=bounded(fade-dt);
-    if (!fade || phase==Down || phase==Arriving) { count=0; return; }
+    if (!fade || (phase==Down && !major) || phase==Arriving) { count=0; return; }
     // PlaneParticleSystem uses FezMath.DoubleIter for acceleration.
     float accel=exp2f(dt*.375f*frequency);
     for (unsigned i=0;i<count;) {
@@ -38,9 +38,11 @@ void LesserWarp::scatter(Vec3 anchor,float dt) {
     };
     emitAt-=dt;
     nextBatch-=dt;
-    if (emitAt<=0 && count<200 && !hidden()) {
+    if (emitAt<=0 && count<(major ? 400u : 200u) && !hidden()) {
         auto& p=particles[count++];
-        p.pos={anchor.x+4*random()-2,anchor.y+5.5f*random()-3.5f,anchor.z+4*random()-2};
+        if (major) p.pos={anchor.x+6.5f*random()-3.25f,anchor.y+4*random()-6,
+                          anchor.z+6.5f*random()-3.25f};
+        else p.pos={anchor.x+4*random()-2,anchor.y+5.5f*random()-3.5f,anchor.z+4*random()-2};
         p.age=0;
         p.vy=(.5f+random()*.2f)*velocity;
         p.vz=(random()*.2f-.1f)*velocity;
@@ -49,15 +51,16 @@ void LesserWarp::scatter(Vec3 anchor,float dt) {
         float lit=(phase==Rising || phase==Lowering) ? rise() : 1;
         p.color={random()*lit,random()*lit,random()*lit};
         p.alpha=bounded(2*random());
-        float interval=1/(5*frequency);
+        float interval=1/((major ? 7 : 5)*frequency);
         emitAt=fmaxf(nextBatch,0)+random()*interval;
         nextBatch+=interval;
     }
 }
 
 void Game::arriveByWarp() {
-    unsigned side=room().side, zoom=room().zoom();
-    location=room().warpTarget;
+    bool major=warp.major;
+    unsigned side=major ? warp.side : room().side, zoom=room().zoom();
+    location=major ? warp.destination : room().warpTarget;
     clearSceneState();
     entry=portal=0;
     auto& r=room();
@@ -76,6 +79,7 @@ void Game::arriveByWarp() {
     player=Player{};
     if (ground) { y=ground->y; player.surface=ground->surface; }
     player.pos=r.point(x,y,depth);
+    settleWater();
     player.pose(Idle);
     camera=player.pos;
     camera.y+=1+Player::Height*.5f;
@@ -84,9 +88,91 @@ void Game::arriveByWarp() {
     markGround();
     ++transitions;
     visit();
+    warp.major=major;
     warp.phase=LesserWarp::Arriving;
     warp.travelling=true;
     warp.black=1;
+}
+
+namespace {
+constexpr unsigned gateLevels[]={Nature,AreaGraveyardGate,AreaSewerHub,IndustrialHub};
+unsigned originView(unsigned level) {
+    for (unsigned side=0;side<4;++side) if (gateLevels[side]==level) return side;
+    return 0;
+}
+}
+
+// The visible side identifies the destination. Zu takes the place of
+// the current hub on its own face. Nature is unlocked in a fresh slot.
+unsigned Game::warpDestination(unsigned side) const {
+    if (!room().hubGate() || side>=4) return LocationCount;
+    unsigned target=gateLevels[side];
+    if (location==target) target=AreaZuCityRuins;
+    return target==Nature || known(target) ? target : unsigned(LocationCount);
+}
+
+bool Game::hubStep(bool pressed,float dt) {
+    using W=LesserWarp;
+    const auto& r=room();
+    auto& w=warp;
+    w.major=true;
+    Vec3 a=r.gatePanel();
+    w.focus=mix(w.focus,camera,bounded(10*dt));
+    bool enabled=false;
+    for (unsigned k=0;k<4;++k) if (warpDestination(k)!=LocationCount) {
+        enabled=true;
+        if (cosf((angle()-k)*float(M_PI/2))>.00001f) w.panelTime[k]+=dt;
+    }
+    if (!enabled) return false;
+    if (!w.travelling) {
+        w.scatter(r.gateOrigin,dt);
+        if (!pressed || lockDoor || turning() || phase!=Playing || cinematic() ||
+            !player.grounded || player.clip==Wakeup ||
+            fabsf(r.across(a)-r.across(player.pos))>1.5f ||
+            fabsf(a.y-player.pos.y-Player::Height*.5f)>2) return false;
+        w.destination=warpDestination(r.side);
+        if (w.destination==LocationCount) return false;
+        w.side=originView(location);
+        w.phase=W::Accelerating;
+        w.travelling=true;
+        w.center=camera;
+        w.time=0;
+        player.pose(WarpPose);
+        player.left=true;
+        player.background=looking=false;
+        player.speed=player.vertical=player.windup=0;
+        queuedTurn=0;
+        return true;
+    }
+    w.time+=dt;
+    if (w.phase==W::Accelerating || w.phase==W::Whiteout) {
+        const auto p=r.gateOrigin;
+        float lift=15*powf(w.time/4.5f,10);
+        player.timer+=dt*w.time*.5f;
+        player.frameIndex=r.atTime(WarpPose,player.timer);
+        player.pos=mix(player.pos,r.point(r.across(p),p.y+lift,r.depth(p)+3),.0375f);
+        camera=w.center;
+        camera.y+=lift*.4f;
+        w.frequency*=1.0075f;
+        w.velocity*=1.01f;
+        w.intensity+=(1-w.intensity)*.01f;
+        if (w.time>4) {
+            w.phase=W::Whiteout;
+            w.white=powf(bounded(2*(w.time-4)),3);
+        }
+        if (w.time>=4.5f) { w.phase=W::Braking; w.time=0; w.intensity=0; }
+    } else {
+        player.pos=mix(player.pos,r.point(r.across(a),a.y,r.depth(a)+3),.025f);
+        if (w.phase==W::Braking) {
+            w.white=powf(bounded(1-w.time),3);
+            if (w.time>1) { w.phase=W::Closing; w.time=0; }
+        } else if (w.phase==W::Closing) {
+            w.black=powf(bounded(w.time/w.fadeDuration()),3);
+            if (w.time>w.fadeDuration()) { arriveByWarp(); return true; }
+        }
+    }
+    w.scatter(r.gateOrigin,dt);
+    return true;
 }
 
 bool Game::warpStep(Input input,float dt) {
@@ -98,18 +184,25 @@ bool Game::warpStep(Input input,float dt) {
     w.clock+=dt;
     if (w.phase==W::Arriving) {
         w.time+=dt;
-        float t=bounded(1-w.time/2.5f);
+        float t=bounded(1-w.time/w.fadeDuration());
         w.black=t*t*t;
-        if (w.time>2.5f) { w.travelling=false; w.phase=W::Down; }
+        if (w.time>w.fadeDuration()) { w.travelling=false; w.phase=W::Down; w.time=0; }
         return true;
     }
+    if (r.hubGate()) return hubStep(pressed && !input.jump,dt);
     const auto anchor=r.gateOrigin;
     if (!w.travelling) {
         if (turning() || phase!=Playing || cinematic()) return false;
         bool near=fabsf(r.across(anchor)-r.across(player.pos))<3 &&
                   fabsf(anchor.y-player.pos.y)<4;
-        for (unsigned i=0;i<r.info.items && near;++i)
-            if (r.items[i].kind==WholeCube && !taken(i)) near=false;
+        for (unsigned i=0;i<r.info.items && near;++i) {
+            const auto& item=r.items[i];
+            if (item.kind!=WholeCube && item.kind!=AntiCube && item.kind!=HeartPiece) continue;
+            const auto c=r.itemPos(i);
+            float dx=c.x-anchor.x,dy=c.y-anchor.y,dz=c.z-anchor.z;
+            if (dx*dx+dy*dy+dz*dz<9 && !taken(i) &&
+                (available(i) || location==AreaZuCodeLoop)) near=false;
+        }
         if (near && (w.phase==W::Down || w.phase==W::Lowering)) {
             if (w.phase==W::Down) {
                 w.side=r.side;

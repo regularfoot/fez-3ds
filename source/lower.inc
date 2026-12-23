@@ -107,7 +107,9 @@ void LowerScreen::draw(uint8_t* pixels,const Panel& font,const Game& g,const uin
     c.image(Art::Stars,0,0);
     if (page==Legend) mapGuide(c);
     else {
-        const int x=page==Counters ? 112 : 4;
+        // Leave the map's area free from the start. Unlocking it must
+        // never move the inventory or its counts on the lower LCD.
+        constexpr int x=4;
         int y=120-32-(1+int(parts!=0)+int(anti!=0))*51/2;
         auto row=[&](Art picture,unsigned count) {
             c.image(picture,x,y);

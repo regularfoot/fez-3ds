@@ -1,0 +1,92 @@
+press 32:154 0:60 33:20 16:15 256:27 16:10 256:27 16:24
+check d6
+door zu_zuish
+mark glyphs-entry
+falls 0
+press 256:27 17:20 96:17 0:34 16:24 1024:79
+check b0
+mark first-glyph
+press 256:27 32:42 129:10 1056:56 0:14
+check g0 11.5 1
+pad 60
+falls 0
+press 33:20 80:17 0:34 16:10 32:4 1024:79
+check b1
+mark carry-glyph-1
+press 32:24 512:27 1024:48 0:47
+check g1 10.5 3
+pad 54
+check g1 10.5 3
+mark placed-glyph-1
+falls 0
+press 16:24 1024:79
+check b2
+mark carry-glyph-2
+press 32:10 512:27 16:32 32:8 1024:48 0:58
+check g2 12.5 3
+pad 54
+check g2 12.5 3
+mark placed-glyph-2
+falls 0
+press 16:14 1024:79
+check b3
+mark carry-glyph-3
+press 0:24 256:27 1024:48 0:89
+pad 214
+falls 0
+check g3 13.5 1
+pad 54
+check g3 13.5 1
+mark placed-glyph-3
+falls 0
+press 256:27 32:34 256:27 32:24 1024:79
+check b5
+mark carry-glyph-5
+press 32:56 256:27 16:16 32:5 1024:48 0:29
+check g5 18.5 1
+pad 54
+check g5 18.5 1
+mark placed-glyph-5
+falls 0
+press 16:24 1024:79
+check b7
+mark carry-glyph-7
+pad 1 Al
+pad 74 l
+pad 40
+falls 0
+pad 21 Al
+pad 12 l
+pad 12 l
+pad 12 l
+pad 25
+falls 0
+pad 21 Al
+pad 32 l
+pad 16 l
+pad 61
+falls 0
+pad 24 r
+pad 25
+face 1
+pad 14
+mark turning-glyph
+pad 1 lX
+pad 176
+mark placed-glyph-7
+face 0
+pad 35
+mark glyphs-collapse
+pad 98
+mark name-flash
+pad 45
+mark name-heart
+press 32:31 256:27 32:34 256:27 32:24 256:27 17:20
+idle
+check i0
+collection 2 0
+mark name-received
+press 256:27 32:19 129:10 32:15 16:19
+check d0
+door waterfall
+falls 0

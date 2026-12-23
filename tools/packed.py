@@ -58,3 +58,37 @@ def mesh(out,scene,prefix):
     out.write(struct.pack("<I",prefix))
     write(out,raw[prefix*2:])
     return vcrc,idx
+
+
+def startup(output,content,records):
+    """Stream only the room tables at boot. Keep mesh offsets relative to
+    the existing standalone levels so scene changes never decompress them twice.
+    """
+    from fez_content import check
+    from levels import SCENES
+    check([r[0] for r in records]==SCENES,"Invalid startup scene order")
+    mask=bytearray(128*128//8)
+    texture=None
+    header=struct.Struct("<4sIII")
+    table=bytearray()
+    with (output/"boot.bin").open("wb") as file:
+        file.seek(header.size+12*len(records)+len(mask))
+        for index,(name,size,halo,filtering) in enumerate(records):
+            check(0<size<=2**21,f"Startup table too large for {name}")
+            with (output/(name+".bin")).open("rb") as src:
+                raw=src.read(size)
+                check(len(raw)==size and raw[:4]==b"F3DD" and src.read(1),f"Bad scene {name}")
+            if halo:
+                check(halo=="flare_dithered" and not filtering,f"Unsupported light in {name}")
+                if texture is None:
+                    texture=content.open("background planes/"+halo).texture()
+                    check((texture.w,texture.h)==(128,128),"Unexpected player light size")
+                    for i,value in enumerate(texture.pixels[3::4]):
+                        check(value in (0,255),"Unexpected player light alpha")
+                        mask[i//8]|=(value//255)<<(i%8)
+            checksum=write(file,raw)
+            table.extend(struct.pack("<III",size,checksum,int(bool(halo))))
+        file.seek(0)
+        file.write(header.pack(b"F3B1",len(records),zlib.crc32(table),zlib.crc32(mask)))
+        file.write(table)
+        file.write(mask)

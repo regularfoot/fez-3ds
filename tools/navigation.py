@@ -2,7 +2,7 @@
 from collections import Counter
 import struct
 from fez_content import Record, check
-from levels import NAMES
+from levels import NAMES, MAPS, ARTIFACTS
 from village import NORMALS
 
 # FaceOrientation enum in the serialized level and map readers.
@@ -72,6 +72,12 @@ def build(content,output,story):
     for actor in (23,59,25,4):
         m=next(m for m in tiles.tiles.values() if m.actor==actor and m.mesh.vertices)
         models.append((str(actor),tiles.texture,m.mesh))
+    hearts=content.open("trile sets/lib_int").trile_set()
+    heart=next(m for m in hearts.tiles.values() if m.actor==84 and m.mesh.vertices)
+    models.append(("84",hearts.texture,heart.mesh))
+    for name in (*ARTIFACTS,"TOME_BAO","TOME_COVERAO"):
+        obj=content.open("art objects/"+name).art()
+        models.append((name,obj.texture,obj.mesh))
     for k,t,m in models:
         atlas.add(k,t,"mesh",m)
     decorations=["menu_cube_cover","maps/map_crypt_d_1","map_controls/icons","maps/map_crypt_d_2"]
@@ -87,6 +93,9 @@ def build(content,output,story):
             decorations.append(key)
     decorations.append("smooth_ray")
     atlas.add("smooth_ray",content.open("other textures/smooth_ray").texture(),"sprite")
+    for key in ("glow/secret_passage","pages/blank"):
+        decorations.append(key)
+        atlas.add(key,content.open("other textures/"+key).texture(),"sprite")
     # The 768-wide menu cube and the 256-wide glow cannot share one
     # skyline row once both one-texel gutters are included.
     atlas.pack(priority=("cube",))
@@ -113,7 +122,7 @@ def build(content,output,story):
         parts.append((i,len(m.indices)))
     check(len(scene.vertices)<65532,"inventory mesh")
     with (output/"navigation.bin").open("wb") as file:
-        file.write(struct.pack("<4sII",b"FNM5",len(scene.vertices),len(scene.indices)))
+        file.write(struct.pack("<4sII",b"FNM9",len(scene.vertices),len(scene.indices)))
         for part in parts:
             file.write(struct.pack("<II",*part))
         for key in decorations:
@@ -122,6 +131,24 @@ def build(content,output,story):
             file.write(struct.pack("<6h4B",round(x*64),round(y*64),round(z*64),64,
                                    round(u*16384),round(v*16384),r,g,b,a))
         file.write(struct.pack(f"<{len(scene.indices)}H",*scene.indices))
+        # The lightning and rain images each use a single colour. Keep
+        # their alpha at full precision in one PICA A8 sheet.
+        bolt=content.open("other textures/rain/lightning_a").texture()
+        drop=content.open("other textures/rain/rain").texture()
+        check((bolt.w,bolt.h,drop.w,drop.h)==(256,512,2,64),"rain texture layout")
+        sheet=bytearray(256*512)
+        for y in range(512):
+            for x in range(256):
+                alpha=bolt.pixels[4*(y*256+x)+3]
+                if x<8:
+                    check(not alpha,"lightning margin")
+                    if x<2 and y<64:
+                        alpha=drop.pixels[4*(y*2+x)+3]
+                    elif x==4 and not y:
+                        alpha=255
+                morton=(x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3)
+                sheet[(y//8)*256*8+(x//8)*64+morton]=alpha
+        file.write(sheet)
         # 5551 is enough for the small opaque map tiles. One 2 MiB
         # texture is shared by all nodes and all sides of the inventory.
         b=atlas.tiled()
@@ -132,4 +159,27 @@ def build(content,output,story):
             data[p//2]=n&255
             data[p//2+1]=n>>8
         file.write(data)
+        # Keep the cover and default Crypt page at their original indices.
+        # The remaining sixteen map images fit next to the bound book.
+        paper=bytearray(512*256*2)
+        def paste(tex,left,top):
+            for y in range(tex.h):
+                for x in range(tex.w):
+                    p=(y*tex.w+x)*4
+                    r,g,b,a=tex.pixels[p:p+4]
+                    t=left+x
+                    u=top+y
+                    morton=(t&1)|((u&1)<<1)|((t&2)<<1)|((u&2)<<2)|((t&4)<<2)|((u&4)<<3)
+                    dest=((u//8)*512*8+(t//8)*64+morton)*2
+                    struct.pack_into("<H",paper,dest,(r>>3)<<11|(g>>3)<<6|(b>>3)<<1|(a>>7))
+        for index,name in enumerate(MAPS[1:]):
+            for side in range(2):
+                image=content.open(f"other textures/maps/{name}_{side+1}").texture()
+                check(image.w==image.h==64,"map dimensions")
+                slot=index*2+side
+                paste(image,slot%4*64,slot//4*64)
+        pages=content.open("other textures/pages/tome_pages").texture()
+        check(pages.w==pages.h==256,"book dimensions")
+        paste(pages,256,0)
+        file.write(paper)
     return len(nodes)

@@ -1,0 +1,82 @@
+press 16:24 17:20 16:12 64:16 0:34 16:2
+check z 9.5 17 9.5 1 .75
+pad 1 X
+pad 65
+pad 43
+holding 0
+pad 24 lA
+pad 1 lX
+pad 145
+press 256:27 16:24 1:15 256:27 16:10 512:27 129:10 32:10 1024:79
+check b0
+falls 0
+press 512:27 32:39 256:27 16:24 1024:48 0:43
+check t0 16.25 19.5 11.75 -1 .08
+pad 105
+falls 0
+block 0 16.25 19.5 11.75
+block 2 14.5 19.5 15.25
+block 3 12.75 19.5 13.5
+mark zu-rows
+face 0
+press 16:10 129:10 16:15 1024:79
+check b1
+pad 15
+holding 1
+falls 0
+pad 24 lA
+pad 1 lX
+pad 130
+falls 0
+press 256:27 1:15 16:19 256:27 32:15 1024:79
+check b1
+pad 1
+press 256:27 33:38 0:10 1056:56 0:37
+check t1 12.75 20.5 13.5 -1 .08
+falls 0
+mark zu-stack
+press 256:27 16:24 256:27 17:20 256:27 16:24 1024:79
+check b2
+pad 1
+press 16:10 1:15 96:17 16:4 1040:56 0:60
+mark zu-collapse
+pad 65
+mark zu-disappear
+pad 108
+mark zu-unlocked
+pad 52
+press 1:15 0:262
+check i0
+idle
+bag 52 1 3 2
+falls 0
+mark zu-anti
+press 512:27 32:48 16:10 32:6 129:10 16:15 129:10 32:15
+check d0
+door ancient_walls
+falls 0
+press 512:27 32:24 256:27 32:10 256:27
+check d0
+door bell_tower
+falls 0
+press 256:27 32:24 0:60 80:17 64:22 32:15 96:17 80:19 17:38 0:60 17:20 16:15 0:60 17:20 96:17 0:34 16:42
+check d0
+door nature_hub
+falls 0
+press 512:27 32:72 0:60 33:20 64:22 0:34 32:18
+check d0
+door core
+falls 0
+falls 0
+mark core-return
+press 256:27 32:10 256:27 129:10 0:60 32:48 16:40
+check d4
+falls 0
+mark lights-eight
+pad 300
+gate open
+mark open-eight
+door industrial_city
+bag 52 1 3 2
+falls 0
+mark industrial

@@ -1,0 +1,111 @@
+press 16:24 17:20 64:22 0:34 32:10 17:20 64:22 0:34 1:15 0:36
+check p 16.5 32 17.5 -1 .55
+falls 0
+press 0:8 1024:45 1280:1 1024:48 0:48
+mark lava-start
+press 256:27 16:24 17:20 64:127
+check y 0 39 0 -1 1
+falls 0
+check y 0 41 0 -1 1
+falls 0
+mark first-magma
+press 512:27 33:20 64:1
+check c 18.5 43 20.5 0 1.52
+falls 0
+mark first-magma-ledge
+pad 49 u
+press 128:18 1:33 256:27 16:78 1:15 0:41
+check p 27.5 46 8.5 -1 1.98
+falls 0
+mark magma-crossing
+press 17:20 32:30 33:20 16:15 32:15 17:38 64:16 128:13
+check y 0 52 0 -1 1
+falls 0
+press 64:119
+check c 29.5 59 7.5 1 1.6
+falls 0
+mark lava-vine
+press 64:22 512:27 33:20 64:53
+check c 27.5 65 9.5 0 1.7
+falls 0
+mark lava-vine-front
+press 65:25 0:34 32:24 512:27 33:20 64:32
+check c 25.5 71 7.5 3 1.7
+falls 0
+mark lava-vine-left
+press 64:22 256:27 17:20 64:53
+check c 27.5 77 9.5 0 1.7
+falls 0
+mark lava-vine-top
+press 17:20 16:15 64:66 1:15 128:18 64:22 96:19 256:27 129:2
+check y 0 84 0 -1 1
+falls 0
+mark lava-upper
+press 64:22 16:24 256:27 0:60 256:27 33:20 80:17 16:15
+check p 27.5 85 5.85 3 .58
+falls 0
+mark runway
+pad 65 r
+mark takeoff
+pad 37 rA
+mark hop
+pad 14 ru
+mark reach
+pad 21 u
+check p 17.5 87 15.4 3 .25
+mark lava-handle
+falls 0
+press 256:27 16:24 256:27 17:20 64:17
+check c 20.5 90.2 16.5 1 .8
+falls 0
+mark first-green
+press 65:25 64:22 1:15 64:43 256:27 32:10 256:27 32:34 16:24 129:10
+check c 14.5 93 16.5 3 1.2
+falls 0
+mark second-green
+press 64:22 1:15 64:18
+check y 0 95 0 -1 1
+falls 0
+mark lava-pivot-top
+pad 39 r
+mark depart-islet
+pad 37 rA
+pad 16 ru
+pad 9
+mark land-islet
+falls 0
+check p 23.5 97 23.4 3 .55
+press 256:27 17:20 0:32
+check p 26 99 24.9 0 .99
+falls 0
+mark hot-ledge
+press 16:10 17:20 0:28
+check y 0 101 0 -1 1
+falls 0
+mark magma-turn
+press 16:34 33:38 64:22 0:19
+check y 0 104 0 -1 1
+falls 0
+mark spin-ledge
+check r2
+pad 119
+mark platform-warn
+pad 25 A
+pad 12 u
+pad 40 u
+mark platform-caught
+falls 0
+press 17:20 256:27 16:15 64:81
+check y 0 110 0 -1 1
+falls 0
+mark spin-top
+check y 0 112 0 -1 1
+falls 0
+press 32:19 17:20 0:15 33:20 16:5 512:27 96:17 1:15 0:36
+check r6
+falls 0
+mark first-hazard
+press 32:10 1:15 0:29
+check y 0 118 0 -1 1
+falls 0
+mark hazard-over

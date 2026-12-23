@@ -1,5 +1,6 @@
 """UI resources from the local game. The small Latin and Zu fonts use different encodings."""
 from support import schema
+import portals
 import re
 import struct
 from types import SimpleNamespace
@@ -73,18 +74,38 @@ def resize(t,step,stars):
     return w,h,pixels
 
 
-def tiled_texture(sky,output,height):
-    check((sky.w,sky.h)==(512,height),str(output))
+def tiled_texture(sky,output,height,width=512):
+    check((sky.w,sky.h)==(width,height) and width%8==height%8==0,str(output))
     tiled=bytearray(len(sky.pixels))
     for y in range(sky.h):
         for x in range(sky.w):
             p=4*(y*sky.w+x)
-            q=4*((y//8*64+x//8)*64+(x&1)+2*(y&1)+2*(x&2)+4*(y&2)+4*(x&4)+8*(y&4))
+            q=4*((y//8*(width//8)+x//8)*64+(x&1)+2*(y&1)+2*(x&2)+4*(y&2)+4*(x&4)+8*(y&4))
             tiled[q:q+4]=sky.pixels[p:p+4][::-1]
     output.write_bytes(tiled)
 
 
+def noise_texture(content,output):
+    image=content.open("other textures/noise").texture()
+    p=image.pixels
+    check((image.w,image.h)==(1024,512) and p[0::4]==p[1::4]==p[2::4]
+          and p[3::4]==b"\xff"*(1024*512),"noise luminance")
+    # Keep every sample of the original greyscale image in PICA L8.
+    pixels=bytearray(1024*512)
+    for y in range(512):
+        row=(y//8)*8192+2*(y&1)+4*(y&2)+8*(y&4)
+        for x in range(1024):
+            q=row+(x//8)*64+(x&1)+2*(x&2)+4*(x&4)
+            pixels[q]=p[4*(y*1024+x)]
+    (output/"noise.bin").write_bytes(pixels)
+
+
 def build(content,font,zu,output):
+    portals.build(content,output)
+    noise_texture(content,output)
+    for part in ("stars","rips"):
+        tiled_texture(content.open("other textures/black_hole/"+part).texture(),
+                      output/("hole-"+part+".bin"),64,64)
     tiled_texture(content.open("skies/blue/stars").texture(),output/"stars.bin",256)
     tiled_texture(content.open("other textures/glitches/glitch_atlas").texture(),output/"glitch.bin",512)
     game=resources(content,"gametext")
@@ -93,22 +114,24 @@ def build(content,font,zu,output):
     latin.update({chr(0xe000+i):SimpleNamespace(advance=17) for i in range(len(TOKENS))})
     check(len(font.glyphs)<=256 and len(zu.glyphs)<=128,"font capacity")
     with (output/"panel.bin").open("wb") as f:
-        f.write(b"FUI3")
+        f.write(b"FUI5")
         for face in (font,zu):
             f.write(struct.pack("<I",len(face.glyphs)))
             for g in sorted(face.glyphs,key=lambda g:g.ch):
-                check(g.width<=16 and g.height<=18,f"oversized glyph {g.ch}")
-                f.write(struct.pack("<HbbBBBx18H",ord(g.ch),g.left,g.top,g.width,g.height,
+                check(g.width<=32 and g.height<=18,f"oversized glyph {g.ch}")
+                f.write(struct.pack("<HbbBBBx18I",ord(g.ch),g.left,g.top,g.width,g.height,
                                     g.advance,*(g.rows+[0]*(18-g.height))))
         for line in schema("labels.inc").splitlines():
             kind,key=re.fullmatch(r"(TEXT|TIP|GAME)\((\w+)\)",line).groups()
             s=keycaps(game["TUTO_"+key] if kind=="TIP" else (game if kind=="GAME" else labels)[key])
+            if key=="FPVIEW_INSTRUCTIONS":
+                s=s.replace(chr(0xe000+TOKENS.index("LS")),chr(0xe000+TOKENS.index("B")))
             if key=="GEEZER_LETTER":
                 # The upper LCD can display the sheet at full font size
                 # with a 12-pixel margin and a separate continue prompt.
                 s="\n".join("\n".join(wrap(row,latin,148)) for row in s.split("\n"))
                 check(sum(15 if row else 9 for row in s.split("\n"))<=184,key)
-            if kind=="TIP" or key=="ROTATE_INSTRUCTIONS":
+            if kind=="TIP" or key.endswith("_INSTRUCTIONS"):
                 s="\n".join(wrap(s,latin,628))
                 check(s.count("\n")<4,key)
             elif kind=="TEXT" and (len(s)>32 or key in ("SaveIndicator","SaveCopySourceTitle")):

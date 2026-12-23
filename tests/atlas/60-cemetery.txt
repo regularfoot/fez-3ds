@@ -1,0 +1,145 @@
+press 129:10 512:27 16:48 64:38 16:24 64:22 80:17 17:38 16:11
+check d1
+door mausoleum
+falls 0
+mark mausoleum-entry
+press 16:144 17:20 0:34
+check i0
+idle
+falls 0
+mark mausoleum-0
+press 256:27 16:24 64:22 0:34 16:24
+check d2
+door graveyard_a
+falls 0
+mark cemetery
+press 16:24 17:20 64:22 128:18 256:27 16:48
+pad 51 u
+press 128:18 1:15 64:18
+check y 0 36 0 -1 1
+mark cem-entry
+press 33:20 32:6
+check i1
+idle
+falls 0
+mark first-ghost
+press 17:20 32:15 16:15 33:20 128:18 0:15 32:25 33:20 64:18
+check y 0 40 0 -1 1
+mark cem-40
+falls 0
+press 256:27 16:24 1:15 64:22 32:7
+check y 0 42 0 -1 1
+mark cem-42
+falls 0
+press 32:10 16:24 1:15 64:22 32:7
+check y 0 44 0 -1 1
+mark cem-44
+falls 0
+press 16:24 17:20 64:22 16:11
+check d1
+door grave_treasure_a
+falls 0
+mark lost-treasure
+idle
+check i1
+mark grave-below
+press 512:27 33:38 64:22 32:5 33:20 32:15 64:22 17:20 16:15 64:22 0:34 16:15
+check i0
+idle
+falls 0
+mark grave-middle
+press 33:20 256:27 16:15 256:27 64:16 96:19 129:10 64:22 96:19 129:10
+check y 0 49 0 -1 1
+mark treasury-49
+falls 0
+press 256:27 16:10 17:20 16:15 256:27 64:16 128:18 1:15 32:15 512:27 32:3
+check y 0 54 0 -1 1
+mark treasury-54
+falls 0
+press 1:15 0:268
+check i2
+idle
+falls 0
+bag 240 1 32 8
+mark grave-gold
+press 129:10 256:27 128:18 256:27 32:7 128:18 32:15 16:10 129:10 128:18 96:17 129:10 128:18 16:13
+check d0
+door graveyard_a
+falls 0
+mark to-cemetery
+press 17:20 64:22 96:19 17:20 32:3 64:22 33:20 16:15 33:12
+check i0
+idle
+falls 0
+mark high-cemetery
+press 17:38 64:22 0:29
+check y 0 53 0 -1 1
+mark cemetery-53
+falls 0
+press 33:20 32:40 1:15 64:22 32:7
+check y 0 56 0 -1 1
+mark cemetery-56
+falls 0
+press 32:24 1:15 64:22 32:7
+check y 0 59 0 -1 1
+mark cemetery-59
+falls 0
+press 32:10 33:20 64:44 0:26
+check y 0 61 0 -1 1
+mark cemetery-61
+falls 0
+press 33:20 512:27 32:15 256:27 64:16 128:18 1:15 32:15 512:27 32:3
+check y 0 66 0 -1 1
+mark cemetery-66
+falls 0
+press 17:20 16:15 256:27 512:27 64:22 32:10 17:20 64:22 32:1
+check y 0 69 0 -1 1
+mark cemetery-69
+falls 0
+press 33:20 16:15 64:22 1:15 64:22 32:3
+check y 0 72 0 -1 1
+mark cemetery-72
+falls 0
+press 33:5
+check i2
+idle
+falls 0
+mark cemetery-peak
+press 16:24 256:27 32:24 256:27 32:15 256:27 32:24 512:27
+check d0
+door grave_lesser_gate
+falls 0
+mark cemetery-lesser
+idle
+check i0
+mark lesser-bit
+press 32:34 33:38 32:5
+check y 0 14 0 -1 1
+mark gate-ledge
+press 512:27 32:10 33:38 32:10
+check y 0 16 0 -1 1
+falls 0
+press 32:24 1:15 0:270
+check i1
+idle
+falls 0
+bag 251 1 32 8
+mark lesser-gold
+press 256:27 16:24 129:10 32:14 0:24 129:10 16:15 32:6
+check d0
+door graveyard_a
+falls 0
+mark cemetery-spire
+press 129:10 32:24 129:10 128:18 32:15 512:27 16:24 32:15 16:48 80:17 16:57 128:54 96:16
+check d1
+door grave_treasure_a
+falls 0
+check d0
+door graveyard_a
+falls 0
+mark cemetery-half
+press 512:27 32:24 512:27 80:17 256:27 80:17 128:18 64:22 32:15 512:27 32:24 64:22 0:34 32:24
+check d2
+door mausoleum
+falls 0
+mark mausoleum-return

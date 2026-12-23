@@ -1,0 +1,158 @@
+press 256:27 16:72 32:15 16:48 64:22 129:10 0:20
+check d4
+door bell_tower
+falls 0
+press 32:48 129:10 0:60 16:30
+check d3
+door quantum
+falls 0
+mark quantum-entry
+pad 1
+mark quantum-one
+pad 2
+mark quantum-three
+pad 24
+mark quantum-stable
+pad 1 V
+pad 35
+mark quantum-glasses
+pad 1 V
+pad 50
+pad 1 R
+pad 11
+mark quantum-half
+pad 31
+mark quantum-turned
+falls 0
+press 32:10 17:20 32:15 64:22 0:29
+check y 0 20 0 -1 1
+mark q-20
+falls 0
+press 17:20 16:15 129:10 16:24 33:20 32:15 64:16 0:25
+check y 0 25 0 -1 1
+mark q-25
+falls 0
+press 32:10 33:38 32:10
+check y 0 27 0 -1 1
+mark q-27
+falls 0
+press 256:27 16:24 17:20 32:15 64:22 0:29
+check y 0 30 0 -1 1
+mark q-30
+falls 0
+press 256:27 17:38 80:17 512:27 16:10 33:20 32:15 64:22 0:29
+check y 0 34 0 -1 1
+mark q-34
+falls 0
+press 256:27 17:20 16:15 32:15 16:15 17:38 32:10
+check y 0 36 0 -1 1
+mark q-36
+falls 0
+press 17:20 32:15 256:27 64:16 0:25
+check y 0 39 0 -1 1
+mark q-39
+falls 0
+press 33:20 32:15 64:16 0:25
+check y 0 42 0 -1 1
+mark q-42
+falls 0
+press 16:10 33:20 32:15 64:16 0:25
+check y 0 45 0 -1 1
+mark q-45
+falls 0
+press 256:27 32:160 1:15 32:15 80:17 256:27 512:27 16:12
+check p 26.5 45 38.5 0 .58
+mark quantum-gap
+face 3
+jump 35.5
+mark quantum-edge
+check y 0 47 0 -1 1
+falls 0
+falls 0
+press 33:38 32:10
+check y 0 49 0 -1 1
+mark q-49
+falls 0
+press 33:38 32:10
+check y 0 51 0 -1 1
+mark q-51
+falls 0
+press 256:27 32:10 33:38 32:10
+check y 0 53 0 -1 1
+mark q-53
+falls 0
+press 32:34 1:33 96:17 32:10
+check p 48 53 59.5 0 1.4
+mark q-stepping-1
+press 16:10 32:24 1:33 96:17 32:9
+check p 41 53 67.5 0 1.45
+mark q-stepping-2
+press 32:30 1:33 96:17 32:9
+check p 34 53 43.5 0 1.5
+mark q-stepping-3
+press 17:20 32:15 64:16 0:25
+check y 0 56 0 -1 1
+mark q-56
+falls 0
+press 33:20 256:27 16:15 32:15 64:22 0:29
+check y 0 59 0 -1 1
+mark q-59
+falls 0
+press 512:27 32:10 17:20 16:15 64:22 0:29
+check y 0 62 0 -1 1
+mark q-62
+falls 0
+press 33:20 256:27 32:30 64:22 0:29
+check y 0 65 0 -1 1
+mark q-65
+falls 0
+press 256:27 33:20 256:27 16:15 32:15 64:22 0:29
+check y 0 68 0 -1 1
+mark q-68
+falls 0
+press 17:20 32:15 64:16 0:25
+check y 0 71 0 -1 1
+mark q-71
+falls 0
+press 256:27 17:38 32:10
+check y 0 73 0 -1 1
+mark q-73
+falls 0
+press 17:38 32:10
+check y 0 75 0 -1 1
+mark q-75
+falls 0
+face 3
+press 16:13 17:38 64:10
+check p 40.5 77 34.5 3 .73
+mark q-77
+falls 0
+press 17:38 32:10
+check y 0 79 0 -1 1
+mark q-79
+falls 0
+press 33:38 32:10
+check y 0 81 0 -1 1
+mark q-81
+falls 0
+press 16:10 17:20
+mark entropy-cube
+idle
+check i0
+falls 0
+bag 178 2 20 5
+mark quantum-whole
+pad 44
+pad 1 u
+pad 62
+mark quantum-return-spin
+pad 127
+mark quantum-return-beams
+pad 210
+mark quantum-return-warp
+pad 225
+falls 0
+mark quantum-return-descent
+pad 110
+falls 0
+bag 178 2 20 5

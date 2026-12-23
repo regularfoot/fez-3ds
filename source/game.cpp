@@ -1,4 +1,7 @@
 #include "room.hpp"
+#include "audio.hpp"
+#include <time.h>
+#include <sys/time.h>
 
 namespace fez {
 
@@ -8,28 +11,58 @@ bool Game::linked() const {
         const auto& h=level.info;
         if (level.lesserGate() && (!levels[level.warpTarget].hasGate() ||
                                    levels[level.warpTarget].lesserGate())) return false;
-        if (i==Elders && h.location==i && !h.portals) continue;
+        for (unsigned j=0;j<h.tunnels;++j) {
+            const auto& t=level.tunnels[j];
+            if (!t.pipe()) continue;
+            const auto& to=levels[t.destination()];
+            unsigned exits=0;
+            for (unsigned k=0;k<to.info.tunnels;++k)
+                exits+=to.tunnels[k].pipe() && to.tunnels[k].destination()==i;
+            if (exits!=1) return false;
+        }
+        if (level.standalone() && h.location==i && !h.portals) continue;
         if (h.location!=i || !h.portals || h.target!=level.doors[0].target ||
             h.door!=level.doors[0].id || h.targetDoor!=level.doors[0].targetDoor) return false;
         for (unsigned j=0;j<h.portals;++j) {
             const auto& d=level.doors[j];
             const auto& destination=levels[d.target];
             int to=destination.entrance(d.targetDoor);
-            if (to<0 || destination.doors[to].target!=i || destination.doors[to].targetDoor!=d.id)
-                return false;
+            if (to<0) return false;
+            // TREE and GRAVE_CABIN are joined by a one-way interior on
+            // each side of the tree. Neither cabin is a dead end.
+            unsigned back=i==AreaWaterfallAlt ? unsigned(Waterfall) : i;
+            if (d.id==0) {
+                if (i==AreaTree) back=AreaGraveCabin;
+                if (i==AreaGraveCabin) back=AreaTree;
+                if (i==AreaCabinInteriorA) back=AreaCabinInteriorB;
+                if (i==AreaCabinInteriorB) back=AreaCabinInteriorA;
+            }
+            if (destination.doors[to].target!=back || destination.doors[to].targetDoor!=d.id) return false;
             bool supported=false;
-            for (const auto& p:level.supports(d.side))
-                if (p.solid() && d.bottom==p.y && d.center()>=p.lo && d.center()<p.hi) supported=true;
+            for (const auto& p:level.supports(d.side)) {
+                if (!p.solid() || d.center()<p.lo || d.center()>=p.hi) continue;
+                supported|=fabsf(d.bottom-p.base)<.001f;
+                if (p.motion) {
+                    const auto& m=level.motions[p.motion-1];
+                    for (unsigned k=0;k<m.count;++k)
+                        supported|=fabsf(d.bottom-p.base-m.steps[k].lift)<.001f;
+                }
+            }
+            // The doorway only lines up after the two pivot walls turn.
+            if (i==AreaPivotThree && d.id==1)
+                for (const auto& p:level.supports((d.side+1)&3))
+                    if (p.solid() && d.bottom==p.base && p.lo<=14.5f && p.hi>14.5f) supported=true;
             if (!supported) return false;
         }
     }
     return true;
 }
 
-void Game::reset() {
-    if (location==House || location==House3D || entry>=room().info.portals) entry=0;
+void Game::reset(bool sameVisit) {
+    if (location==House || location==House3D || endingHouse() || entry>=room().info.portals) entry=0;
     portal=entry;
-    clearSceneState();
+    crypt={};
+    clearSceneState(sameVisit);
     room().side=room().info.portals ? room().doors[entry].side : room().front();
     player.reset(room());
     if (entry) player.pos=room().doorway(entry);
@@ -42,6 +75,11 @@ void Game::reset() {
                                                        room().depth(player.pos));
     lockDoor=room().outside();
     enter(Act::Free);
+    if (location==AreaHexRebuild) {
+        room().side=1;
+        player.pos={0,-Player::Height*.5f,0};
+        camera={0,.125f,0};
+    }
     markGround();
 }
 
@@ -50,13 +88,40 @@ void Game::markGround() {
     safeSide=room().side;
     safeBackground=player.background;
     safeTime=0;
+    if (!checkpoint.ready) rememberCheckpoint();
 }
 
-void Game::respawn() {
+void Game::rememberCheckpoint() {
+    checkpoint={safe,safeSide,safeBackground,true};
+}
+
+void Game::respawn(bool restart) {
+    holes.captive=-1;
+    if (machines.hand.index>=0) { releaseBlock(false); machines.hand={}; }
+    machines.injury=0;
     ++falls;
     looking=false;
+    if (restart && checkpoint.ready) {
+        // A submerged last foothold cannot be used for a short respawn.
+        // Recreate the visit at its entry or the scripted upper landing.
+        auto anchor=checkpoint;
+        reset(true);
+        room().side=anchor.side;
+        player.pos=anchor.pos;
+        player.background=anchor.behind;
+        player.pose(Idle);
+        settleWater();
+        entryActions();
+        markGround();
+        rememberCheckpoint();
+        camera=anchor.pos;
+        camera.y+=1.5f;
+        reloadFade=1.5f;
+        return;
+    }
     if (location==Village || !room().outside()) {
-        reset();
+        // A death is still the same visit, including any black holes.
+        reset(true);
     } else {
         room().side=safeSide;
         player=Player{};
@@ -74,19 +139,87 @@ void Game::respawn() {
 void Game::moveEnvironment(float dt) {
     auto& r=room();
     if (!r.info.motions) return;
+    float before=motionTime;
     motionTime+=dt;
     float was=r.offsets[player.motion];
+    unsigned grip=player.climbing<0 ? 0 : r.climbs[player.climbing].motion();
+    float held=r.offsets[grip];
     r.movePlatforms(motionTime);
+    if (grip) player.pos.y+=r.offsets[grip]-held;
+    // Watchers already carried their riders in watchStep. Their last
+    // upward displacement also contributes momentum on release.
+    float delta=player.motion ? r.offsets[player.motion]-was : machines.watchLift;
+    player.releaseDelta=0;
+    if (player.groundDelta>0 && delta==0 && player.hanging<0 && player.climbing<0 &&
+        !player.pulling() && !player.swimming())
+        player.releaseDelta=player.groundDelta;
+    player.groundDelta=player.grounded ? delta : 0;
     if (player.motion) {
-        float delta=r.offsets[player.motion]-was;
         player.pos.y+=delta;
         player.hoistFrom.y+=delta;
         player.hoistTo.y+=delta;
     }
+    for (unsigned i=0;i<r.info.motions;++i) {
+        const auto& m=r.motions[i];
+        if (!m.piston() || motionTime<m.offset) continue;
+        // A piston sounds once per stroke, after its start delay. Both
+        // motion and the cue use the original segment times and offsets.
+        float span=m.duration();
+        float t=fmodf(motionTime-m.offset,span);
+        float prev=before<m.offset || !before ? -dt : fmodf(before-m.offset,span);
+        if (prev>t) prev-=span;
+        float start=0;
+        for (unsigned j=0;j<m.count;++j) {
+            const auto& s=m.steps[j];
+            float hit=start+s.before;
+            start+=s.duration();
+            if (!(prev<hit && hit<=t)) continue;
+            Vec3 at{};
+            unsigned count=0;
+            for (unsigned k=0;k<r.movingRange[1];++k) {
+                const auto& p=r.platforms[r.movable[k]];
+                if (p.motion!=i+1) continue;
+                at.x+=(p.lo+p.hi)*.5f;
+                at.y+=p.y-p.height/32.f;
+                at.z+=p.depth;
+                ++count;
+            }
+            if (count) {
+                at.x/=count; at.y/=count; at.z/=count;
+                playAt(s.lift>=2 ? audio::Sound::Piston : audio::Sound::PistonSetBack,at);
+            }
+        }
+    }
+}
+
+uint32_t Game::calendar() const {
+    if (replayEpoch) return replayEpoch+uint32_t(playTime);
+    const auto now=time(nullptr);
+    return now>0 ? uint32_t(now) : 0;
+}
+
+float Game::clockSeconds() const {
+    // The four faces share the same reading. Preserve sub-second motion
+    // and take replays from the diagnostic clock, including lid closures.
+    uint32_t now;
+    float fraction=0;
+    if (replayEpoch) {
+        now=calendar();
+        fraction=playTime-floorf(playTime);
+    } else {
+        struct timeval tv{};
+        if (!gettimeofday(&tv,nullptr) && tv.tv_sec>0) {
+            now=uint32_t(tv.tv_sec);
+            fraction=float(tv.tv_usec)*.000001f;
+        } else now=calendar();
+    }
+    return now>=history.created ? float((now-history.created)%604800)+fraction : 0;
 }
 
 void Game::newGame() {
     progress={};
+    history={};
+    history.created=replayEpoch ? replayEpoch : calendar();
     inventory={};
     collector={};
     location=House;
@@ -116,13 +249,51 @@ void Game::beginDoor(unsigned index) {
     looking=false;
     tutorial.show(Label::None);
     portal=index;
-    player.pos=room().doorway(index);
+    player.pos=crypt.from>=0 ? room().doorway(room().passages[crypt.from]) : room().doorway(index);
     player.left=false;
     player.speed=player.vertical=0;
     player.pose(EnterDoor);
     phase=Leaving;
     phaseTime=0;
     lockDoor=true;
+}
+
+bool Game::useCrypt() {
+    int index=player.cryptDoor(room());
+    if (index<0 || (index==14-2 && crypt.steps==3)) return false;
+    // Each false door leads back into the crypt at another randomly
+    // selected door. The sequence tracks the source, never the arrival.
+    unsigned n=unsigned(machines.chance()*(Room::CryptCount-1));
+    n%=Room::CryptCount-1;
+    crypt.from=index;
+    crypt.to=int(n)+(int(n)>=index);
+    lockDoor=true;
+    portal=0;
+    looking=false;
+    tutorial.show(Label::None);
+    phaseTime=0;
+    phase=Approaching;
+    return true;
+}
+
+void Game::emergeCrypt() {
+    static constexpr unsigned path[]={12,36,42};
+    const auto& from=room().passages[crypt.from];
+    const auto& to=room().passages[crypt.to];
+    crypt.steps=crypt.steps<3 && from.id==path[crypt.steps] ? crypt.steps+1 : 0;
+    crypt.from=crypt.to=-1;
+    clearSceneState();
+    entry=portal=0;
+    room().side=to.side;
+    player=Player{};
+    player.pos=room().doorway(to);
+    player.pose(ExitDoor);
+    camera=player.pos;
+    camera.y+=1.5f;
+    markGround();
+    phase=Arriving;
+    fade=1;
+    ++transitions;
 }
 
 // DefaultCameraManager.TransitionSpeed for normal gravity. A half turn
@@ -148,16 +319,29 @@ static float cameraTurn(float time,int dir) {
 }
 
 bool Game::canRotate() const {
+    if (sight.active) return false;
     if (flow.screen!=Screen::Play || phase!=Playing || !fez || page>=0) return false;
     if (act==Act::FirstTurn) return !turning();
-    return !cinematic() && room().rotatable() && player.turnAllowed();
+    if (location==AreaZu4Side) {
+        for (unsigned i=0;i<room().bodyCount;++i)
+            if (room().bodies[i].actor==SuckBlock && machines.poses[i].stage==2) return false;
+    }
+    return !cinematic() && !machines.locked() && room().rotatable() && player.turnAllowed();
 }
 
 float Game::angle() const {
     if (effect==Reward::Chest) return room().side+4*lidStep();
     if (act==Act::DotSpiral) return tour.angle;
     float extra=act==Act::Matrix || act==Act::Shatter ? 4*ritual.orbit : 0;
-    return room().side+cameraTurn(turnTime,turnDir)+extra;
+    return room().side+cameraTurn(turnTime,turnDir)+extra+machines.turn;
+}
+
+float Game::drawAngle() const {
+    // The scripted chest spin, Dot's orbit and mechanical motion each
+    // have their own clock. Interpolate only ordinary camera turns.
+    if (effect==Reward::Chest || act==Act::DotSpiral) return angle();
+    float extra=act==Act::Matrix ? 4*ritual.orbit : act==Act::Shatter ? 4*ritual.faults.orbit : 0;
+    return room().side+viewTurn+extra+machines.turn;
 }
 
 void Game::turn(int direction, float dt) {
@@ -171,7 +355,14 @@ void Game::turn(int direction, float dt) {
     turnTime+=dt;
     if (turnTime<.45f) return;
     auto& r=room();
+    if (player.carrying && machines.hand.index>=0) {
+        auto& m=machines.poses[machines.hand.index];
+        m.quarter=(m.quarter+turnDir+4)&3;
+        m.angle.y=float(M_PI/2)*m.quarter;
+    }
     r.side=(int(r.side)+turnDir+4)%4;
+    viewTurn-=turnDir;
+    if (act==Act::Free) noteTurn(turnDir);
     ++turns;
     turnTime=0;
     turnDir=0;
@@ -189,6 +380,10 @@ void Game::turn(int direction, float dt) {
         float sign=p.background ? -1.f : 1.f;
         float u=sign*r.across(p.pos), depth=sign*r.depth(p.pos);
         auto plane=r.collision(p.background);
+        if (plane.rider(p.motion,u,p.pos.y,depth)) {
+            p.pose(Idle);
+            return;
+        }
         for (const auto& tile:plane.contacts(u-Player::Radius,u+Player::Radius)) {
             if (tile.solid() && fabsf(p.pos.y-tile.y)<.001f && u>=tile.lo-Player::Radius &&
                 u<=tile.hi+Player::Radius && fabsf(tile.depth-depth)<=tile.halfDepth()+.25f &&
@@ -206,13 +401,15 @@ void Game::turn(int direction, float dt) {
     }
 }
 
+#include "pipe.inc"
+
 bool Game::tryTunnel() {
     auto& r=room();
     auto& p=player;
     if (!fez || !p.grounded || !canRotate()) return false;
     for (unsigned i=0;i<r.info.tunnels;++i) {
         const auto& t=r.tunnels[i];
-        if (!(t.mask&(1u<<r.side)) || p.pos.y<t.low.y-.01f || p.pos.y>=t.high.y) continue;
+        if (t.pipe() || !(t.mask&(1u<<r.side)) || p.pos.y<t.low.y-.01f || p.pos.y>=t.high.y) continue;
         const auto center=mix(t.low,t.high,.5f);
         float u=r.across(center);
         if (fabsf(r.across(p.pos)-u)>.5f*fabsf(r.across(t.high)-r.across(t.low))) continue;
@@ -265,6 +462,7 @@ void Game::crossTunnel(float dt) {
     if (turnTime>=.675f) {
         p.pos=tunnelTo;
         r.side=(r.side+2)&3;
+        viewTurn-=2;
         p.determineBackground(r);
         enteringTunnel=false;
         turnDir=0;
@@ -276,7 +474,44 @@ void Game::crossTunnel(float dt) {
     follow(dt);
 }
 
+static int fallCap(unsigned level) {
+    switch (level) {
+        case AreaIndustrialSuperspin: case AreaPivotOne: case AreaGraveTreasureA:
+        case AreaWell2: case AreaTreeSky: case AreaFractal: case AreaMineA: case Tower: return 0;
+        case AreaPivotTwo: return 7;
+        case IndustrialHub: case AreaZuCityRuins: case AreaTelescope: case AreaGlobe: return 5;
+        case AreaPivotThreeCave: return 40;
+        case AreaZuBridge: return 22;
+        case AreaLighthouseSpin: case AreaMineWrap: return 4;
+        case AreaCodeMachine: return 3;
+        case Core: return 10;
+        case ZuCity: return 6;
+        default: return -1;
+    }
+}
+
 void Game::follow(float dt,Input in) {
+    if (player.freeFall) {
+        looking=false;
+        float drop=player.departure-player.pos.y;
+        int cap=fallCap(location);
+        float pixels=pixelsPerUnit();
+        if (drop<27 && (cap<0 || camera.y-120/pixels>cap+1)) {
+            float target=player.pos.y+Player::Height*.5f-(drop-player.fallLimit(room()))*5/27;
+            camera.y+=(target-camera.y)*fminf(1,dt*12);
+        }
+        // Even if a level cap stopped the pan, keep the full impact
+        // on the LCD. The camera will stay here throughout Die.
+        if (player.grounded) {
+            float y=player.pos.y+.5f;
+            camera.y=fmaxf(y-88/pixels,fminf(y+88/pixels,camera.y));
+            const auto& r=room();
+            float x=r.across(player.pos);
+            camera=r.point(fmaxf(x-168/pixels,fminf(x+168/pixels,r.across(camera))),
+                           camera.y,r.depth(camera));
+        }
+        return;
+    }
     if (presenting()) {
         Vec3 center=effectPos;
         if (effect==Reward::Map) center.y=room().itemPos(acquired).y+.5f;
@@ -300,11 +535,16 @@ void Game::follow(float dt,Input in) {
     const auto& r=room();
     if (r.fixed() || (!r.outside() && !r.pan())) { looking=false; return; }
     const auto& spawn=r.info.spawn;
-    float bottom=location==Village ? spawn.y : r.minimumY;
+    float bottom=r.loops() ? -r.info.height : location==Village ? spawn.y : r.minimumY;
     float height=.5f+4.f/zoom();
     float u=r.across(player.pos),v=player.pos.y+height;
-    // FollowGomez allows a three-trile window before scrolling horizontally.
-    float x=fmaxf(u-1.5f,fminf(u+1.5f,r.across(camera)));
+    const float pixels=pixelsPerUnit();
+    // At 1x the player can move 1.5 blocks (24 LCD pixels) either way.
+    // Preserve that screen distance as the field zoom increases.
+    float margin=1.5f;
+    if (flow.store.worldScale>Store::MinScale && !r.pan() && !levelLocksZoom() && !filmCamera())
+        margin=fminf(margin,24.f/pixels);
+    float x=fmaxf(u-margin,fminf(u+margin,r.across(camera)));
     Vec3 target=r.point(x,fmaxf(bottom+height,v),r.depth(player.pos));
     auto constrained=[&](Vec3 pos) {
         if (!r.pan()) return pos;
@@ -314,7 +554,6 @@ void Game::follow(float dt,Input in) {
                        center.y+(pos.y-center.y)*r.info.panY,r.depth(camera));
     };
     if (location==Village && !summoned()) target.z=r.info.focus.z;
-    const float pixels=zoom()*(16.f/3);
     const float limitX=.4f*400/pixels,limitY=.4f*240/pixels;
     const float layer=r.depth(target);
     if (act!=Act::Free || phase!=Playing || in.clampLook) looking=false;
@@ -350,12 +589,38 @@ void Game::follow(float dt,Input in) {
     camera.x+=(target.x-camera.x)*horizontal;
     camera.z+=(target.z-camera.z)*horizontal;
     camera.y+=(target.y-camera.y)*fminf(1,dt*(player.grounded ? 7.f : 4.5f));
+    // At 2x a fast descent can leave the screen before free fall starts.
+    if (r.outside() && !player.grounded && player.vertical<0 && !player.ignoreFall)
+        camera.y=fminf(camera.y,player.pos.y+limitY);
+}
+
+// The continuous tower has one world state, even when both ends are
+// visible. Move the fall origin and both camera anchors with the player.
+void Game::wrapHeight() {
+    auto& p=player;
+    if (p.grounded) p.ignoreFall=false;
+    if (p.freeFall) return;
+    float height=room().info.height;
+    float y=p.pos.y+.5f*Player::Height;
+    float delta=y<0 ? height : y>height ? -height : 0;
+    if (!delta) return;
+    p.pos.y+=delta;
+    p.departure+=delta;
+    if (p.ignoreHeight!=-1000) p.ignoreHeight+=delta;
+    if (delta<0) p.ignoreFall=true;
+    camera.y+=delta;
+    lookOrigin.y+=delta;
+    stickyCenter.y+=delta;
 }
 
 // SkyHost accumulates horizontal travel separately from the four face
 // offsets. A camera turn must not carry a layer across a whole level.
 void Game::moveSky(float dt) {
     const auto& r=room();
+    if (air.clouds.masks)
+        air.clouds.tick(dt,r.info.width,r.info.depth,r.across(camera),camera.y,
+                        (r.side&1) ? r.info.depth : r.info.width,drawAngle(),
+                        !turning() && !enteringTunnel && !sight.active && effect!=Reward::Chest);
     if (!r.hasLayers()) return;
     skyWind+=dt*(260.f/360.f)*r.sky.wind*.025f;
     if (turning() || effect==Reward::Chest || enteringTunnel) {
@@ -368,13 +633,127 @@ void Game::moveSky(float dt) {
     skyStable=fminf(skyStable+dt,1);
 }
 
+Vec3 Game::sightPoint() const {
+    const auto& r=room();
+    Vec3 head=player.pos;
+    // FirstPersonView raises the centre by .3. The perspective follow
+    // pass then moves it 7.5% towards the scripted four-pixel offset.
+    // Use the level's original zoom even when the LCD magnifies a room.
+    // ZU_CODE_LOOP is the only descending level in the imported game.
+    float offset=(location==AreaZuCodeLoop ? -4.f : 4.f)/r.zoom();
+    head.y+=Player::Height*.5f+.3f+.075f*(offset-.3f);
+    // Door triggers are projected. Keep a foreground eye clear of the
+    // physical door frame without moving Gomez to another depth layer.
+    int door=player.door(r);
+    if (door>=0 && !player.background) {
+        float front=r.doors[door].gateDepth()+.502f;
+        if (r.depth(head)<front) head=r.point(r.across(head),head.y,front);
+    }
+    return head;
+}
+
+// Looking through the glasses owns the controls, including the buttons
+// which would normally jump, pause or operate a door. Time, weather and
+// the platform under Gomez continue to advance.
+bool Game::sightStep(Input in,float dt) {
+    auto& s=sight;
+    constexpr float duration=.45f;
+    if (!s.active) {
+        if (!(in.view || in.back) || !(history.global&WorldHistory::FirstPerson) ||
+            !room().rotatable() || !canRotate() || turning() || nav.closing>0 ||
+            !player.grounded || (player.clip!=Idle && !player.specialIdle() && !player.glancing()) ||
+            player.carrying || ending.stage!=Finale::Off) return false;
+        // B is also Talk/Read. Give it to the glasses only in free play
+        // with no nearby prompt. ZL remains a dedicated shortcut.
+        if (!in.view && (interaction()!=Silent || in.start || in.map || in.inventory ||
+                         in.jump || in.interact || in.turn)) return false;
+        s={};
+        s.active=true;
+        s.origin=camera;
+        looking=lookReturning=false;
+        preview.node=-1;
+    } else if (!s.returning && (s.elapsed>=duration &&
+                (in.view || in.back || in.map || in.start || in.jump))) {
+        s.returning=true;
+        s.elapsed=0;
+        s.yaw=s.pitch=0;
+    }
+    if (!player.grounded || phase!=Playing || cinematic() || !room().rotatable()) {
+        s={};
+        return true;
+    }
+    s.elapsed=fminf(duration,s.elapsed+dt);
+    float t=turnStep(s.elapsed,1);
+    s.blend=s.returning ? 1-t : t;
+    if (s.returning && s.elapsed>=duration) {
+        camera=s.origin;
+        s={};
+        return true;
+    }
+    if (!s.returning && s.elapsed>=duration) {
+        // Old 3DS has no C-stick. Allow the circle pad and D-pad to steer
+        // the same camera while the player is stationary.
+        bool stick=in.lookX!=0 || in.lookY!=0;
+        float dx=stick ? in.lookX : in.move,dy=stick ? in.lookY : in.climb;
+        if (dx!=0 || dy!=0) {
+            // Rotate the camera's backward vector around its local right
+            // and up axes, then slerp one tenth of the arc each tick.
+            float a=.4f*dy,b=-.5f*dx;
+            float cp=cosf(s.pitch),sp=sinf(s.pitch);
+            float pitch=asinf(fmaxf(-.7f,fminf(.7f,sinf(s.pitch-a))));
+            float side=sinf(b)*cosf(pitch-s.pitch);
+            float back=cosf(b)*cosf(pitch-s.pitch);
+            float up=sinf(pitch-s.pitch);
+            float arc=acosf(fminf(1,back));
+            float k=arc>.0001f ? sinf(arc*.1f)/sinf(arc) : .1f;
+            back=cosf(arc*.1f);
+            s.yaw=remainderf(s.yaw+atan2f(side*k,cp*back-sp*up*k),float(2*M_PI));
+            s.pitch=asinf(fmaxf(-.625f,fminf(.7f,sp*back+cp*up*k)));
+        }
+    }
+    return true;
+}
+
+bool Game::filmCamera() const {
+    return act!=Act::Free || tour.visible || ending.controls() ||
+        warp.travelling || flow.screen==Screen::Flight || flow.screen==Screen::Zoom;
+}
+
 void Game::tick(Input input, float dt) {
+    const bool film=filmCamera();
+    const unsigned before=location;
+    const float previous=zoom();
+    tickScene(player.clip==Die ? Input{} : input,dt);
+    // Keep scene cuts and the title flight independent of the field zoom.
+    // A second Dot line can arrive while we are still easing back to play.
+    if (location!=before || flow.screen==Screen::Flight || flow.screen==Screen::Zoom)
+        framingTime=0;
+    else if (film!=filmCamera() && flow.screen==Screen::Play) {
+        framingFrom=previous;
+        framingTime=1;
+    } else if (flow.screen==Screen::Play) framingTime=fmaxf(0,framingTime-dt*1.6f);
+}
+
+void Game::tickScene(Input input,float dt) {
+    if ((sight.active || input.view || input.back) && sightStep(input,dt)) input={};
     if (flow.advance(*this,input,dt)) return;
     playTime+=dt;
 
     int last=page;
     bool menu=menuStep(input);
-    if (!menu) simulate(input,dt);
+    if (!menu) {
+        // The PC view matrix follows the previous simulation direction.
+        // On this horizontal arc a spherical interpolation of directions
+        // is exactly a linear step in the unwrapped angle. Keep the
+        // remaining fraction through the collision basis switch.
+        if (turnDir || viewTurn!=0) {
+            float desired=cameraTurn(turnTime,turnDir);
+            float reach=dt==Tick ? .17f : 1-powf(.83f,dt/Tick);
+            viewTurn+=reach*(desired-viewTurn);
+            if (fabsf(viewTurn-desired)<.001f*float(2/M_PI)) viewTurn=desired;
+        }
+        simulate(input,dt);
+    }
     if (page!=last) {
         pageTime=0;
         promptAt=speech() ? speech()->promptDelay() : 0;
@@ -400,7 +779,7 @@ void Game::updatePreview(float dt) {
     const auto& r=room();
     const auto& p=player;
     int index=p.door(r),node=-1;
-    bool control=phase==Playing && !cinematic() && !turning() && !tour.visible;
+    bool control=!sight.active && phase==Playing && !cinematic() && !turning() && !tour.visible;
     // EnterDoor suppresses Dot until we leave the arrival volume.
     if (control && index<0) d.skip=false;
     bool eligible=p.clip==Idle || p.clip==Walk || p.clip==Run || p.clip==Teeter ||
@@ -437,22 +816,91 @@ void Game::updatePreview(float dt) {
     if (!d.visible()) { d.scale=0; d.offset={}; }
 }
 
+void Game::atmosphereStep(float dt) {
+    const auto& r=room();
+    if (r.info.liquid && !sight.active && r.water>camera.y-22.5f/fmaxf(.01f,zoom())-2) {
+        air.water.tick(dt,r.toxic(),75.f/fmaxf(.01f,zoom()),camera.x,camera.z,angle());
+    }
+    if (r.waterfront()) {
+        if (!sight.active)
+            air.sunlight(dt,75.f/fmaxf(.01f,zoom()),(int(r.side)+turnDir)&3,location==Nature,act==Act::DotSpiral);
+        return;
+    }
+    if (location!=IndustrialCity && location!=IndustrialHub) return;
+    if (location==IndustrialCity) air.grid(dt);
+    for (unsigned i=0;i<r.info.sprites;++i) {
+        const auto& s=r.sprites[i];
+        if (s.type!=Decoration) continue;
+        unsigned index=s.id>>24;
+        const auto& p=r.planes[index];
+        if (!p.neon() || !air.toggle(index,dt)) continue;
+        float half=37.5f/fmaxf(.01f,zoom());
+        if (!sight.active) {
+            if (fabsf(r.across(camera)-r.across(s.pos))>half+s.dx*.5f ||
+                fabsf(camera.y-s.pos.y)>.6f*half+s.dz*.5f) continue;
+            const auto* q=p.rotation;
+            float facing=r.depth({2*(q[0]*q[2]+q[1]*q[3]),0,1-2*(q[0]*q[0]+q[1]*q[1])});
+            if (!p.doubleSided() && !p.billboard() && !p.cross() && facing<=0) continue;
+        }
+        if (air.random()<.5f) {
+            auto id=audio::Sound(unsigned(audio::Sound::Glitch1)+unsigned(air.random()*3));
+            playAt(id,s.pos,air.random());
+        }
+    }
+}
+
 void Game::simulate(Input input,float dt) {
+    // Only the active collision projection needs an index. Alternate
+    // projections and arbitrarily large imports keep the full scan.
+    auto plane=room().collision(player.background);
+    room().bands=&bands;
+    bands.select(plane.data,plane.size);
     if (act==Act::Free) fieldBlend=bounded(fieldBlend+(effect==Reward::Chest ? -dt : dt)*1.6f);
     clock+=dt;
+    if (player.clip==Die) {
+        player.timer+=dt;
+        if (player.timer>=room().length(Die)) respawn();
+        else player.frameIndex=room().atTime(Die,player.timer);
+        return;
+    }
     // The sender and the letter are still moving as the camera path ends.
     if (mailAge>=0 && mailAge<insertAt+14.5f) mailAge+=dt;
     sun.advance(dt);
+    if (room().rainy()) rainStep(dt);
+    atmosphereStep(dt);
+    if (location==AreaTempleOfLove && heartStep(dt)) return;
+    if (location==AreaOrrery && !sight.active) orbitStep(dt);
+    if (location==AreaCodeMachine) codeDisplayStep(input.code,dt);
+    if (room().cmy()) crystals(unsigned(dt*1000+.5f));
     tutorial.tick(dt);
+    if (ending.stage!=Finale::Off && finaleStep(dt)) return;
     updateCollector(dt);
+    passageStep(dt);
+    if (!turning()) {
+        updateOwls(dt);
+        if (!sight.active && room().profileCount()) updateNpcs(dt);
+    }
     if (act==Act::Delivery) { deliver(dt); return; }
+    if (pendingSpeech) {
+        storyStep({},dt);
+        follow(dt);
+        return;
+    }
     if (phase==Playing && !cinematic()) updateTips(dt,input);
     recovery=fmaxf(0,recovery-dt);
+    reloadFade=fmaxf(0,reloadFade-dt);
     if (!cinematic()) elapsed+=dt;
     if (phase==Playing) {
-        if ((room().lesserGate() || warp.travelling) && warpStep(input,dt)) return;
+        if ((room().hasGate() || warp.travelling) && warpStep(input,dt)) return;
         if (enteringTunnel) { crossTunnel(dt); return; }
-        if (act==Act::Free) checkSecret(input.code);
+        if (room().info.tunnels && pipeStep(input,dt)) return;
+        if (holes.enabled && stepHoles(dt)) { follow(dt); return; }
+        if (location==AreaTelescope && telescopeStep(input,dt)) return;
+        if (act==Act::Free) { secretStep(dt); checkSecret(input.code); }
+        if (act==Act::Free && mechanismStep(input,dt)) {
+            if (machines.rider<0) follow(dt);
+            return;
+        }
         if (turning() && act==Act::Free) {
             turn(page>=0 ? 0 : input.turn,dt);
             return;
@@ -484,19 +932,50 @@ void Game::simulate(Input input,float dt) {
         moveEnvironment(dt);
         if (input.climb<.35f) lockDoor=false;
         int at=player.door(room());
+        if (location==AreaCrypt && !lockDoor && !input.jump && input.climb>.5f && useCrypt()) {
+            approachDoor(dt);
+            return;
+        }
         if (!lockDoor && !input.jump && input.climb>.5f && at>=0) {
             useDoor(unsigned(at));
         } else if (!lockDoor && !input.jump && input.climb>.5f && fabsf(input.move)<.3f && tryTunnel()) {
             crossTunnel(dt);
             return;
         } else {
+            if (player.jetpack && input.jumpHeld && player.carrying) {
+                releaseBlock(false);
+                machines.hand={};
+            }
+            bool wasSinking=player.sinking;
             player.tick(room(),input,dt);
+            if (!wasSinking && player.sinking) drowned=submergedLanding();
+            if (room().loops()) wrapHeight();
+            if (player.carrying && player.freeFall) {
+                releaseBlock(false);
+                machines.hand={};
+            } else if (player.carrying) carryStep(dt);
             if (player.sinking) {
-                if (player.immersion>=2.f) respawn();
-            } else if (!player.swimming() && ((player.freeFall && player.grounded) ||
-                       (!room().info.liquid && ((player.freeFall && player.departure-player.pos.y>13.f) ||
-                                                 player.pos.y<room().minimumY-3.5f)))) respawn();
-            else if (player.grounded && !player.motion && fabsf(player.speed)<.5f) {
+                if (player.immersion>=(drowned ? 2.25f : 2.f)) respawn(drowned);
+            } else if (!player.swimming() && player.freeFall) {
+                safeTime=0;
+                // This branch returns before the normal follow() below.
+                follow(dt);
+                if (player.grounded) {
+                    player.speed=player.vertical=0;
+                    player.pose(Die);
+                } else {
+                    int cap=fallCap(location);
+                    // End caps are world heights. The last saved foothold
+                    // can be several floors below a running takeoff.
+                    if (player.departure-player.pos.y>36.f ||
+                        (cap>=0 && player.pos.y+Player::Height*.5f<cap)) respawn();
+                }
+                return;
+            } else if (!room().info.liquid && !room().loops() &&
+                       (!room().outside() || player.ignoreFall) && player.pos.y<room().minimumY-3.5f) {
+                respawn();
+                return;
+            } else if (player.grounded && !player.motion && standingOn()<0 && fabsf(player.speed)<.5f) {
                 safeTime+=dt;
                 if (safeTime>=.17f) markGround();
             } else safeTime=0;
@@ -510,7 +989,14 @@ void Game::simulate(Input input,float dt) {
         if (phaseTime>=duration) {
             phaseTime=0;
             if (phase==Leaving) {
+                if (crypt.from>=0) {
+                    emergeCrypt();
+                    return;
+                }
                 const Door dest=room().doors[portal];
+                if (location==AreaCrypt && dest.id==14 && crypt.steps==3)
+                    progress.solved[AreaCrypt]|=1u<<31;
+                crypt={};
                 unsigned inherited=room().zoom();
                 location=dest.target;
                 room().previousZoom=inherited;
@@ -520,6 +1006,8 @@ void Game::simulate(Input input,float dt) {
                 camera=room().info.focus;
                 player=Player{};
                 player.pos=room().doorway(entry);
+                settleWater();
+                entryActions();
                 markGround();
                 if (!room().pan() && !room().fixed() && room().outside() &&
                     (entry || location==Tower || location==Core || location>Elders)) {
@@ -532,14 +1020,16 @@ void Game::simulate(Input input,float dt) {
                 // EnterDoor.DoLoad removes both ordinary door triles on
                 // the receiving side. Returning here leaves the hole open.
                 const auto& arrived=room().doors[entry];
+                if (arrived.passage()) {
+                    passage.closing=true;
+                    passageStep(0);
+                }
                 if (!arrived.lock && arrived.tiles()) progress.unlocked[location]|=1u<<entry;
                 ++transitions;
                 if (!known(location) && location==Village) {
-                    sun.hour=9;
                     enter(Act::Delivery);
                     return;
                 }
-                if (!known(location) && location==World) sun.hour=11;
             } else {
                 player.pose(Idle);
                 phase=Playing;

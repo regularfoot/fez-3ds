@@ -1,5 +1,5 @@
-// The cloud texture is shared across skies and projected onto the sides
-// of the level's expanded bounding box. Screen-space stencil keeps it off
+// The cloud mask is projected through the centre of the level on four
+// oriented faces. Screen-space stencil keeps it off
 // the sky, including between the leaves and behind transparent trixels.
 struct SkyShadows {
     struct Layer {
@@ -10,7 +10,7 @@ struct SkyShadows {
     Layer layers[LocationCount]{};
     C3D_Tex texture{};
     unsigned resident=0;
-    bool enabled=false;
+    bool enabled=false,directional=false;
 
     bool open() {
         FILE* file=fopen(FEZ_DATA_DIRECTORY "/shadows.bin","rb");
@@ -35,6 +35,7 @@ struct SkyShadows {
 
     bool prepare(const Game& game,bool fullBright) {
         unsigned page=layers[game.location].page;
+        directional=!fullBright;
         enabled=!fullBright && game.room().outside() && page;
         if (!enabled || page==resident) return true;
         FILE* file=fopen(FEZ_DATA_DIRECTORY "/shadows.bin","rb");
@@ -52,10 +53,13 @@ struct SkyShadows {
         if (!enabled || !sun.apply || g.fade>=1) return;
         const auto& layer=layers[g.location];
         const auto& r=g.room().info;
-        float diffuse=layer.diffuse+(sun.fog.y-layer.diffuse)*(.4f*sun.night);
-        float ambient=layer.ambient+(1-layer.ambient)*(.5f*sun.night);
-        ambient+=(sun.fog.y-ambient)*.14375f;
-        float opacity=bounded((1-ambient)*layer.opacity*(layer.foliage ? 1:diffuse));
+        float base=layer.diffuse;
+        Vec3 diffuse=mix({base,base,base},sun.fog,.4f*sun.night);
+        Vec3 ambient=light::ambient(layer.ambient,sun.fog,sun.night,layer.foliage);
+        float opacity=bounded(layer.opacity*(layer.foliage ? 1-ambient.y : diffuse.y));
+        // CloudShadowsHost fades the orthographic projection away during
+        // the first-person dolly. The ground itself remains lit.
+        if (g.sight.active) opacity*=1-g.sight.blend;
         if (opacity<.004f) return;
         bool stencil=stencilAvailable();
         if (stencil) C3D_StencilTest(true,GPU_EQUAL,WorldSurface,WorldSurface,0);
@@ -64,6 +68,17 @@ struct SkyShadows {
         C3D_DepthTest(!stencil,GPU_LESS,GPU_WRITE_COLOR);
         C3D_TexBind(0,&texture);
         v.stereo(false);
+        auto* e=C3D_GetTexEnv(0);
+        auto saved=*e;
+        if (!layer.foliage) {
+            // A8 stores the source red channel. Modulate only the
+            // directional component, independently for R, G and B.
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_TEXTURE0,GPU_CONSTANT);
+            C3D_TexEnvOpRgb(e,GPU_TEVOP_RGB_SRC_ALPHA,GPU_TEVOP_RGB_SRC_COLOR);
+            C3D_TexEnvFunc(e,C3D_RGB,GPU_MODULATE);
+            C3D_AlphaTest(false,GPU_ALWAYS,0);
+            C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ZERO,GPU_ONE_MINUS_SRC_COLOR,GPU_ZERO,GPU_ONE);
+        }
         for (unsigned side=0;side<4;++side) {
             Vec3 n=Room::unproject(side,0,0,1);
             float facing=n.x*v.nx+n.z*v.nz;
@@ -73,28 +88,45 @@ struct SkyShadows {
             float width=(side&1) ? r.depth : r.width;
             float depth=(side&1) ? r.width : r.depth;
             float low=-32.5f-((side==1 || side==2) ? width : 0);
-            float front=32.5f+(side<2 ? depth : 0);
-            float left=v.right(Room::unproject(side,low,0,front));
+            // The extra 65 units enlarge each face in its two tangent
+            // directions. There is no displacement on the normal. Moving
+            // them to the edge of a box sweeps a whole cloud over a house
+            // in a single frame when the camera rotates.
+            float plane=.5f*depth*(side<2 ? 1 : -1);
+            float left=v.right(Room::unproject(side,low,0,plane));
             float right=left+(width+65)*facing;
             float x0=fmaxf(-v.halfWidth,left),x1=fminf(v.halfWidth,right);
             if (x1<=x0) continue;
-            float drift=side*.5f-fmodf(g.clock*layer.wind*(.01f*260/360),1);
+            // The four original groups are Left, Back, Right, Front,
+            // with offsets 0, .5, 1, 1.5 in a wrapping texture.
+            float drift=(side&1 ? 0.f : .5f)-fmodf(g.clock*layer.wind*(.01f*260/360),1);
             const int count=layer.foliage ? 2 : 1;
-            texturedOpacity(alpha/count,0);
+            if (layer.foliage) texturedOpacity(alpha/count,0);
+            else {
+                Vec3 c=light::shadow(ambient,diffuse,side);
+                auto strength=rgb({c.x*alpha,c.y*alpha,c.z*alpha});
+                if (!(strength&0xffffff)) continue;
+                C3D_TexEnvColor(C3D_GetTexEnv(0),strength);
+            }
             for (int i=0;i<count;++i) {
                 float du=drift,dv=0;
                 if (layer.foliage) {
-                    du=.1f*i+(i?-1:1)*.01f*sinf(.5f*g.clock);
-                    dv=(i?-1:1)*.01f*cosf(.5f*g.clock);
+                    float t=.01f*(i ? cosf(.5f*g.clock) : sinf(.5f*g.clock));
+                    du=.1f*i+(i ? -t : t);
+                    dv=.1f*i+t;
                 }
                 C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
                 for (int k=0;k<4;++k) {
                     float x=(k&1) ? x1 : x0,y=(k&2) ? -v.halfHeight:v.halfHeight;
                     vertex(v.point(x,y,-82),du+(x-left)/(32*facing),
-                           dv+(r.height+32.5f-v.center.y-y)/32);
+                           dv+(r.height+32.5f-v.center.y-y)/32*(layer.foliage ? (width+65)/(r.height+65) : 1));
                 }
                 C3D_ImmDrawEnd();
             }
+        }
+        if (!layer.foliage) {
+            *C3D_GetTexEnv(0)=saved;
+            normalBlend();
         }
         if (stencil) C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
         C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);

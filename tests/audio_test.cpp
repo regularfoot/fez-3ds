@@ -3,13 +3,69 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cmath>
 
 using namespace fez::audio;
-static Mixer mixer;
+static Mixer mixer, small;
+
+static void checkCache(unsigned limit) {
+    assert(small.open("build/data/audio.bin",limit));
+    assert(small.fxBytes<=limit && small.fxCount<=Effects);
+    if (!limit) assert(!small.fx && small.fxCount==0);
+    if (limit>=1024*1024) assert(small.fxCount>0 && small.fxCount<mixer.fxCount);
+    unsigned count=0;
+    for (unsigned i=0;i<Effects;++i) {
+        Lane a{},b{};
+        a.sound=b.sound=i;
+        const auto& s=mixer.sample[i];
+        if (small.fxOffset[i]<small.fxBytes) {
+            assert(small.fxOffset[i]+small.sample[i+1].offset-s.offset<=small.fxBytes);
+            ++count;
+        }
+        for (a.pos=0;a.pos<s.frames;a.pos=a.decoder.end) {
+            b.pos=a.pos;
+            assert(mixer.fetch(a) && small.fetch(b));
+            assert(a.decoder.end==b.decoder.end);
+            assert(!std::memcmp(a.decoder.pcm,b.decoder.pcm,s.perBlock()*s.channels*sizeof(int16_t)));
+        }
+    }
+    assert(count==small.fxCount);
+    small.close();
+    std::printf("OK: %u cached effects with %u bytes, all %u effects match block by block\n",
+                count,limit,Effects);
+}
 int main(int argc,char** argv) {
     assert(mixer.open("build/data/audio.bin"));
-    assert(mixer.plans==fez::LocationCount*2);
+    static_assert(supportedPlans(RoomPlans) && supportedPlans(RoomPlans+2));
+    static_assert(!supportedPlans(RoomPlans+1) && !supportedPlans(RoomPlans+4));
+    assert(mixer.plans==RoomPlans+2 && mixer.bank[Film32Plan-1].header.count>0);
+    checkCache(0);
+    checkCache(1024*1024+53);
+    checkCache(2*1024*1024);
+    {
+        unsigned last=0;
+        for (int i=0;i<32;++i) {
+            mixer.play({Sound::CodeMachineInput,1,0,0,0});
+            assert(mixer.lanes[0].rate>63200 && mixer.lanes[0].rate<67900 && mixer.lanes[0].rate!=last);
+            unsigned playing=0;
+            for (unsigned k=0;k<Voices;++k)
+                playing+=mixer.lanes[k].sound==unsigned(Sound::CodeMachineInput) &&
+                         mixer.lanes[k].pos<mixer.lanes[k].end;
+            assert(playing==1);
+            last=mixer.lanes[0].rate;
+        }
+        mixer.lanes[0].end=0;
+        mixer.play({Sound::ThunderDistant2,.75f,-.5f,0,0});
+        mixer.play({Sound::ThunderRumble,1,.25f,0,0});
+        auto& far=mixer.lanes[0];
+        auto& near=mixer.lanes[1];
+        assert(far.rate>=63200 && far.rate<=67900 && far.left>far.right);
+        assert(near.rate>=64400 && near.rate<=66700 && near.left<near.right);
+        mixer.play({Sound::Thunder4,1,.25f,0,0});
+        assert(near.sound==unsigned(Sound::Thunder4) && far.end>0);
+        far.end=near.end=0;
+    }
     auto score=[](unsigned room,bool first=false) -> const ScoreHeader& {
         return mixer.bank[2*room+first].header;
     };
@@ -42,10 +98,12 @@ int main(int argc,char** argv) {
             }
         }
         if (Sound(i)==Sound::MapAmbience || Sound(i)==Sound::CubeAmbience ||
+            Sound(i)==Sound::GomezPush ||
             (Sound(i)>=Sound::HatGrab && Sound(i)<=Sound::IdleFaceFront) ||
             (Sound(i)>=Sound::TeeterBegin && Sound(i)<=Sound::TeeterMouthClose)) {
             // These GOG XNBs contain the same 5513-sample, 44.1 kHz bed
-            // of dither with peak 7. Check the quiet source stayed quiet.
+            // of dither with peak 7. GomezPush is identical to HatGrab.
+            // PushPickup carries the actual crate sound and is checked below.
             assert(sample.frames>=3000 && sample.frames<=3001 && peak<=8);
         } else {
             if (peak<64) std::fprintf(stderr,"quiet %u = %u\n",i,peak);

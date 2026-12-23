@@ -5,6 +5,7 @@ import struct
 import sys
 import zlib
 import film_cues
+from save_record import record as read_slot
 
 
 def movement(path,stops,record):
@@ -119,9 +120,9 @@ def reboot(parked,continued):
         assert "stable" in events and "save-error" not in events
         last=max(int(k[5:]) for k in events if k.startswith("save-"))
         raw=(root/"fez-replay"/("slot1.a" if last&1 else "slot1.b")).read_bytes()
-        assert len(raw)==2400 and struct.unpack_from("<4sII",raw)==(b"F3S2",last,0)
-        assert zlib.crc32(raw[:-4])==struct.unpack_from("<I",raw,len(raw)-4)[0]
-        flags,level,_,side,_,x,y,z=struct.unpack_from("<5I3f",raw,len(raw)-56)
+        serial,slot,fields=read_slot(raw)
+        assert serial==last and slot==0
+        flags,level,_,side,_,x,y,z=fields[:8]
         assert flags&32 and level==3 and side==2
         assert abs(x-36.502)<.005 and y==26 and z==38.5
         return events[f'stop-{labels.index("behind")+1:03}'],last,raw

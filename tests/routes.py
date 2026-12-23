@@ -10,6 +10,33 @@ def section(route,first=None,last=None):
     return route[a:b]
 
 
+def chapter(path):
+    # The second ascent must work with exactly the same controls. Verify
+    # the different reward and prompt without forking all prologue inputs.
+    for row in path.read_text().splitlines():
+        if row!="repeat-intro":
+            yield row
+            continue
+        intro=(path.parent.parent/"prologue.txt").read_text().splitlines()
+        yield "pad 1 A"
+        checks={"mark hat-4":"plus descending","mark flash":"plus contact","mark prompt":"plus view"}
+        first=True
+        for step in section(intro,"screen 29","at world 0 22"):
+            if step.startswith(("mark ","read ")):
+                command,label=step.split(" ",1)
+                if label.startswith("hat-"):
+                    label="glasses-"+label[4:]
+                yield command+" plus-"+label
+            else:
+                yield step
+            # The next flight starts at the in-game reboot.
+            if first:
+                yield "plus begin"
+                first=False
+            if step in checks:
+                yield checks[step]
+
+
 def main(out):
     def read(scene):
         return Path(__file__).with_name(scene+".txt").read_text().splitlines()
@@ -39,8 +66,29 @@ def main(out):
         "at world 0 22","falls 0"])
     initial=section(islands,last="mark nature-right")
     finish=read("four")
-    save("four",read("prologue")+["pad 40","door world"]+
-         section(initial,"at world 0 22")+finish)
+    four=read("prologue")+["pad 40","door world"]+section(initial,"at world 0 22")+finish
+    save("four",four)
+    # The short four-cube tape stays comparable to the previous preview.
+    # In the complete route, talk to the teacher twice before taking the bit.
+    atlas=four.copy()
+    desk=atlas.index("walk 7.5",atlas.index("mark school"))+1
+    atlas[desk:desk]=[
+        "pad 1 B","pad 5","conversation approach","mark teacher-approach",
+        "pad 70","conversation speak","mark teacher-talk","idle","pad 1",
+        "pad 1 B","pad 42","conversation speak","mark teacher-repeat","idle","walk 7.5"]
+    for path in sorted(Path(__file__).with_name("atlas").glob("[0-9][0-9]-*.txt")):
+        atlas.extend(chapter(path))
+    markers=[line for line in atlas if line.startswith("mark ")]
+    assert len(set(markers))==len(markers), "duplicate capture name in atlas"
+    save("atlas",atlas)
+    # Enter the same room and deliberately overshoot the safe jump.
+    # This branch must trigger exactly one full capture and then recover.
+    save("holes",section(atlas,last="door nuzu_abandoned_b")+[
+        "pad 1","hole -1","mark hole-first","pad 60","mark hole-fill",
+        "pad 72","mark hole-before","press 256:27 32:24 33:6","check i0",
+        "pad 23","hole 1","mark hole-caught","pad 31","hole 1","mark hole-pull",
+        "pad 40","hole 1","mark hole-disappear","falls 0",
+        "pad 33","hole -1","mark hole-return","falls 1","check d0"])
     save("three",initial+section(finish,last="mark third-cube")+read("three"))
 
     # Two secret cubes replace the trip through Nature, Arch and Two Walls.

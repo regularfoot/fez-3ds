@@ -1,0 +1,241 @@
+press 129:10 32:48 0:60 32:264 0:60 32:144 0:60 256:27 32:10 256:27 16:14 128:18 129:10 0:60 32:44 16:40
+check d0
+door clock
+falls 0
+mark clock-hall
+press 16:13 17:38 64:22 17:20 32:9 16:12 64:22 0:29
+check p 31.5 16.98 24.5 2 .41
+falls 0
+mark first-watcher
+pad 65
+mark first-raise
+falls 0
+press 33:20 64:22
+mark second-watcher
+falls 0
+press 512:27 0:80
+mark watcher-retreat
+falls 0
+pad 100
+mark third-watcher
+falls 0
+press 16:10 33:20 32:10
+mark clock-watcher
+falls 0
+press 1:15 0:60 32:42
+check d1
+falls 0
+pad 90
+mark first-library-door
+press 256:27 16:34 256:27 16:10 17:38 64:16 16:24 17:20 32:9
+check y 0 27 0 -1 1
+mark clock-27
+falls 0
+press 16:10 17:20 0:60 33:20 0:34
+check y 0 31 0 -1 1
+mark clock-31
+falls 0
+press 256:27 80:150
+check p 49 31 28 0 .45
+falls 0
+mark first-clock-switch
+pad 63
+walk 47.8
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+falls 0
+mark clock-driven
+press 32:24 33:38 256:27 64:22 256:27 32:34 16:48 17:20 64:13
+check c 41.5 34 30.5 2 1.6
+mark first-clock-vines
+pad 98 u
+falls 0
+check c 41.5 38 30.5 2 1.6
+mark second-clock-vines
+pad 150 u
+falls 0
+mark winding-down
+pad 98 u
+mark clock-upturn
+pad 144 u
+falls 0
+pad 1 A
+pad 32 A
+idle
+falls 0
+mark clock-up
+press 512:27 33:20 64:43 65:25 64:14
+check c 41 47 40.5 0 1.15
+mark first-handhold
+falls 0
+pad 6 u
+pad 60
+pad 24 A
+pad 40 u
+falls 0
+pad 220
+mark clock-rock-turn
+pad 24 A
+pad 47 u
+falls 0
+mark core-grab
+press 64:43 16:24 33:20 256:27 32:15 80:17 256:27 16:48 17:20 64:12 256:27 64:16 512:27 64:2
+check c 36.5 54 35.5 3 1.8
+mark last-vines
+falls 0
+press 128:18 256:27 64:22 256:27 65:25 256:27 128:18 256:27 64:14
+check c 35.5 56 36.5 3 1.12
+mark last-spiral-vine
+press 33:20 32:7
+press 64:16
+check y 0 58 0 -1 1
+falls 0
+mark clock-roof
+pad 253
+press 256:27 32:20 1:15 64:22 16:30 32:20 1:15 64:22 80:17 16:11
+check p 27.5 58 21.5 0 .45
+falls 0
+hand 0 closed
+mark hand-red-wait
+hand 0 wait
+pad 33
+hand 0 open
+appearance 1 stars
+mark hand-red-stars
+pad 57
+appearance 1 colour
+mark hand-red-colour
+pad 34
+appearance 1 reveal
+mark hand-red-light
+pad 18
+press 1:15 0:268
+check i1
+mark hand-red-taken
+idle
+falls 0
+bag 188 1 25 8
+pad 134
+mark hand-red-done
+press 80:19 17:8 0:40
+check p 31.5 58 49.5 0 .45
+falls 0
+hand 1 closed
+mark hand-blue-wait
+suspend 8
+pad 32
+hand 1 open
+appearance 2 stars
+mark hand-blue-stars
+pad 64
+appearance 2 colour
+mark hand-blue-colour
+pad 28
+appearance 2 reveal
+mark hand-blue-light
+pad 20
+appearance 2 loose
+press 33:20 0:264
+check i2
+mark hand-blue-taken
+idle
+falls 0
+bag 188 1 26 8
+pad 155
+mark hand-blue-done
+press 256:27 16:10 512:27 16:10 32:10 16:10 128:18 17:20 64:38 256:27 33:20 0:60 16:24 512:27 16:24 1:15 128:18 32:15 256:27 512:27 32:10
+check p 51.5 58 25.5 0 .45
+falls 0
+hand 2 closed
+mark hand-green-wait
+suspend 225
+pad 32
+hand 2 open
+appearance 3 stars
+mark hand-green-stars
+pad 64
+appearance 3 colour
+mark hand-green-colour
+pad 28
+appearance 3 reveal
+mark hand-green-light
+pad 20
+appearance 3 loose
+press 1:15 0:269
+check i3
+mark hand-green-taken
+idle
+falls 0
+bag 188 1 27 8
+pad 155
+mark hand-green-done
+press 32:10 16:24 1:15 64:22 32:15 256:27 512:27 32:12
+check p 55.5 58 45.5 0 .45
+falls 0
+hand 3 closed
+mark hand-white-wait
+suspend 2160
+pad 32
+hand 3 open
+appearance 4 stars
+mark hand-white-stars
+pad 64
+appearance 4 colour
+mark hand-white-colour
+pad 28
+appearance 4 reveal
+mark hand-white-light
+pad 20
+appearance 4 loose
+press 1:15 0:269
+check i4
+mark hand-white-taken
+idle
+falls 0
+bag 188 1 28 8
+pad 155
+mark hand-white-done
+press 32:20 1:15 64:22 16:30 32:20 1:15 0:60 32:140 64:22 33:20 0:60 32:24 1:33 64:16 256:27 512:27 16:15 256:27 16:10 512:27 16:10 32:24 1:15 0:43
+check p 21.7 58 14.5 0 .45
+falls 0
+mark last-clock-switch
+walk 21.7
+press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
+mark clock-lifts
+falls 0
+pad 214
+mark clock-lifts-up
+press 512:27 32:24 16:48 1:15 0:29
+check y 0 59.9 0 -1 1
+mark first-timed-step
+falls 0
+press 16:10 17:20 0:28
+check y 0 62 0 -1 1
+mark timed-step-62
+falls 0
+face 0
+pad 10 r
+pad 20 Ar
+pad 18 r
+pad 13
+mark timed-step-64
+falls 0
+face 3
+pad 10 r
+pad 20 Ar
+pad 18 r
+pad 13
+mark timed-step-66
+falls 0
+face 0
+pad 10 r
+pad 20 Ar
+pad 18 r
+pad 13
+mark clock-ledges
+falls 0
+press 16:24 17:20 0:60 1:15 0:264
+idle
+check i0
+falls 0
+bag 196 1 28 8
+mark clock-gold

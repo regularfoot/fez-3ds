@@ -1,0 +1,167 @@
+walk 30.5
+reach
+jump
+at world 0 26
+walk 36.5
+door parlor
+mark return-parlor
+walk -6
+mark return-fireplace
+pad 1 u
+pad 16
+mark return-tunnel
+idle
+mark return-hidden-room
+at parlor 3 1
+walk 8.5
+idle
+mark return-chest-2
+pad 1 X
+pad 34
+mark return-chest-prep
+pad 100
+mark return-chest-opening
+pad 176
+mark return-chest-key
+pad 1 A
+idle
+mark return-chest-finished
+bag 154 1 13 5
+
+walk 6
+pad 1 u
+pad 22
+mark return-tunnel-back
+idle
+at parlor 1 1
+mark return-fireplace-back
+walk -5.5
+pad 32 R
+depth -5.526
+pad 1
+pad 32 R
+pad 32 L
+pad 32 R
+pad 32 L
+pad 1
+pad 32 L
+pad 1
+pad 32 L
+pad 32 R
+mark return-secret
+pad 144
+depth 21.5
+jump
+bag 154 1 14 5
+pad 32 Y
+pad 30 L
+mark return-anti
+pad 1 B
+idle
+walk -9
+door world
+at world 0 26
+falls 0
+press 512:27 32:48 256:27 17:38 256:27 16:15 33:20 512:27 32:30 17:20 512:27 256:27 64:22 0:34 16:66 32:41
+check d8
+door geezer_house
+pad 74
+mark geezer-home
+falls 0
+check d0
+door world
+falls 0
+press 32:144 128:18 129:10 32:15
+check d7
+door boiler
+falls 0
+walk -12
+
+pad 1 u
+pad 32 R
+pad 1 l
+pad 1 A
+pad 1 r
+pad 32 L
+pad 1 d
+pad 32 R
+idle
+mark return-boiler-secret
+pad 144
+jump
+idle
+bag 154 1 15 5
+falls 0
+mark boiler-prize
+face 1
+walk -14.5
+door world
+press 32:19 129:10 128:18 16:29 128:18 32:5 129:10 128:18 16:15 256:27 16:48 256:27 16:34 128:126 256:27 128:18 32:15 256:27 64:22 0:34 16:24 32:29
+check d9
+door tower
+falls 0
+face 2
+walk -26.5
+pad 90 u
+face 3
+reach 19.5
+jump 21
+at tower 3 36
+walk 27
+face 1
+jump -25
+at tower 1 38
+walk -24.21
+jump -21
+at tower 1 40
+walk -20.21
+jump -17
+face 2
+walk -27.18
+jump -24
+walk -23.18
+jump -20
+at tower 2 46
+face 3
+walk 17.85
+jump 21
+walk 21.85
+jump 25
+at tower 3 50
+face 0
+walk 20.85
+jump 24
+walk 24.85
+jump 28
+at tower 0 54
+mark repeat-outskirts
+pad 15 r
+jump 33
+ride
+pad 60
+jump
+pad 205
+pad 14 r
+jump 37
+jump
+face 3
+jump 10
+jump
+face 0
+jump 10
+jump
+face 3
+pad 95
+pad 16 l
+jump 27.5
+at tower 3 63
+face 0
+walk 24
+jump
+idle
+pad 90
+at tower 0 64
+door core
+pad 30
+mark plus-core-return
+falls 0

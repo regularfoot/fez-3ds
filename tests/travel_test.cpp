@@ -1,6 +1,8 @@
 // Feed ordinary button presses into the same tick loop as the 3DS build.
 // No position setters, teleport commands or inventory edits in this format.
 #include "room.hpp"
+#include "input_tape.hpp"
+#include "explore.hpp"
 #include "dot.hpp"
 #include "starfield.hpp"
 #include <cassert>
@@ -15,9 +17,8 @@
 #include <unistd.h>
 using namespace fez;
 namespace {
-enum Pad : uint16_t { A=1,B=2,Select=4,Start=8,Right=16,Left=32,Up=64,Down=128,
-                      R=256,L=512,X=1024,Y=2048 };
-struct Step { uint16_t held, capture; };
+using namespace testpad;
+using Step=probe::InputTape::Step;
 std::vector<Step> path;
 Game g;
 const char* dataRoot=nullptr;
@@ -40,11 +41,13 @@ unsigned dotFrames=0;
 
 void print(const char* label) {
     std::printf("%d %zu %s %s.%u u=%.3f xyz=(%.3f,%.3f,%.3f) v=%g %s c%d h%d f%u door%d "
-                "bits%u keys%u anti%u maps%u page%d action%u act%u screen%u bg%d falls%u\n",
+                "bits%u keys%u anti%u maps%u page%d action%u act%u screen%u bg%d "
+                "hearts%u artifacts%u gold%u owls%u flags%u falls%u\n",
                 line,path.size(),label,sceneFiles[g.location],g.room().side,g.room().across(p.pos),
                 p.pos.x,p.pos.y,p.pos.z,p.vertical,p.grounded ? "floor" : "air",p.climbing,p.hanging,p.clip,
                 p.door(g.room()),g.inventory.bits,g.inventory.keys,g.inventory.anti,g.inventory.maps,
-                g.page,unsigned(g.effect),unsigned(g.act),unsigned(g.flow.screen),p.background,g.falls);
+                g.page,unsigned(g.effect),unsigned(g.act),unsigned(g.flow.screen),p.background,g.inventory.hearts,
+                g.inventory.artifacts,g.completedNodes(),g.owlCount(),g.history.global,g.falls);
     std::fflush(stdout);
 }
 
@@ -72,7 +75,10 @@ void loadSceneData(Game& game) {
 // the original safe position must be exact. Settling must keep both
 // the projected floor and the collision layer.
 Vec3 checkLanding(Game& replay,const Save& save) {
+    replay.replayEpoch=g.replayEpoch;
     save.restore(replay);
+    expect(replay.holes.enabled==(bool(save.flags&Save::HolesActive) || replay.mandatoryHoles()),
+           "changed black holes on load");
     expect(save.location==replay.location && save.bits==replay.inventory.bits &&
            save.keys==replay.inventory.keys && save.anti==replay.inventory.anti &&
            !std::memcmp(&save.progress,&replay.progress,sizeof(Progress)),"restored progression");
@@ -109,6 +115,14 @@ struct PauseTest {
     }
 } pauses;
 
+unsigned tourPages(const Game& game) {
+    unsigned count=0;
+    for (unsigned i=0;i<game.story.count;++i)
+        if (game.story.pages[i].group==DotIntro) ++count;
+    expect(count==32 || count==33,"unsupported Dot intro page count");
+    return count; // The supplied English and Russian fonts wrap differently.
+}
+
 // Cold boots use a separate slot journal. Run the same autosave policy as
 // main.cpp, then load each new record on another copy of the scene data.
 struct AutoSaves {
@@ -123,6 +137,7 @@ struct AutoSaves {
         // Read the real journal, then keep any subsequent writes on the
         // private instance so they cannot affect the recorded route.
         auto& copy=replay;
+        copy.replayEpoch=g.replayEpoch;
         copy.flow=Flow{};
         copy.flow.boot(folder);
         expect(copy.flow.store.sequence[0]==serial,"tour journal sequence");
@@ -141,13 +156,20 @@ struct AutoSaves {
             auto act=copy.act;
             expect(!copy.canRotate() && !copy.turns,"turn during restored tour");
             Input in{};
-            in.back=(i%(3+serial*2))==0;
+            in.back=(i%(3+(serial%11)*2))==0;
             in.turn=i%48==10 ? 1 : 0;
             copy.tick(in);
             if (copy.act==Act::DotPan && act!=Act::DotPan) ++pans;
         }
-        expect(copy.dotDone && pages==33 && pans==3,"restored dialogue skipped a page or pan");
-        for (int i=0;i<120;++i) copy.tick({});
+        expect(copy.dotDone && pages==tourPages(copy) && pans==3,"restored dialogue skipped a page or pan");
+        // A return visit can be the first sighting of a black hole.
+        // Let Dot finish before attempting to open the door.
+        for (int i=0;i<480 && (i<120 || copy.speech());++i) {
+            Input next{};
+            next.back=copy.speech() && i%18==0;
+            copy.tick(next);
+        }
+        expect(!copy.speech(),"still explaining the restored room");
         expect(copy.canRotate() && !copy.turns && !copy.falls,"restored dialogue left controls locked");
         Input turn{};
         turn.turn=1;
@@ -202,11 +224,15 @@ struct AutoSaves {
 
     void finish() {
         if (restoredTours) {
-            expect(restoredTours==4,"missing first-tour save");
-            std::printf("OK: %u boots during Dot intro, 33 pages, three pans and controls restored each time\n",
-                        restoredTours);
+            unsigned tours=(g.history.global&WorldHistory::Stereo) ? 3 :
+                           (g.history.global&WorldHistory::Plus) ? 2 : 1;
+            expect(restoredTours==4*tours,"missing first-tour save");
+            std::printf("OK: %u boots during Dot intro, %u pages, three pans and controls restored each time\n",
+                        restoredTours,tourPages(g));
         }
-        expect(serial>=2 && replay.location==g.location && replay.inventory.bits==g.inventory.bits &&
+        const auto resumeAt=g.flow.finalCredits && g.flow.screen==Screen::Credits ?
+                            unsigned(House3D) : g.location;
+        expect(serial>=2 && replay.location==resumeAt && replay.inventory.bits==g.inventory.bits &&
                replay.inventory.maps==g.inventory.maps && replay.doorCubes()==g.doorCubes(),
                "continue after final autosave");
         std::printf("OK: %u automatic disk saves reloaded, ended in %s with %u cubes\n",
@@ -230,6 +256,7 @@ void checkpoint() {
     Store store{};
     store.load(directory);
     expect(store.write(0,data),"checkpoint rejected");
+    copy.replayEpoch=g.replayEpoch;
     copy.flow=Flow{};
     copy.flow.boot(directory);
     expect(copy.flow.available() && copy.flow.store.sequence[0]==1,"checkpoint not read back");
@@ -257,7 +284,14 @@ void checkpoint() {
     if (g.location==Core || g.location==TwoWalls) {
         // Resume at the loose cube's pedestal and at both gate states.
         // Release Up first so the post-load door lock clears.
-        for (int i=0;i<120;++i) copy.tick({});
+        // A return visit can be the first sighting of a black hole.
+        // Let Dot finish before attempting to open the door.
+        for (int i=0;i<480 && (i<120 || copy.speech());++i) {
+            Input next{};
+            next.back=copy.speech() && i%18==0;
+            copy.tick(next);
+        }
+        expect(!copy.speech(),"still explaining the restored room");
         Input up{};
         up.climb=1;
         copy.tick(up);
@@ -272,6 +306,7 @@ void checkpoint() {
 
 void capture(const std::string& name) {
     expect(!path.empty() && !path.back().capture,"duplicate capture frame");
+    expect(std::find(marks.begin(),marks.end(),name)==marks.end(),"duplicate capture "+name);
     marks.push_back(name);
     path.back().capture=uint16_t(marks.size());
     print(name.c_str());
@@ -328,23 +363,20 @@ void tick(unsigned held=0) {
     float time=g.effectTime;
     unsigned item=g.acquired, turns=g.turns;
     auto inventory=g.inventory;
-    unsigned down=held&~(path.empty()?0:path.back().held);
-    Input in{};
-    in.move=(held&Right) ? 1 : (held&Left) ? -1 : 0;
-    in.climb=(held&Up) ? 1 : (held&Down) ? -1 : 0;
-    in.jump=down&A;
-    in.jumpHeld=held&A;
-    in.back=down&B;
-    in.interact=down&X;
-    in.inventory=down&Y;
-    in.map=down&Select;
-    in.start=down&Start;
-    in.drop=in.jump && (held&Down);
-    in.turn=(down&R) ? 1 : (down&L) ? -1 : 0;
-    in.code=(down&A) ? 64 : (down&R) ? 32 : (down&L) ? 16 : (down&Right) ? 8 :
-            (down&Left) ? 4 : (down&Down) ? 2 : (down&Up) ? 1 : 0;
-    path.push_back({uint16_t(held),0});
+    Step sample{uint16_t(held),0};
+    g.replayEpoch+=sample.slept();
+    held=sample.buttons();
+    unsigned previous=path.empty()?0:path.back().buttons();
+    unsigned down=held&~previous;
+    auto in=decode(held,previous);
+    path.push_back(sample);
+    unsigned previousLevel=g.location;
+    int previousCapture=g.holes.captive;
     g.tick(in);
+    if (trace && g.holes.enabled && (g.location!=previousLevel || g.holes.captive!=previousCapture))
+        std::printf("Holes %s %zu %d, hit %d at %.3f %.3f %.3f, view %u\n",
+                    sceneFiles[g.location],path.size(),line,g.holes.captive,p.pos.x,p.pos.y,p.pos.z,
+                    g.room().side);
     if (g.location==Elders) temple.update();
     if (fromBoot) autosaves.update();
     if (checkLandings) pauses.update();
@@ -429,7 +461,7 @@ void tick(unsigned held=0) {
         }
     }
     expect(std::isfinite(p.pos.x+p.pos.y+p.pos.z) && p.frameIndex<g.room().count(p.clip),"pose");
-    expect(path.size()<=90000,"route too long");
+    expect(path.size()<=1800000,"route too long");
     if (trace && g.event!=lastEvent) print("reward");
     lastEvent=g.event;
 }
@@ -461,7 +493,7 @@ void pacedDot(int interval) {
         }
         tick(press ? B : 0);
     }
-    expect(g.dotDone && !g.speech() && g.act==Act::Free && pages==33 && panCount==3,
+    expect(g.dotDone && !g.speech() && g.act==Act::Free && pages==tourPages(g) && panCount==3,
            "incomplete Dot tour");
     expect(biggestDotStep<4 && biggestPanStep<1,"Dot jumped during fast advance");
     std::printf("OK: B interval %d, %u pages, %u presses between lines, %u pans, max %.3f px/tick\n",
@@ -469,9 +501,14 @@ void pacedDot(int interval) {
 }
 
 void settle() {
-    for (int k=0;k<3000;++k) {
+    // The flyover duration is derived from the size of the room. In the
+    // pyramid it exceeds the normal 3000-tick timeout on its own.
+    int limit=3000;
+    for (int k=0;k<limit;++k) {
         if (g.act==Act::DotSpiral && g.room().hiddenDot()) {
-            expect(!g.canRotate() && !g.speech() && g.tour.duration>0,"scripted flyover");
+            expect(!g.canRotate() && !g.speech() && g.tour.duration>0 &&
+                   g.tour.duration<180,"scripted flyover");
+            limit=3000+int(std::ceil(g.tour.duration/Tick));
             float t=g.actTime/g.tour.duration;
             if (t>=.4f && t<.4f+Tick/g.tour.duration)
                 capture(std::string(sceneFiles[g.location])+"-flyover");
@@ -503,6 +540,8 @@ void approach(float x,bool jump,bool grip) {
     if (grip) wait(28,Up);
     settle();
 }
+
+#include "final_route.hpp"
 
 void run(const std::string& raw) {
     auto command=raw.substr(0,raw.find('#'));
@@ -565,7 +604,7 @@ void run(const std::string& raw) {
                 for (int i=0;i<390 && g.tour.nextPage>=0;++i) {
                     tick();
                     if (!captured && g.act==Act::DotPan && g.actTime>=g.tour.duration*.5f) {
-                        capture("dot-flight-"+std::to_string(n));
+                        capture(prefix+"-flight-"+std::to_string(n));
                         captured=true;
                     }
                 }
@@ -584,6 +623,7 @@ void run(const std::string& raw) {
             switch(key) {
                 case 'A':mask|=A;break; case 'B':mask|=B;break; case 'X':mask|=X;break;
                 case 'P':mask|=Start;break;
+                case 'V':mask|=View;break;
                 case 'Y':mask|=Y;break; case 'S':mask|=Select;break; case 'R':mask|=R;break;
                 case 'L':mask|=L;break; case 'u':mask|=Up;break; case 'd':mask|=Down;break;
                 case 'l':mask|=Left;break; case 'r':mask|=Right;break;
@@ -602,31 +642,394 @@ void run(const std::string& raw) {
                        "movement changed layer or depth behind house");
             }
         } else wait(count,mask);
+    } else if (op=="press") {
+        unsigned mask,ticks;
+        char colon;
+        while (input>>mask) {
+            expect(!(mask&~(4095u|View)) && (input>>colon>>ticks) && colon==':' && ticks && ticks<=3600,command);
+            expect((mask&(Left|Right))!=(Left|Right) && (mask&(Up|Down))!=(Up|Down),command);
+            wait(int(ticks),mask);
+        }
+        expect(input.eof(),command);
+    } else if (op=="seek" || op=="check") {
+        std::string label;
+        expect(bool(input>>label),command);
+        Target target{label[0],0};
+        auto& r=g.room();
+        char kind=target.kind;
+        if (kind=='n') {
+            expect(g.owlIndex()>=0 && g.owls[0].sprite>=0 && label=="night-owl",command);
+            target.index=g.owls[0].sprite;
+        } else if (target.handling()) {
+            expect(label.size()>1,command);
+            target.index=unsigned(stoul(label.substr(1)));
+            expect(target.index<r.bodyCount,command);
+            if (kind=='g') expect((input>>target.point.x>>target.point.z) && target.point.z>=0 &&
+                                   target.point.z<4 && g.location==AreaZuZuish,command);
+            if (kind=='t') expect(bool(input>>target.point.x>>target.point.y>>target.point.z
+                                        >>target.requiredSide>>target.tolerance),command);
+        } else if (kind=='z' || kind=='p' || kind=='y' || kind=='c' || kind=='s') {
+            if (kind=='s') target.point={25,167.5f,25};
+            else expect(bool(input>>target.point.x>>target.point.y>>target.point.z
+                                   >>target.requiredSide>>target.tolerance),command);
+        } else {
+            expect(label.size()>1,command);
+            target.index=unsigned(stoul(label.substr(1)));
+            expect((kind=='d' && target.index<r.info.portals) ||
+                   (kind=='i' && target.index<r.info.items) ||
+                   (kind=='r' && target.index<r.bodyCount) ||
+                   (kind=='k' && r.passages.data && target.index<Room::CryptCount) ||
+                   (kind=='v' && target.index<r.info.secrets),command);
+        }
+        target.initialize(g);
+        unsigned level=g.location,falls=g.falls;
+        if (op=="seek" && !target.done(g)) {
+            unsigned budget=2500,precision=0;
+            input>>budget>>precision;
+            Search search(g,target,budget,path.empty()?0:path.back().buttons(),precision);
+            search.avoidPickups=kind!='i' && getenv("FEZ_BARE");
+            Buttons tape;
+            if (!search.solve(tape)) {
+                std::fprintf(stderr,"unreached %s after %u expansions, score %.2f (%.2f %.2f %.2f)\n",
+                             command.c_str(),search.expanded,search.best,
+                             search.nearest.x,search.nearest.y,search.nearest.z);
+                tape=std::move(search.closest);
+            }
+            std::printf("found %d press",line);
+            for (unsigned i=0;i<tape.size();) {
+                unsigned j=i+1;
+                while (j<tape.size() && tape[j]==tape[i]) ++j;
+                std::printf(" %u:%u",tape[i],j-i);
+                i=j;
+            }
+            std::puts("");
+            for (auto mask:tape) tick(mask);
+        }
+        expect(g.location==level && g.falls==falls && target.done(g),command);
+    } else if (op=="appearance") {
+        unsigned index;
+        std::string stage;
+        expect((input>>index>>stage) && index<g.room().info.items,command);
+        const auto& x=g.puzzle.exhibits[index];
+        bool available=g.available(index);
+        if (stage=="stars") expect(!available && x.active() && x.age>0 && x.age<1,command);
+        else if (stage=="colour") expect(!available && x.active() && x.age>1 && x.age<=2,command);
+        else if (stage=="reveal") expect(!available && x.incoming() && x.age>2 && x.age<2.25f,command);
+        else if (stage=="flash") expect(available && x.active() && g.puzzle.flash>0,command);
+        else if (stage=="loose") expect(available && !x.active() && g.puzzle.flash==0,command);
+        else expect(false,command);
+    } else if (op=="water") {
+        float height;
+        expect((input>>height) && g.room().info.liquid!=Dry &&
+               fabsf(g.room().water-height)<.01f,command);
+    } else if (op=="bell") {
+        expect(g.location==BellTower,command);
+        for (auto hits:g.puzzle.bellHits) {
+            unsigned count=0;
+            expect((input>>count) && hits==count,command);
+        }
+        expect(!g.puzzle.stacked && !g.puzzle.strikeIn,command);
+    } else if (op=="holding") {
+        int id=-1;
+        expect((input>>id) && g.machines.hand.index==id &&
+               (id<0 ? !p.carrying : p.carrying && g.machines.hand.phase==Handling::Holding),command);
+    } else if (op=="view") {
+        std::string label;
+        input>>label;
+        const auto& s=g.sight;
+        bool looking=s.active && !s.returning && s.blend==1;
+        if (label=="info") {
+            std::printf("sight %.3f %.3f %.3f flags=%u room=%u can=%d turn=%d closing=%g carry=%u tour=%u end=%u\n",
+                        s.blend,s.yaw,s.pitch,g.history.global,g.room().info.flags,g.canRotate(),g.turning(),
+                        g.nav.closing,p.carrying,g.tour.visible,unsigned(g.ending.stage));
+            return;
+        }
+        if (label=="off") expect(!s.active && !s.blend && g.flow.screen==Screen::Play,command);
+        else if (label=="enter") expect(s.active && !s.returning && s.blend>0 && s.blend<1,command);
+        else if (label=="inside") expect(looking && !g.canRotate() && !s.pitch && !s.yaw,command);
+        else if (label=="up") expect(looking && s.pitch<-.6f && s.yaw<-.2f,command);
+        else if (label=="down") expect(looking && s.pitch>.6f,command);
+        else if (label=="exit") expect(s.returning && s.blend>0 && s.blend<1,command);
+        else expect(false,command);
+    } else if (op=="plus") {
+        std::string label;
+        input>>label;
+        if (label=="menu")
+            expect(g.flow.screen==Screen::Main && g.flow.choice==2 && g.flow.plus() &&
+                   !g.flow.enabled(0),command);
+        else if (label=="begin")
+            expect(g.flow.screen==Screen::Flight && g.glasses() && !g.fez &&
+                   g.location==House && !g.flow.plus(),command);
+        else if (label=="descending")
+            expect(g.act==Act::HatFall && g.glassesOpacity()==1 && g.player.clip==Idle &&
+                   g.hat().y>p.pos.y+2 && !g.fez,command);
+        else if (label=="contact")
+            expect(g.act==Act::Burst && g.glassesOpacity()==1 && g.player.clip==Idle &&
+                   std::fabs(g.hat().y-p.pos.y-.796875f)<.001f && g.fez,command);
+        else if (label=="stereo")
+            expect(g.act==Act::FirstTurn && !g.glassesOpacity() &&
+                   (g.history.global&WorldHistory::Stereo) &&
+                   g.tutorial.scroll==Label::STEREO_INSTRUCTIONS,command);
+        else if (label=="view")
+            expect(g.act==Act::FirstTurn && !g.glassesOpacity() &&
+                   (g.history.global&WorldHistory::FirstPerson) &&
+                   g.tutorial.scroll==Label::FPVIEW_INSTRUCTIONS,command);
+        else expect(false,command);
+    } else if (op=="finish") {
+        unsigned count;
+        expect(bool(input>>count),command);
+        playEnding(count);
+    } else if (op=="align") {
+        // Time a normal jump from the summit. The central cube moves even
+        // while Gomez is standing still, so the input depends on its face.
+        const auto& e=g.ending;
+        expect(e.stage==Finale::Summit && e.body>=0 && p.grounded && p.pos.y>=161 &&
+               std::fabs(g.room().across(p.pos)-g.room().across({25,0,25}))<1,command);
+        const auto& m=g.machines.poses[e.body];
+        auto aligned=[&] {
+            auto goal=float(M_PI/2)*g.room().side+.45f;
+            return std::fabs(std::remainder(m.angle.y-goal,float(2*M_PI)))<.005f;
+        };
+        for (int j=0;j<1000 && !aligned();++j) tick();
+        expect(aligned() && g.ending.stage==Finale::Summit && p.grounded,command);
+    } else if (op=="rings") {
+        std::string mode;
+        input>>mode;
+        bool open=mode=="open";
+        const auto& e=g.ending;
+        expect(g.location==AreaStargate && e.stage==Finale::Rings && !g.open(0) && !g.open(1),
+               "early exit from the rotating rings");
+        float time=0;
+        expect(bool(input>>time) && time>=e.time && time<=36.75f,command);
+        for (int j=0;j<2200 && e.stage==Finale::Rings && e.time<time;++j) tick();
+        expect((open ? e.white>.99f : std::fabs(e.time-time)<Tick+.0001f) &&
+               g.open(0)==open && g.open(1)==open &&
+               (open ? e.stage==Finale::Portal : e.stage==Finale::Rings),command);
+        if (!open) {
+            if (mode=="still") expect(e.angle==0,command);
+            else if (mode=="turn") expect(e.angle!=0,command);
+            else expect(mode=="flare" && e.rays>0,command);
+        }
+    } else if (op=="plate") {
+        unsigned i;
+        std::string state;
+        const auto& r=g.room();
+        expect((input>>i>>state) && i<r.bodyCount && r.bodies[i].actor==WeightSwitch,command);
+        const auto& m=g.machines.poses[i];
+        expect(m.slot>=0 && m.slot<16,command);
+        bool saved=(g.history.switches[g.location]&(1u<<m.slot))!=0;
+        if (state=="raised") expect(!saved && m.stage==0 && !m.amount,command);
+        else if (state=="half") expect(!saved && m.stage==2 && m.amount==.1875f,command);
+        else expect(state=="pressed" && saved && m.stage==4 && m.amount==.8125f,command);
+    } else if (op=="wall") {
+        unsigned i;
+        std::string state;
+        const auto& r=g.room();
+        expect((input>>i>>state) && i<r.info.portals && !r.doors[i].lock &&
+               !r.doors[i].passage() && (state=="open" || state=="closed") &&
+               g.open(i)==(state=="open"),command);
+    } else if (op=="destroyed") {
+        int group,slot=-1;
+        unsigned count=0,target;
+        expect(bool(input>>group>>target) && target,command);
+        for (unsigned j=0;j<g.room().bodyCount;++j) {
+            const auto& b=g.room().bodies[j];
+            if (b.group!=group || (b.actor!=Breakable && b.actor!=TntWall && b.actor!=PermanentWall)) continue;
+            const auto& m=g.machines.poses[j];
+            if (slot<0) slot=m.slot;
+            expect(m.hidden && m.disabled && m.slot==slot && m.rebuild<0,command);
+            ++count;
+        }
+        expect(count==target && slot>=0 && slot<32 &&
+               (g.history.destroyed[g.location]&(1u<<slot)),command);
+    } else if (op=="slots") {
+        unsigned count=0,target;
+        for (unsigned j=0;j<g.room().bodyCount;++j) {
+            const auto& m=g.machines.poses[j];
+            if (g.room().bodies[j].actor==SuckBlock && m.stage==3 && m.slot==int(j)) ++count;
+        }
+        expect((input>>target) && count==target && (target==4)==g.machines.blockSolved,command);
+    } else if (op=="block") {
+        unsigned id;
+        Vec3 at{};
+        float eps=.11f;
+        const auto& r=g.room();
+        expect((input>>id>>at.x>>at.y>>at.z) && id<r.bodyCount,command);
+        input>>eps;
+        const auto& m=g.machines.poses[id];
+        auto pos=m.center(r.bodies[id]);
+        expect(!m.hidden && m.grounded && std::hypot(pos.x-at.x,pos.y-at.y,pos.z-at.z)<=eps,command);
+    } else if (op=="weather") {
+        std::string mode;
+        expect(g.room().rainy() && g.location!=IndustrialCity && (input>>mode),command);
+        auto ready=[&] {
+            if (mode=="bolt") return g.rain.bolt==1 && g.machines.lightning<.2f;
+            if (mode=="flash") return g.machines.lightning==1 && g.rain.bolt>.5f;
+            return mode=="rain" && !g.machines.lightning && !g.rain.bolt && g.rain.splashes>0 &&
+                   g.rain.count>=360;
+        };
+        for (unsigned wait=0;wait<490 && !ready();++wait) tick();
+        expect(ready() && p.grounded,command);
+    } else if (op=="beat") {
+        // Wait using neutral buttons. No modifications to the clock or
+        // colliders are written to the game or controller journal.
+        unsigned want;
+        expect(g.room().cmy() && (input>>want) && want<16,command);
+        unsigned ticks=0;
+        for (;ticks<1500;++ticks) {
+            unsigned phase=g.crystalMs*uint64_t(38)%960000;
+            if (phase/60000==want && phase%60000<700) break;
+            tick();
+        }
+        expect(ticks<1500 && g.room().cmy(),command);
+    } else if (op=="scope") {
+        std::string mode;
+        expect(g.location==AreaTelescope && bool(input>>mode),command);
+        if (mode=="off") {
+            expect(!g.scope.active() && g.canRotate() && g.player.grounded,command);
+        } else if (mode=="night") {
+            unsigned wait=0;
+            while (g.sun.night()<.99f && wait++<22000) tick();
+            expect(g.sun.night()>=.99f && !g.scope.active() && g.player.grounded,command);
+        } else if (mode=="field") {
+            unsigned direction;
+            expect((input>>direction) && g.scope.direction==direction &&
+                   g.scope.phase==Game::Telescope::Viewing && !g.canRotate(),command);
+        } else {
+            int index,field;
+            expect(mode=="bit" && (input>>index>>field) && g.scope.direction==3,command);
+            unsigned wait=0;
+            while (g.scope.visible() && wait++<4300 &&
+                   (g.scope.index!=index || g.scope.field()!=field)) tick();
+            expect(g.scope.visible() && g.scope.index==index && g.scope.field()==field,command);
+        }
+    } else if (op=="rifts") {
+        std::string mode;
+        expect(bool(input>>mode) && g.story.holeCount(g.location) &&
+               (mode=="on" || mode=="off") && g.holes.enabled==(mode=="on"),command);
+    } else if (op=="inspect") {
+        if (g.location==AreaClock)
+            std::printf(" clock %.3f game %.3f red %.5f hand %d%d%d%d\n",g.puzzle.age,g.playTime,g.puzzle.red,
+                        g.clockOpen(0),g.clockOpen(1),g.clockOpen(2),g.clockOpen(3));
+        if (g.room().cmy()) std::printf(" beat %.3f\n",std::fmod(g.crystalMs*38./60000,16.));
+        print("inspect");
+        std::printf(" water %.3f floor %d\n",g.room().water,g.standingOn());
+        if (g.location==BellTower) {
+            const auto& puzzle=g.puzzle;
+            std::printf(" bell %u %u %u %u queued=%u\n",puzzle.bellHits[0],puzzle.bellHits[1],
+                        puzzle.bellHits[2],puzzle.bellHits[3],puzzle.stacked);
+        }
+        const auto& r=g.room();
+        for (unsigned j=0;j<r.info.portals;++j) {
+            auto& d=r.doors[j];
+            auto v=r.doorway(j);
+            std::printf(" d%u %s.%u side%u %.1f,%.1f,%.1f %s%u%s\n",j,sceneFiles[d.target],
+                        d.targetDoor,d.side,v.x,v.y,v.z,g.open(j)?"open":"lock",d.lock,
+                        g.enabled(j)?"":" inactive");
+        }
+        for (unsigned j=0;j<r.info.items;++j) {
+            auto& i=r.items[j];
+            auto v=g.floatingItem(j);
+            std::printf(" i%u %u/%u %u %.1f,%.1f,%.1f %s\n",j,i.kind,i.actor(),i.side,v.x,v.y,v.z,
+                        g.taken(j)?"taken":g.available(j)?"loose":"puzzle");
+        }
+        for (unsigned j=0;j<r.bodyCount;++j) {
+            auto& b=r.bodies[j];
+            auto v=g.machines.poses[j].center(b);
+            auto& m=g.machines.poses[j];
+            std::printf(" b%u %u.%u %.3f,%.3f,%.3f %s%s q%d on%d t%.3f spin%d%s\n",j,b.actor,b.id,v.x,v.y,v.z,
+                        m.grounded?"ground":"air",m.hidden?" hidden":"",m.quarter,m.floor,
+                        m.time,m.spin,m.disabled?" disabled":"");
+        }
     } else if (op=="ride") {
         auto id=p.motion;
         expect(id && p.grounded,"no moving support");
         float base=p.pos.y-g.room().offsets[id],low=p.pos.y,high=p.pos.y;
         auto& m=g.room().motions[id-1];
-        for (int i=1;i<=int(std::round(2*m.seconds/Tick));++i) {
+        for (int i=1;i<=int(std::round(2*m.steps[0].seconds/Tick));++i) {
             tick();
             expect(p.motion==id && p.grounded &&
                    fabsf(p.pos.y-base-g.room().offsets[id])<.0005f,"lost contact with moving platform");
             low=std::min(low,p.pos.y);
             high=std::max(high,p.pos.y);
-            if (i%30==0) capture("ride-"+std::to_string(i/30));
+            if (i%30==0) capture(std::string(g.glasses() ? "plus-ride-" : "ride-")+std::to_string(i/30));
         }
         expect(high-low>1.99f,"lift did not traverse both heights");
     } else if (op=="walk" || op=="jump" || op=="reach") {
         float x=g.room().across(p.pos),arg;
         if (input>>arg) x=arg;
         approach(x,op!="walk",op=="reach");
+    } else if (op=="suspend") {
+        // Only the simulated real-time clock advances while suspended.
+        unsigned minutes=0;
+        expect(g.location==AreaClock && g.replayEpoch && p.grounded && !g.busy() &&
+               (input>>minutes) && minutes && minutes<=probe::InputTape::Week,command);
+        uint32_t now=g.calendar();
+        tick(probe::InputTape::Suspend|minutes);
+        expect(g.calendar()-now>=minutes*60 && g.calendar()-now<=minutes*60+1,command);
+    } else if (op=="hole") {
+        int id=-1;
+        expect((input>>id) && g.holes.enabled && g.holes.captive==id &&
+               (id<0 ? p.clip!=SuckedIn : p.clip==SuckedIn && !p.grounded && !g.canRotate()),command);
+    } else if (op=="hand") {
+        unsigned i=0;
+        std::string mode;
+        expect(g.location==AreaClock && (input>>i>>mode) && i<4,command);
+        if (!i && mode=="wait") {
+            for (unsigned j=0;j<3900 && !g.clockOpen(0);++j) tick();
+            mode="open";
+        }
+        expect((mode=="open" || mode=="closed") && g.clockOpen(i)==(mode=="open"),command);
+    } else if (op=="night") {
+        // Wait using neutral buttons so the retail day, lighting, music
+        // and owl behaviour all continue to advance in the recorded run.
+        expect(g.owlIndex()>=0 && g.owls[0].sprite>=0 && p.grounded,command);
+        unsigned delay=0;
+        auto perched=[&] {
+            auto phase=g.owls[0].phase;
+            return phase==Game::OwlState::Perched || phase==Game::OwlState::Calling;
+        };
+        while ((!(g.sun.hour>=20 || g.sun.hour<=2) || !perched()) && delay++<21000) tick();
+        expect(perched() && delay<21000 && p.grounded,command);
+    } else if (op=="conversation") {
+        std::string mode;
+        expect((input>>mode) && g.speaker>=0 && g.cinematic() && p.grounded && !g.canRotate(),command);
+        const auto& r=g.room();
+        const auto& s=r.sprites[g.speaker];
+        float offset=r.across(p.pos)-r.across(g.pose(unsigned(g.speaker)).pos);
+        expect(s.type==Npc && !s.animal(),command);
+        if (mode=="approach") {
+            expect(g.pendingSpeech && !g.speech() && p.clip==Walk && p.speed!=0,command);
+        } else {
+            expect(mode=="speak" && !g.pendingSpeech && g.speech() && !p.speed &&
+                   fabsf(fabsf(offset)-1.125f)<.001f && p.left==(offset>0) &&
+                   g.pose(unsigned(g.speaker)).clip==s.talk,command);
+        }
+    } else if (op=="owls") {
+        unsigned count;
+        expect((input>>count) && count==g.owlCount(),command);
     } else if (op=="idle") settle();
     else if (op=="drop") { tick(A|Down); settle(); }
     else if (op=="door") {
         std::string expected;
         input>>expected;
+        unsigned before=g.transitions;
         tick(); tick(Up); settle();
-        expect(expected==sceneFiles[g.location],command);
+        // A shuffled Crypt door comes back to the same level. Merely
+        // standing beside it after releasing Up cannot count as a trip.
+        expect(expected==sceneFiles[g.location] && g.transitions==before+1,command);
+    } else if (op=="crypt") {
+        unsigned steps;
+        expect(g.location==AreaCrypt && (input>>steps) && g.crypt.steps==steps &&
+               g.open(1)==(steps==3),command);
+    } else if (op=="passage") {
+        std::string mode;
+        input>>mode;
+        auto& room=g.room();
+        int i=p.door(room);
+        expect((mode=="closed" || mode=="open") && i>=0 && room.doors[i].passage() &&
+               g.known(room.doors[i].target)==(mode=="open") &&
+               g.open(i)==(mode=="open") && g.phase==Playing,command);
     } else if (op=="face") {
         unsigned side;input>>side;
         unsigned steps=(side+4-g.room().side)&3;
@@ -649,6 +1052,80 @@ void run(const std::string& raw) {
         std::string side;
         input>>side;
         expect((side=="back" && p.background) || (side=="front" && !p.background),command);
+    } else if (op=="hinted") {
+        unsigned wanted=0;
+        if (g.location==Arch) wanted=ArchHelp;
+        if (g.location==ZuCity) wanted=Door32Help;
+        if (g.location==AreaFractal) wanted=FractalHelp;
+        if (g.location==AreaWaterPyramid) wanted=Door64Help;
+        expect(wanted && (g.progress.hints&(1u<<wanted)) && !g.tour.script &&
+               !g.speech() && g.act==Act::Free,command);
+    } else if (op=="gold") {
+        unsigned required,cleared=0;
+        for (unsigned i=0;i<g.story.nodeCount;++i) {
+            if (g.complete(i)) ++cleared;
+            else if (trace && g.story.nodes[i].level<LocationCount)
+                std::printf("Incomplete node %s\n",sceneFiles[g.story.nodes[i].level]);
+        }
+        expect((input>>required) && required==g.story.nodeCount && required==cleared,command);
+    } else if (op=="heart") {
+        std::string mode;
+        input>>mode;
+        using H=Game::Heart;
+        expect(g.location==AreaTempleOfLove,command);
+        if (mode=="letter" || mode=="number") {
+            expect(g.nav.heartCodes==(mode=="letter" ? 1 : 2) && g.heart.phase==H::Waiting &&
+                   !(g.history.global&WorldHistory::HeartReboot),command);
+        } else if (mode=="crumble") {
+            for (unsigned i=0;i<150 && g.heart.phase!=H::Crumble;++i) tick();
+            expect(g.heart.phase==H::Crumble && g.overlay==Overlay::None &&
+                   (g.history.global&WorldHistory::HeartReboot),command);
+        } else if (mode=="shine") {
+            for (unsigned i=0;i<440 && g.heart.phase!=H::Shine;++i) tick();
+            expect(g.heart.phase==H::Shine && g.heart.wire==0,command);
+        } else if (mode=="reboot") {
+            for (unsigned i=0;i<250 && g.location==AreaTempleOfLove;++i) tick();
+            expect(g.location==House3D && g.flow.fake && !g.flow.glitch() &&
+                   g.dotDone && (g.history.global&WorldHistory::HeartReboot),command);
+        } else if (mode=="gone") {
+            expect(g.heart.phase==H::Absent && (g.history.global&WorldHistory::HeartReboot),command);
+        } else expect(false,command);
+    } else if (op=="artifact") {
+        unsigned actor;
+        std::string action;
+        auto& menu=g.nav;
+        expect((input>>actor>>action) && menu.face==2 && menu.selection[2]<g.inventory.artifacts &&
+               g.inventory.artifactOrder[menu.selection[2]]+NumberCube==actor,command);
+        if (action=="list") expect(g.overlay==Overlay::Inventory && !menu.paper,command);
+        else {
+            expect(g.overlay==Overlay::Treasure && menu.paper==1,command);
+            if (action=="front") expect(!menu.tiltObject && !menu.yawObject && !menu.bookOpen,command);
+            else if (action=="turn") expect(fabsf(menu.tiltObject)>1 && fabsf(menu.yawObject)>1,command);
+            else if (action=="leaf") {
+                unsigned leaf;
+                expect((input>>leaf) && actor==Tome && menu.spread(leaf),command);
+            } else expect(false,command);
+        }
+    } else if (op=="collection") {
+        unsigned hearts,artifacts;
+        expect((input>>hearts>>artifacts) && g.inventory.hearts==hearts &&
+               g.inventory.artifacts==artifacts && unsigned(__builtin_popcount(g.inventory.artifactMask))==artifacts,
+               command);
+    } else if (op=="monolith") {
+        std::string action;
+        expect((input>>action) && g.location==RitualRoom && g.room().bodies[0].actor==Monolith,command);
+        const auto& b=g.machines.poses[0];
+        float offset=b.displacement.y;
+        if (action=="idle") expect(b.hidden && !g.available(0) && !g.taken(0),command);
+        else if (action=="rising") expect(!b.hidden && offset>0 && offset<6 && b.angle.y>0 &&
+                                         g.machines.shake>0 && !g.available(0),command);
+        else if (action=="ready") expect(!b.hidden && fabsf(offset-6)<.002f && b.glitch<0 &&
+                                        !g.available(0),command);
+        else if (action=="glitch") expect(!b.hidden && b.glitch>0 && b.glitch<2 && !g.available(0),command);
+        else if (action=="overlap") expect(!b.hidden && b.glitch>2 && b.glitch<2.5f && g.available(0),command);
+        else if (action=="gone") expect(b.hidden && g.available(0),command);
+        else if (action=="taken") expect(b.hidden && g.taken(0),command);
+        else expect(false,command);
     } else if (op=="bag") {
         unsigned bits,keys,anti,maps;
         input>>bits>>keys>>anti>>maps;
@@ -672,13 +1149,19 @@ void run(const std::string& raw) {
                    g.gates[i].lit==lit && g.gates[i].close>=1,"locked gate light count");
         } else if (want=="opening") {
             for (int j=0;j<90 && !g.gates[i].motion;++j) tick();
-            expect(g.gates[i].motion>0 && !g.open(i) && g.rumble && g.gates[i].lit==d.lock,
+            // Larger doors start shaking as the last lights fade in.
+            unsigned lit=d.lock;
+            if (input>>lit) expect(lit<=d.lock,command);
+            expect(g.gates[i].motion>0 && !g.open(i) && g.rumble && g.gates[i].lit==lit,
                    "gate animation started");
+        } else if (want=="lit") {
+            unsigned lit;
+            expect((input>>lit) && g.gates[i].lit==lit && !g.open(i),command);
         } else if (want=="height") {
             float height;
             expect(bool(input>>height),"expected gate height");
             // A snapshot, without giving the door any extra ticks to open.
-            expect(std::fabs(g.gateOffset(i).y-height)<.05f && g.open(i)==(height==4),
+            expect(std::fabs(g.gateOffset(i).y-height)<.05f && g.open(i)==(fabsf(height)==4),
                    "unexpected lift height or passability");
         } else if (want=="open") {
             for (int j=0;j<280 && !g.open(i);++j) tick();
@@ -741,6 +1224,7 @@ int main(int argc,char** argv) {
         dotTrack<<"tick,x,y,left,top,right,bottom,act,page,scale\n";
     }
     loadSceneData(g);
+    g.replayEpoch=604800;
     g.reset();
     if (argc==4 && std::string(argv[2])=="--roof-save") {
         std::ifstream tape(argv[3],std::ios::binary);
