@@ -8,6 +8,8 @@ import zipfile
 
 
 def schema(name):
+    if getattr(sys, "frozen", False):
+        return (Path(sys._MEIPASS) / "source" / name).read_text(encoding="utf-8")
     # The release is a single zipapp. The checkout uses exactly the same files.
     archive = getattr(__loader__, "archive", None)
     if archive:
@@ -18,6 +20,16 @@ def schema(name):
 
 @lru_cache(maxsize=None)
 def program(name):
+    if getattr(sys, "frozen", False):
+        if name == "bsdtar":
+            path = Path(os.environ["SystemRoot"]) / "System32/tar.exe" if sys.platform == "win32" else Path("/usr/bin/bsdtar")
+        elif name == "ffmpeg":
+            path = Path(sys._MEIPASS) / "bin" / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")
+        else:
+            raise ValueError(name)
+        if not path.is_file():
+            raise ValueError(f"Missing component: {path}")
+        return str(path)
     candidates = [name]
     if sys.platform == "win32" and name == "bsdtar":
         candidates.append("tar.exe")

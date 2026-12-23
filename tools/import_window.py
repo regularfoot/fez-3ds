@@ -8,7 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 from data_pack import DESTINATION
 
 
-def choose(run, failure):
+def choose(run, failure, desktop=None):
     try:
         root = tk.Tk()
     except tk.TclError as exc:
@@ -44,9 +44,15 @@ def choose(run, failure):
 
     game = entry("1. FEZ game folder or Content")
     sd = entry("2. Root of the SD card or Azahar’s sdmc folder")
-    ttk.Label(frame, text="Only 3ds/fez/data will be updated. Saves stay in 3ds/fez.").grid(
+    if desktop:
+        game_path, sd_path = desktop.discover()
+        game.set(game_path)
+        sd.set(sd_path)
+    hint = ("Installs game data, fez.3dsx and cias/FEZ-Mini.cia. Saves are kept." if desktop
+            else "Only 3ds/fez/data will be updated. Saves stay in 3ds/fez.")
+    ttk.Label(frame, text=hint).grid(
         columnspan=2, sticky="w", pady=(6, 16))
-    status = tk.StringVar(value="After importing, copy fez.3dsx to 3ds/fez on the same SD card.")
+    status = tk.StringVar(value="Check both folders before installing." if desktop else "After importing, copy fez.3dsx to 3ds/fez on the same SD card.")
     bar = ttk.Progressbar(frame, mode="indeterminate")
     bar.grid(columnspan=2, sticky="ew")
     ttk.Label(frame, textvariable=status, wraplength=480).grid(
@@ -90,15 +96,20 @@ def choose(run, failure):
         if not check and (not game.get().strip() or not Path(game.get()).expanduser().is_dir()):
             messagebox.showerror("FEZ³DS", "Choose the FEZ installation or Content folder.", parent=root)
             return
-        path = Path(sd.get()).expanduser() / DESTINATION
+        path = Path(sd.get()).expanduser().absolute() / DESTINATION
         source = None if check else Path(game.get())
-        if not check and path.exists() and not messagebox.askokcancel(
+        if desktop and not check:
+            if not messagebox.askokcancel("FEZ³DS", f"Install to {path.parents[2]}?\n\nExisting FEZ data, 3ds/fez/fez.3dsx and cias/FEZ-Mini.cia will be replaced. Saves are kept.", parent=root):
+                return
+        elif not check and path.exists() and not messagebox.askokcancel(
                 "FEZ³DS", f"Replace imported game data in\n{path}?\n\nSaves and settings are kept.", parent=root):
             return
 
         def worker():
             try:
-                text = run(source, path, lambda msg: events.put(("progress", msg)))
+                def progress(msg):
+                    events.put(("progress", msg))
+                text = desktop.install(run, source, path, progress) if desktop else run(source, path, progress)
             except Exception as exc:
                 events.put(("error", failure(exc)))
             else:
@@ -107,7 +118,7 @@ def choose(run, failure):
         Thread(target=worker).start()
         root.after(100, poll)
 
-    for label, check in (("Verify SD", True), ("Import", False)):
+    for label, check in (("Verify SD", True), ("Install" if desktop else "Import", False)):
         button = ttk.Button(buttons, text=label, command=lambda flag=check: start(flag))
         button.pack(side="left", padx=(8, 0))
         controls.append(button)

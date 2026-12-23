@@ -10,6 +10,13 @@ BLOCK=65536
 
 @lru_cache(maxsize=1)
 def compressor():
+    import sys
+    if getattr(sys, "frozen", False):
+        from lz4.block import compress
+        def encode_block(data):
+            block = compress(data, store_size=False)
+            return block if len(block) < len(data) else data
+        return encode_block
     for path in (find_library("lz4"),"liblz4.so.1","liblz4.dylib",
                  "/opt/homebrew/opt/lz4/lib/liblz4.dylib","/usr/local/lib/liblz4.dylib","lz4.dll"):
         if not path:

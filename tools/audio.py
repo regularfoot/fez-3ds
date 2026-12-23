@@ -15,7 +15,7 @@ BLOCK = 512
 def convert(args, data):
     return subprocess.run([program("ffmpeg"),"-v","error","-nostdin","-xerror",*args[:args.index("--")],
                            "-i","pipe:0",*args[args.index("--")+1:],"pipe:1"],
-                          input=data, stdout=subprocess.PIPE, check=True).stdout
+                          input=data, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdout=subprocess.PIPE, check=True).stdout
 
 def ima(data, channels):
     wav = convert(["-f","s16le","-ar",str(RATE),"-ac",str(channels),"--",

@@ -94,6 +94,6 @@ def unpack_xnb(data):
     header = struct.pack("<4s5IBB5H", b"MSCF", 0, start + len(body), 0, 44, 0, 3, 1, 1, 1, 0, 1, 0)
     folder = struct.pack("<IHH", start, len(blocks), 0x1003)  # LZX, 64 KiB window
     result = subprocess.run([program("bsdtar"), "-xOf", "-", "data.bin"], check=True,
-                            input=header + folder + entry + body, stdout=subprocess.PIPE)
+                            input=header + folder + entry + body, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), stdout=subprocess.PIPE)
     check(len(result.stdout) == size, "LZX size mismatch")
     return result.stdout

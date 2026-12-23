@@ -37,3 +37,7 @@ __pycache__/
 !/home/
 !/home/fez.rsf
 !/home/mini.sh
+
+!/.github/
+!/.github/workflows/
+!/.github/workflows/importer.yml
