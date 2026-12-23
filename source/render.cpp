@@ -479,7 +479,7 @@ void drawGomez(const View& v, const Game& game,u32 color) {
     // Both eyes see Gomez at exactly the same LCD coordinates.
     v.stereo(false);
     C3D_TexBind(0,&playerTex);
-    bool normal=game.act==Act::Free && game.phase==Playing && !game.enteringTunnel && !game.warp.travelling &&
+    bool normal=game.effect!=Reward::OpeningDoor && game.act==Act::Free && game.phase==Playing && !game.enteringTunnel && !game.warp.travelling &&
                 !game.presenting() && game.effect!=Reward::Chest && player.clip!=EnterDoor &&
                 player.clip!=ExitDoor && player.clip!=Victory;
     // During the flyover the camera passes behind the village. The
@@ -501,7 +501,10 @@ void drawGomez(const View& v, const Game& game,u32 color) {
             float facing=(player.gripSide&1) ? v.nx : v.nz;
             if (player.gripSide&2) facing=-facing;
             float reach=fmaxf(0,half+Player::Radius*.5f-offset);
-            if (player.pulling()) reach*=bounded((player.hoistTo.y-player.pos.y)/.93f);
+            // The pull sheet still overlaps the lip until the idle frame.
+            // Keep clearance throughout the animation, including side views.
+            if (player.pulling() && !player.background)
+                offset+=Player::Radius*.5f*(1.f-fmaxf(0,facing));
             offset+=reach*fmaxf(0,facing);
         }
         pos.x+=v.nx*offset;
@@ -785,6 +788,10 @@ void orient(C3D_Mtx& matrix,CubePose q) {
 
 terrain::Cache* filterFor(const View& v,const Game& game,const Mesh& mesh,unsigned side) {
     auto& cache=terrainCache[side];
+    // Keep individual destructible batches in the mines, including during
+    // partial rebuilds where the visible set changes between frames.
+    if (game.location==AreaMineA || game.location==AreaMineWrap ||
+        game.location==AreaMineBombPillar) return nullptr;
     if (!cache.indices || game.sight.active || mesh.quads<1024*6 || mesh.resident!=game.location ||
         v.perspective || !(v.mask&15) || (v.nx!=0 && v.nz!=0) ||
         game.flow.screen!=Screen::Play || bench::reference()) return nullptr;
@@ -1172,6 +1179,12 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,t
             v.apply();
             continue;
         }
+        // Preserve the bomb's cutout and depth by tinting the textured mesh.
+        bool flash=false;
+        if (b.object>=Dynamic) {
+            float fuse=game.machines.poses[b.object-Dynamic].fuse;
+            flash=fuse>4 && fmodf(fuse*(fuse>5 ? 2 : 1),1.f)<.5f;
+        }
         bool effect=sunlight.enabled && (glow>0 || glitch>=0);
         if (effect) sunlight.end();
         bool spinning=rotated && b.start<mesh.quads && !glow && glitch<0 &&
@@ -1202,6 +1215,22 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,t
             C3D_AlphaTest(true,GPU_GREATER,127);
         } else if (glitch>=0) drawAppearance(v,glitch,vanishing,b.object,mesh.texture(room),draw);
         else draw();
+        if (flash) {
+            auto* env=C3D_GetTexEnv(0);
+            auto original=*env;
+            textured(0xff0000ffu);
+            C3D_TexEnvSrc(env,C3D_RGB,GPU_CONSTANT);
+            C3D_TexEnvFunc(env,C3D_RGB,GPU_REPLACE);
+            C3D_TexEnvSrc(env,C3D_Alpha,GPU_TEXTURE0,GPU_CONSTANT);
+            C3D_TexEnvFunc(env,C3D_Alpha,GPU_MODULATE);
+            C3D_TexEnvColor(env,0x800000ffu);
+            C3D_AlphaTest(true,GPU_GREATER,63);
+            C3D_DepthTest(true,GPU_EQUAL,GPU_WRITE_COLOR);
+            draw();
+            C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
+            C3D_AlphaTest(true,GPU_GREATER,127);
+            C3D_SetTexEnv(0,&original);
+        }
         if (game.ending.wash>0 && b.object>=Dynamic &&
             room.bodies[b.object-Dynamic].actor==StargateRing) {
             saved=*C3D_GetTexEnv(0);

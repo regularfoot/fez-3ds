@@ -52,7 +52,7 @@ void drawEnvironment(const View& v,const Game& g,Mesh& mesh) {
     for (unsigned i=0;i<r.bodyCount;++i) {
         const auto& b=r.bodies[i];
         const auto& m=g.machines.poses[i];
-        if (b.actor!=Geyser && b.actor!=Watcher && m.fuse<=4 && m.blast<0) continue;
+        if (b.actor!=Geyser && b.actor!=Watcher && m.blast<0) continue;
         auto p=m.center(b);
         if (fabsf(v.right(p))>v.halfWidth+6 || fabsf(p.y-v.center.y)>v.halfHeight+10) continue;
         if (b.actor==Geyser && water) {
@@ -80,12 +80,6 @@ void drawEnvironment(const View& v,const Game& g,Mesh& mesh) {
                 float x=j*9.f/32;
                 rect(v,{eye.x+v.nz*x,eye.y,eye.z-v.nx*x},1.f/16,1.f/16);
             }
-            C3D_ImmDrawEnd();
-        }
-        if (m.fuse>4 && fmodf(m.fuse*(m.fuse>5 ? 2 : 1),1.f)<.5f) {
-            solid(0x800000ffu);
-            C3D_ImmDrawBegin(GPU_TRIANGLES);
-            rect(v,{p.x+v.nx*.506f,p.y,p.z+v.nz*.506f},1,1);
             C3D_ImmDrawEnd();
         }
         if (bomb && m.blast>=0 && m.blast<r.length(bomb->idle)) {

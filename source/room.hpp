@@ -400,7 +400,7 @@ struct Room {
     float waterline() const { return water-(toxic() ? .25f : .5f); }
     bool cmy() const { return info.location==AreaCmy || info.location==AreaCmyB || info.location==AreaCmyFork; }
     bool rotatable() const { return !(info.flags&2); }
-    bool pan() const { return info.flags&4; }
+    bool pan() const { return info.location!=AreaMineWrap && (info.flags&4); }
     bool fixed() const { return info.flags&16; }
     bool hasFlyover() const { return info.flags&64; }
     bool hiddenDot() const { return info.flags&128; }
@@ -443,6 +443,7 @@ struct Room {
         plane.rear=background;
         return plane;
     }
+    bool sealed(unsigned view,float x,float y,float depth) const;
     float frontAt(float x,float y) const;
     bool pivotObstructs(const Door& door) const;
     float across(Vec3 pos) const {

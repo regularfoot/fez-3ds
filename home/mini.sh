@@ -36,6 +36,6 @@ with wave.open(str(t/'quiet.wav'),'wb') as f:
  f.writeframes(bytes(4410))
 PY
 "$C/banner" makebanner -i "$T/mark.png" -a "$T/quiet.wav" -o "$T/public.bnr"
-"$C/makerom" -f cia -o "$T/mini.cia" -rsf fez.rsf -elf ../build/fez.elf -icon "$T/public.icn" -banner "$T/public.bnr" -DREMASTER=1024 -major 1 -minor 0 -micro 0
-python3 -B ../tools/check_mini.py "$T/mini.cia" "$T/public.icn" "$T/public.bnr" 1024
+"$C/makerom" -f cia -o "$T/mini.cia" -rsf fez.rsf -elf ../build/fez.elf -icon "$T/public.icn" -banner "$T/public.bnr" -DREMASTER=1025 -major 1 -minor 0 -micro 1
+python3 -B ../tools/check_mini.py "$T/mini.cia" "$T/public.icn" "$T/public.bnr" 1025
 cp "$T/mini.cia" ../build/FEZ-Mini.cia

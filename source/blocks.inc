@@ -15,10 +15,11 @@ Vec3 puzzleCenter(unsigned l) {
 int blockAt(const Room& r,const Platform& p) {
     return p.shape() ? int(r.shapes[p.shape()-1].body) : -1;
 }
-bool fitsBlock(const Room& r,Vec3 pos,int ignored) {
+bool fitsBlock(const Room& r,Vec3 pos,int ignored,bool spatial) {
     float x=r.across(pos);
     for (const auto& p:r.supports().contacts(x-.495f,x+.495f))
-        if (p.active() && !p.kind && blockAt(r,p)!=ignored && p.hi>x-.495f &&
+        if (p.active() && !p.kind && (!spatial || fabsf(p.depth-r.depth(pos))<p.halfDepth()+.495f) &&
+            blockAt(r,p)!=ignored && p.hi>x-.495f &&
             p.y>pos.y-.495f && p.bottom()<pos.y+.495f) return false;
     return true;
 }
@@ -80,6 +81,13 @@ void Game::moveBlock(unsigned i,float dt,int support) {
         socketStep(i,dt);
         return;
     }
+    const bool bomb=b.actor==Bomb || b.actor==BigBomb;
+    // The authored spawn is stable across turns until lifted or pushed.
+    if (bomb && m.fuse<0 && m.grounded && !m.displacement.x && !m.displacement.y &&
+        !m.displacement.z && !m.velocity.x && !m.velocity.y && !m.velocity.z) {
+        m.floor=-1;
+        return;
+    }
     const Vec3 old=m.center(b);
     auto& v=m.velocity;
     float x=r.across(old),y=old.y,z=r.depth(old),vx=r.across(v);
@@ -127,6 +135,8 @@ void Game::moveBlock(unsigned i,float dt,int support) {
         // Never snap it to the hidden side of a ledge on the way up.
         if (raft && (y>old.y || p.y>old.y-.499f)) continue;
         if (p.y>old.y-.5f+.035f || p.y<y-.501f || v.y>0) continue;
+        if (bomb && r.sealed(facing,fminf(p.hi-.001f,fmaxf(p.lo+.001f,next)),
+                             p.y+.001f,p.depth)) continue;
         float depth=fabsf(p.depth-z);
         if (depth>p.halfDepth()+.49f && !r.supports().exposed(p,next)) continue;
         if (p.y>best || (p.y==best && depth<dist)) {
@@ -160,6 +170,21 @@ void Game::moveBlock(unsigned i,float dt,int support) {
         m.velocity={};
         m.grounded=false;
         return;
+    }
+    // A lit bomb keeps its projected trajectory, but must clear the
+    // front of the scenery even before it acquires a landing surface.
+    if ((b.actor==Bomb || b.actor==BigBomb) && m.fuse>=0) {
+        for (const auto& wall:r.supports().window(next-.499f,next+.499f,y-.499f,y+.499f)) {
+            if (!wall.active() || wall.maskOnly() || wall.thin() ||
+                wall.hi<=next-.499f || wall.lo>=next+.499f ||
+                wall.y<=y-.499f || wall.bottom()>=y+.499f) continue;
+            int k=blockAt(r,wall);
+            if (k>=0) {
+                auto actor=r.bodies[k].actor;
+                if (actor!=Breakable && actor!=PermanentWall && actor!=TntWall) continue;
+            }
+            z=fmaxf(z,wall.front()+.502f);
+        }
     }
     Vec3 p=r.point(next,y,z);
     m.place(b,p);
@@ -307,14 +332,17 @@ bool Game::blockStep(Input input,float dt,int support) {
     if (a.plates) updatePlates(dt,support);
     if (gridRoom(location)) blockPuzzle(dt);
     if (h.phase==Handling::Holding) {
-        if (!input.interact || player.background) return false;
+        // Puzzle blocks may overlap on screen while occupying separate rows.
+        bool spatial=(gridRoom(location) || location==AreaZu4Side) && player.grounded;
+        if (!input.interact || (player.background && !spatial)) return false;
         int dir=player.left ? -1 : 1;
         if (input.climb<-.5f || fabsf(input.move)<.25f) {
             Vec3 place=r.point(r.across(player.pos)+dir*(Player::Radius+.5f),
                                player.pos.y+.5f,r.depth(player.pos));
-            if (!fitsBlock(r,place,h.index)) return false;
+            if (!fitsBlock(r,place,h.index,spatial)) return false;
             h.phase=Handling::Placing;
-        } else h.phase=Handling::Tossing;
+        } else if (!player.background) h.phase=Handling::Tossing;
+        else return false;
         h.time=0;
     }
     if (h.phase==Handling::None || h.phase==Handling::Pushing) {

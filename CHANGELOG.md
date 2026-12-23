@@ -1,3 +1,15 @@
+## FEZ³DS 1.0.1
+
+- Improved ladder transfers after rotating the world and fixed several false ledges and missed landings in the mines.
+- Fixed bomb placement, flashing and access to blocked doors. Improved pickup checks through walls.
+- Fixed X placement in the four-socket puzzle and adjusted Gomez’s visibility during door openings and ledge climbs.
+
+Existing 1.0.0 installations can replace `3ds/fez/fez.3dsx` or install the updated `FEZ-Mini.cia` with FBI. Keep your imported data and back up your saves first.
+
+New installations require your own copy of FEZ 1.12. See the [installation guide](https://github.com/regularfoot/fez-3ds/blob/v1.0.1/README.md). No original game data is included.
+
+Targeted gameplay tests passed. A full two-ending replay has not been repeated for this patch.
+
 # FEZ³DS 1.0.0
 
 - Includes a public Mini CIA for HOME Menu and a 3DSX for Homebrew Launcher. Both require a local import from FEZ 1.12.

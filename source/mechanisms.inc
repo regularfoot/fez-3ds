@@ -152,7 +152,21 @@ void Game::syncBodies() {
             c.top=original.top+m.displacement.y;
         }
     }
-    for (unsigned i=0;i<r.bodyCount;++i) machines.poses[i].dirty=false;
+    bool cleared=false;
+    for (unsigned i=0;i<r.bodyCount;++i) {
+        auto& m=machines.poses[i];
+        unsigned a=r.bodies[i].actor;
+        if (m.dirty && m.disabled && (a==Breakable || a==PermanentWall || a==TntWall))
+            cleared=true;
+        m.dirty=false;
+    }
+    // A blast can remove the wall that kept Gomez on the rear plane.
+    if (cleared && phase==Playing && !turning()) {
+        player.determineBackground(r);
+        if (player.grounded && player.climbing<0 && player.hanging<0 && !player.swimming())
+            player.hugWalls(r);
+        if (player.door(r)>=0) lockDoor=false;
+    }
 }
 
 int Game::standingOn() const {

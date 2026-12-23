@@ -18,7 +18,7 @@ Version 1.0.0 reads F3S2 slots and writes F3S3. Keep a backup for use with earli
 
 ## Install
 
-Go to the [v1.0.0 downloads](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.0) and choose one of the two installation methods. Both use the same save slots. Back up `3ds/fez` first and allow 1.5 GiB free on the card.
+Go to the [v1.0.1 downloads](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.1) and choose one of the two installation methods. Both use the same save slots. Back up `3ds/fez` first and allow 1.5 GiB free on the card.
 
 ### Standalone installer
 
@@ -30,7 +30,7 @@ This option includes the 3DSX and Mini CIA. Python and the conversion tools run 
 
 ### Python importer
 
-Use `fez-3ds-v1.0.0.zip` for the Python workflow on macOS, Windows or Linux. For HOME Menu, download the separate `FEZ-Mini.cia` and install it with FBI.
+Use `fez-3ds-v1.0.1.zip` for the Python workflow on macOS, Windows or Linux. For HOME Menu, download the separate `FEZ-Mini.cia` and install it with FBI.
 
 **Upgrading a development build.** Back up `3ds/fez` and import again with the included tool. Data format 14 includes `boot.bin` for faster loading and the original light mask, plus `vistas.bin` for distant islands. Formats 12 and 13 still load. To use the new effects and faster startup, run the matching importer. The progress bar tracks the files checked and loaded. Keep the files in `3ds/fez` that hold your saves.
 

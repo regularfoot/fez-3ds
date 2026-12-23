@@ -180,6 +180,10 @@ bool Game::unlocked(unsigned index) const {
 bool Game::enabled(unsigned index) const {
     const auto& d=room().doors[index];
     if ((machines.disabled&(1u<<index)) || room().pivotObstructs(d)) return false;
+    // A portal is projected even while its destructible cover is intact.
+    // Sample both rows at the doorway, independent of the player's depth.
+    for (int row=0;row<2;++row)
+        if (room().sealed(d.side,d.center(),d.bottom+.5f+row,d.depth-.5f)) return false;
     if (d.motion() && !d.passage()) {
         const auto& wall=room().motions[d.motion()-1];
         if (fabsf(room().offsets[d.motion()]-wall.steps[wall.count-1].lift)>.001f) return false;
@@ -460,10 +464,36 @@ int Game::chest() const {
 void Game::checkItems() {
     if (!fez || !dotDone || cinematic() || player.freeFall) return;
     const auto& r=room();
+    auto blocked=[&](Vec3 p) {
+        float sign=player.background ? -1.f : 1.f;
+        if (r.sealed(player.background ? r.side^2 : r.side,sign*r.across(p),p.y,sign*r.depth(p))) return true;
+        // Test the segment between chest and pickup even on the rear plane.
+        float x=r.across(player.pos),y=player.pos.y+.46875f,z=r.depth(player.pos);
+        float u=r.across(p),w=r.depth(p);
+        for (const auto& tile:r.supports().window(fminf(x,u),fmaxf(x,u),fminf(y,p.y),fmaxf(y,p.y))) {
+            if (tile.flags&32768) continue;
+            if (tile.shape()) {
+                auto actor=r.bodies[r.shapes[tile.shape()-1].body].actor;
+                if (actor!=Breakable && actor!=PermanentWall && actor!=TntWall) continue;
+            } else if (!tile.active() || tile.thin() || tile.maskOnly() ||
+                       fabsf(z-w)<.001f) continue;
+            float enter=.001f,exit=.999f;
+            auto crosses=[&](float a,float b,float lo,float hi) {
+                if (fabsf(b-a)<.0001f) return a>=lo && a<hi;
+                float t=(lo-a)/(b-a),v=(hi-a)/(b-a);
+                enter=fmaxf(enter,fminf(t,v));
+                exit=fminf(exit,fmaxf(t,v));
+                return enter<exit;
+            };
+            if (crosses(z,w,tile.depth-tile.halfDepth(),tile.front()) &&
+                crosses(x,u,tile.lo,tile.hi) && crosses(y,p.y,tile.bottom(),tile.y)) return true;
+        }
+        return false;
+    };
     if (puzzle.bonus && !puzzle.exhibits[16].locked()) {
         auto p=puzzle.bonusPos;
         if (fabsf(r.across(p)-r.across(player.pos))<.75f &&
-            fabsf(p.y-player.pos.y-.46875f)<.75f &&
+            fabsf(p.y-player.pos.y-.46875f)<.75f && !blocked(p) &&
             (player.background ? fabsf(r.depth(p)-r.depth(player.pos))<=1.f :
              r.depth(p)+1.f>=r.frontAt(r.across(player.pos),player.pos.y+.46875f))) {
             present(Reward::Anti,p,r.info.items);
@@ -480,6 +510,8 @@ void Game::checkItems() {
         if (item.kind==GoldBit && (collector.flying==8 ||
             collector.assemble || (collector.flying && !(inventory.bits%8)))) continue;
         Vec3 p=floatingItem(i);
+        if (fabsf(r.across(p)-r.across(player.pos))<=.75f &&
+            fabsf(p.y-player.pos.y)<1.25f && blocked((puzzle.moved&(1u<<i)) ? puzzle.positions[i] : r.itemPos(i))) continue;
         if (item.kind!=GoldBit) {
             if (fabsf(r.across(p)-r.across(player.pos))>=.75f ||
                 fabsf(p.y-player.pos.y-.46875f)>=.75f) continue;

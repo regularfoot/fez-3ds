@@ -70,7 +70,7 @@ void Game::reset(bool sameVisit) {
     phaseTime=fade=turnTime=0;
     turnDir=queuedTurn=0;
     camera=room().info.focus;
-    if (room().outside() && !room().fixed() && !room().pan() && entry)
+    if (room().outside() && !room().fixed() && !room().pan() && (entry || location==AreaMineWrap))
         camera=room().point(room().across(player.pos),player.pos.y+1.5f,
                                                        room().depth(player.pos));
     lockDoor=room().outside();
@@ -589,6 +589,8 @@ void Game::follow(float dt,Input in) {
     camera.x+=(target.x-camera.x)*horizontal;
     camera.z+=(target.z-camera.z)*horizontal;
     camera.y+=(target.y-camera.y)*fminf(1,dt*(player.grounded ? 7.f : 4.5f));
+    if (location==AreaMineWrap)
+        camera.y=fmaxf(player.pos.y+.5f-limitY,fminf(player.pos.y+.5f+limitY,camera.y));
     // At 2x a fast descent can leave the screen before free fall starts.
     if (r.outside() && !player.grounded && player.vertical<0 && !player.ignoreFall)
         camera.y=fminf(camera.y,player.pos.y+limitY);

@@ -72,6 +72,40 @@ void plate(unsigned scene) {
         lifted|=std::fabs(r.offsets[k+1])>1;
     assert(lifted);
 }
+void socketPlacement() {
+    for (int dir:{-1,1}) {
+        g.newGame();
+        begin(AreaZu4Side);
+        auto& r=g.room();
+        auto& a=g.machines;
+        for (int i=0;i<4;++i) {
+            const auto& b=r.bodies[i];
+            r.side=b.flags&3;
+            Vec3 c={b.params[0],b.params[1],b.params[2]};
+            auto& p=g.player;
+            p={};
+            p.pos=r.point(r.across(c)-dir*.8125f,c.y-.5f,r.depth(c)-1);
+            p.left=dir<0;
+            p.grounded=true;
+            p.determineBackground(r);
+            assert(p.background);
+            p.carrying=2;
+            a.hand={};
+            a.hand.index=i;
+            a.hand.phase=Handling::Holding;
+            a.poses[i].enable(false);
+            g.syncBodies();
+            Input in{};
+            in.interact=true;
+            g.tick(in);
+            assert(a.hand.phase==Handling::Placing);
+            settle(110);
+            assert(a.poses[i].stage==3);
+        }
+        assert(a.blockSolved);
+    }
+}
+
 void inventoryMotion() {
     g.newGame();
     begin(AreaZuSwitch);
@@ -383,6 +417,7 @@ int main(int argc,char** argv) {
     plate(AreaWeightswitchTemple);
     plate(AreaZuSwitch);
     std::puts("OK: three permanent switches, half pressure, full pressure and save reload");
+    socketPlacement();
     inventoryMotion();
     nets();
     towers();

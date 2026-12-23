@@ -398,6 +398,48 @@ bool Room::read(FILE* f) {
     for (const auto& view:views)
         for (unsigned i=view.first+1;i<view.first+view.count;++i)
             if (platforms[i-1].lo>platforms[i].lo) return false;
+    // The mine facade is built from stacked top-only triles. Shared
+    // horizontal faces inside a column occlude, but cannot support feet.
+    // Never bake in a destructible neighbour: its top can be revealed.
+    if (info.location==AreaMineA || info.location==AreaMineWrap || info.location==AreaMineBombPillar) {
+        for (const auto& view:views) {
+            unsigned end=view.first+view.count;
+            for (unsigned first=view.first,last;first<end;first=last) {
+                last=first+1;
+                while (last<end && platforms[last].lo==platforms[first].lo) ++last;
+                for (unsigned i=first;i<last;++i) {
+                    auto& p=platforms[i];
+                    if (p.kind!=1 || p.motion || p.shape() || p.thin() || p.harmful()) continue;
+                    for (unsigned j=first;j<last;++j) {
+                        const auto& above=platforms[j];
+                        if (above.bottom()!=p.y || above.depth!=p.depth || above.hi!=p.hi ||
+                            above.thickness!=p.thickness || above.motion || above.shape() ||
+                            above.thin()) continue;
+                        if (above.kind==2 && info.location==AreaMineWrap) {
+                            // A decorative inset can interrupt a continuous column.
+                            // Require matching masonry immediately above the inset.
+                            bool capped=false;
+                            for (unsigned k=first;k<last;++k) {
+                                const auto& cap=platforms[k];
+                                if (!cap.motion && !cap.shape() && !cap.thin() &&
+                                    (cap.kind==1 || cap.kind==3) && cap.surface==p.surface &&
+                                    cap.bottom()==above.y && cap.depth==p.depth &&
+                                    cap.hi==p.hi && cap.thickness==p.thickness) {
+                                    capped=true;
+                                    break;
+                                }
+                            }
+                            if (!capped) continue;
+                        } else if ((above.kind!=1 && above.kind!=3) || above.surface!=p.surface) continue;
+                        p.kind=3; // pending conversion, still a facade for the next row
+                        break;
+                    }
+                }
+                for (unsigned i=first;i<last;++i)
+                    if (!platforms[i].shape() && platforms[i].kind==3) platforms[i].kind=2;
+            }
+        }
+    }
     bool mobile=false;
     for (unsigned view=0;view<4;++view) {
         const auto& v=views[view];
@@ -535,6 +577,18 @@ bool Supports::supportsFeet(const Platform& tile,float x,float depth) const {
     return tile.active() && ((rear && fabsf(tile.depth-depth)<=tile.halfDepth()) || exposed(tile,x));
 }
 
+// A destructible face can be non-solid yet mask contacts until syncBodies.
+bool Room::sealed(unsigned view,float x,float y,float depth) const {
+    if (!bodyCount) return false;
+    for (const auto& p:supports(view).window(x,x,y,y)) {
+        if (!p.shape() || (p.flags&32768) || x<p.lo || x>=p.hi ||
+            y<p.bottom() || y>=p.y || p.front()<=depth+.001f) continue;
+        auto actor=bodies[shapes[p.shape()-1].body].actor;
+        if (actor==Breakable || actor==PermanentWall || actor==TntWall) return true;
+    }
+    return false;
+}
+
 float Room::frontAt(float x,float y) const {
     float depth=-1000;
     for (const auto& p:supports().window(x,x,y,y)) {
@@ -617,6 +671,13 @@ void Player::hugWalls(const Room& r,const Vec3* previous) {
     }
     float near=hit.depth;
     if (near<=depth) return;
+    // A rear jump over its launch tile must not snap across the shaft
+    // to the opposite wall while its feet are off the ground.
+    if (r.info.location==AreaMineWrap && background && !grounded && pos.y>=departure && near-depth>1.f) {
+        auto floor=plane.floorAt(x,departure-.001f,depth,departure);
+        if (floor && fabsf(floor->y-departure)<.001f &&
+            fabsf(floor->depth-depth)<=floor->halfDepth()) return;
+    }
     // At a shared top choose a real supporting tile on this side of the
     // wall. Snapping back to the old support here would undo the push.
     if (grounded) {
@@ -1054,6 +1115,37 @@ bool Player::climbStep(const Room& room, Input input, float dt) {
         float rate=fminf(1.f,fabsf(amount)+(lateral ? fabsf(input.move) : 0.f));
         if (rate && (!sideways || clip==previous)) advanceGripCycle(*this,room,dt*rate);
     } else if (amount) advanceGripCycle(*this,room,amount>0 ? dt : -dt);
+    // The exported ladder top is the dismount height. Its last rung
+    // can still connect to a strip one cell higher in this projection.
+    if (!wall.vine() && ((amount>0 && pos.y>=wall.top) ||
+                         (amount<0 && pos.y<=wall.bottom))) {
+        int target=-1;
+        float best=-1e6f;
+        const float u=room.across(pos);
+        for (unsigned i=0;i<room.info.climbs;++i) {
+            const auto& to=room.climbs[i];
+            if (to.vine() || int(i)==climbing) continue;
+            float gap=amount>0 ? to.bottom-wall.top : wall.bottom-to.top;
+            if (fabsf(gap)>.01f && fabsf(gap-1.f)>.01f) continue;
+            Vec3 at=Room::unproject(to.side(),(to.lo+to.hi)*.5f,pos.y,to.depth);
+            float z=room.depth(at);
+            if (fabsf(room.across(at)-u)>.02f || z<=best) continue;
+            float sample=amount>0 ? to.bottom+.1f : to.top-.1f;
+            if (room.frontAt(u,sample)>z+.501f || room.sealed(room.side,u,sample,z)) continue;
+            best=z;
+            target=int(i);
+        }
+        if (target>=0) {
+            const auto& to=room.climbs[target];
+            if (amount>0 && pos.y<to.bottom) return true;
+            climbing=target;
+            gripSide=to.side();
+            pos=Room::unproject(gripSide,(to.lo+to.hi)*.5f,pos.y,to.depth);
+            determineBackground(room);
+            rotateGrip(room);
+            return true;
+        }
+    }
     if ((!wall.vine() && pos.y>=wall.top && amount>0) || (pos.y<=wall.bottom && amount<0 && !joinedBelow)) {
         pos.y=amount>0 ? wall.top : wall.bottom;
         departure=pos.y;
@@ -1352,13 +1444,19 @@ void Player::tick(const Room& room, Input input, float dt) {
         // The middle and the two feet each cast their own ray. Resolve
         // occlusion before considering collision type, height or motion.
         const float reach=(left!=background) ? -radius+.001f : radius-.001f;
+        auto covered=[&](const Platform& p,float x) {
+            x=fminf(p.hi-.001f,fmaxf(p.lo+.001f,x));
+            return room.sealed(background ? room.side^2 : room.side,x,p.y+.001f,p.depth);
+        };
         const float samples[]={next,next-reach,next+reach};
         for (float x:samples) {
             if (vertical<=0) {
                 auto p=walking ? plane.rider(motion,x,pos.y,depth) : nullptr;
                 if (!p) p=plane.floorAt(x,y-.0001f,depth,pos.y);
                 if (p && pos.y+(p->motion ? .035f : .00001f)>=p->y && y<=p->y &&
-                    p->y!=ignoreHeight && (!support || p->y>support->y ||
+                    p->y!=ignoreHeight && ((background && (walking || (room.info.location==AreaMineWrap && fabsf(p->y-departure)<.001f)) &&
+                    fabsf(p->depth-depth)<=p->halfDepth()) ||
+                    !covered(*p,x)) && (!support || p->y>support->y ||
                     (p->y==support->y && fabsf(p->depth-depth)<=p->halfDepth() &&
                      fabsf(support->depth-depth)>support->halfDepth()))) support=p;
             } else {
@@ -1394,7 +1492,7 @@ void Player::tick(const Room& room, Input input, float dt) {
                         auto* high=plane.nearest(foot,y+height-.001f);
                         auto* adjacent=plane.nearest(lip-toward*.5f,low->y-.5f);
                         if (high!=low && (!high || high->kind) &&
-                            (!adjacent || !adjacent->solid()) && plane.supportsFeet(*low,foot,depth)) {
+                            (!adjacent || !adjacent->solid()) && plane.supportsFeet(*low,foot,depth) && !covered(*low,foot)) {
                             hold(room,*low,next,toward>0 ? -1 : 1);
                             return;
                         }
@@ -1405,7 +1503,7 @@ void Player::tick(const Room& room, Input input, float dt) {
         if (!support && !carrying && !regrab && !freeFall && input.climb>.45f) {
             auto p=plane.nearest(next,y+.001f);
             auto top=plane.nearest(next,y+height-.001f);
-            if (p && p->kind==1 && (!top || top->kind) && p->y>y && p->y!=ignoreHeight &&
+            if (p && p->kind==1 && !covered(*p,next) && (!top || top->kind) && p->y>y && p->y!=ignoreHeight &&
                 (vertical<=0 || p->y-departure>=1.25f)) ledge=p;
         }
         if (support) {
@@ -1428,7 +1526,7 @@ void Player::tick(const Room& room, Input input, float dt) {
             for (const auto& p:plane.window(next-radius-.2f,next+radius+.2f,pos.y,pos.y+1)) {
                 // The pyramid stacks hundreds of ledges in the same column.
                 // Reject distant lips before casting a second depth ray.
-                if (p.kind!=1 || p.y==ignoreHeight) continue;
+                if (p.kind!=1 || p.y==ignoreHeight || covered(p,next)) continue;
                 if (walking && input.climb<-.45f && p.y==pos.y && fabsf(p.depth-depth)<.6f &&
                     along>=p.lo-radius && along<=p.hi+radius && plane.supportsFeet(p,next,depth)) {
                     hold(room,p,next,sign*speed<0 ? -1 : 1);

@@ -10,7 +10,7 @@ from brand import icon
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 TITLE = "FEZ³DS"
 MODULES = ("audio", "audit_fez", "data_pack", "dialogue", "fez_content", "gomez",
            "import_game", "import_window", "levels", "lighting", "mechanisms", "navigation", "packed",
