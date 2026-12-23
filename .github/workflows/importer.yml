@@ -14,10 +14,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
       - name: Fetch public launchers and FFmpeg source
@@ -44,7 +44,7 @@ jobs:
         run: |
           python -m pip install pyinstaller==6.16.0 lz4==4.4.4
           python tools/build_importer.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: importer-${{ matrix.os }}
           path: FEZ-Importer-*.zip

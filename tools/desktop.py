@@ -1,6 +1,9 @@
 """Desktop-only install helpers. The ordinary zipapp remains data-only."""
 from pathlib import Path
 import hashlib
+import os
+import plistlib
+import subprocess
 import re
 import shutil
 import sys
@@ -15,11 +18,21 @@ FILES = {
 }
 
 
+def mac_card(drive):
+    try:
+        info = plistlib.loads(subprocess.check_output(
+            ["/usr/sbin/diskutil", "info", "-plist", str(drive)],
+            timeout=3, stderr=subprocess.DEVNULL))
+    except (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException):
+        return False
+    return (info.get("FilesystemType") == "msdos" and info.get("Writable")
+            and info.get("RemovableMedia") and info.get("MountPoint") == str(drive))
+
+
 def discover():
     games = [Path("/Applications/FEZ.app"), Path.home() / "Applications/FEZ.app"]
     libraries = [Path.home() / "Library/Application Support/Steam"]
     if sys.platform == "win32":
-        import os
         import ctypes
         import winreg
         try:
@@ -54,7 +67,9 @@ def discover():
     cards = []
     for drive in drives:
         try:
-            if (drive / "Nintendo 3DS").is_dir() or (drive / "3ds/fez").is_dir():
+            if sys.platform == "darwin" and not mac_card(drive):
+                continue
+            if (drive / "boot.firm").is_file() and (drive / "Nintendo 3DS").is_dir():
                 cards.append(str(drive))
         except OSError:
             pass
@@ -84,7 +99,7 @@ def install(run, game, folder, progress):
     root = folder.absolute().parents[2]
     if folder.absolute() != root / DESTINATION:
         raise ValueError("Select the root of your SD card.")
-    installed(game)
+    installed(game.expanduser())
     pending = []
     try:
         stage_apps(root, Path(sys._MEIPASS) / "payload", pending)
