@@ -18,7 +18,19 @@ Version 1.0.0 reads F3S2 slots and writes F3S3. Keep a backup for use with earli
 
 ## Install
 
-[Download v1.0.0](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.0). Extract the ZIP for the importer and 3DSX. For HOME Menu, install the separate `FEZ-Mini.cia` with FBI and use the same importer. Both launchers use `/3ds/fez/data` on your SD card and share save slots.
+Go to the [v1.0.0 downloads](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.0) and choose one of the two installation methods. Both use the same save slots. Back up `3ds/fez` first and allow 1.5 GiB free on the card.
+
+### Standalone installer
+
+1. Download the **FEZ-Importer** ZIP for Windows x64, macOS arm64 (Apple Silicon) or macOS x86_64 (Intel). Extract the entire archive and open **FEZ-Importer**. The app has no verified publisher signature or Apple notarization. Windows needs the built-in tar.exe with CAB support.
+2. Check the detected FEZ and SD folders or choose them manually. Use your FEZ 1.12 installation or its Content folder and the **root** of the SD card. On Mac, you can drop the Content folder from FEZ.app/Contents/MacOS into the folder picker.
+3. Click **Install** and confirm the destination. Once verification finishes, eject the card. Launch through Homebrew Launcher or install `/cias/FEZ-Mini.cia` with FBI for HOME Menu.
+
+This option includes the 3DSX and Mini CIA. Python and the conversion tools run locally without a separate installation. **Verify SD** checks the data files only.
+
+### Python importer
+
+Use `fez-3ds-v1.0.0.zip` for the Python workflow on macOS, Windows or Linux. For HOME Menu, download the separate `FEZ-Mini.cia` and install it with FBI.
 
 **Upgrading a development build.** Back up `3ds/fez` and import again with the included tool. Data format 14 includes `boot.bin` for faster loading and the original light mask, plus `vistas.bin` for distant islands. Formats 12 and 13 still load. To use the new effects and faster startup, run the matching importer. The progress bar tracks the files checked and loaded. Keep the files in `3ds/fez` that hold your saves.
 
