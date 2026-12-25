@@ -72,8 +72,8 @@ pad 1 Ad
 idle
 # On the return trip, step down towards the crate.
 reach
-pad 84 r
-pad 30 d
+press 32:10 512:27 33:20 256:27 64:22 96:17 32:13
+pad 10
 falls 0
 at arch 3 30
 mark arch-platform-back
@@ -113,7 +113,7 @@ door weightswitch_temple
 falls 0
 mark temple-steps
 plate 0 raised
-press 256:27 16:24 17:38 256:27 96:17 32:24 17:20 0:60 32:24 256:27 33:20 0:60 32:24 33:38 64:16 0:34 32:10 0:24 16:7 0:180 32:10
+press 256:27 16:10 256:27 17:20 256:27 0:60 32:24 33:20 0:60 33:38 0:8 33:20 0:22
 check p 7 25.8 44 0 1.25
 falls 0
 mark temple-floor
@@ -122,17 +122,17 @@ press 32:24 33:20 32:15 64:16 0:25
 check y 0 29 0 -1 1
 falls 0
 mark low-steps
-press 32:24 33:20 32:45 33:20 32:45 33:38 0:60 33:38 32:15 96:17 17:20 32:15 0:60 32:48 33:20 0:60 16:24 17:20 16:1
+press 32:24 33:20 32:45 33:20 32:45 1:15 32:15 16:15 96:17 33:20 32:45 33:20 32:30 0:60 33:20 0:60 17:20 32:5 64:16 0:34 33:5
 check i1
 idle
 falls 0
 mark temple-bit
-press 256:27 17:20 32:15 0:120 17:20 0:60 512:27 64:22 0:34 1024:79
+press 32:39 16:24 1024:79
 check b1
 falls 0
 holding 1
 mark lift-stone
-press 256:27 32:48 16:10 32:24 33:20 0:60 32:82 33:38 32:63 33:20 0:60 32:14 1:15 32:13
+press 256:27 32:48 16:10 32:24 33:20 0:60 32:79 33:38 32:63 33:20 0:60 32:14 1:15 32:13
 check r0
 falls 0
 mark temple-plate
@@ -211,18 +211,18 @@ mark switch-slide
 pad 166
 wall 1 open
 mark switch-clear
-press 129:10 16:4 129:10 0:60 32:9
+press 129:10 16:4 129:10 0:60 32:12
 check d1
 door zu_switch_b
 falls 0
 mark last-vault
-press 16:10 17:38 16:15 64:22 0:34 33:38 32:15 1:15 0:264
+press 32:10 33:20 32:30 17:38 32:15 17:20 16:19 1:15 0:265
 idle
 check i0
 falls 0
 bag 154 0 13 5
 mark cube-thirty-two
-press 129:10 32:6 129:10 16:23
+press 129:10 32:6 129:10 16:39
 check d0
 door zu_switch
 falls 0

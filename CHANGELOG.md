@@ -1,3 +1,15 @@
+## FEZ³DS 1.0.2
+
+- Fixed false landings on the pyramid and sewer walls, corner grabs in the village and transitions onto hanging ladders. Rafts follow water as you turn the valve.
+- Added separate depth settings in front of and behind the screen, both at 50% by default. Improved first-person stereo, cloud movement and the star field. Added unlockable red/cyan anaglyph.
+- Reduced texture shimmer, fixed pipe and waterfall layering, adjusted the summit camera and ending effects, and restored the village windmill during Dot’s flyover.
+- Made dialogue more compact and moved Geezer’s letter to the left. Increased speaker volume and optimized black holes and QUANTUM.
+- Mini CIA requests 80 MiB on Old 3DS and 178 MiB on New 3DS.
+
+The accelerated Atlas run on a physical Old 3DS matched all 1,968 checkpoints in 153 locations with no falls. It reached both endings and collected all 64 cubes. [Full notes](https://github.com/regularfoot/fez-3ds/blob/v1.0.2/docs/release-1.0.2.md) · [На русском](https://github.com/regularfoot/fez-3ds/blob/v1.0.2/docs/release-1.0.2.ru.md)
+
+To update from 1.0.1, back up `3ds/fez` and replace `3ds/fez/fez.3dsx` or install `FEZ-Mini.cia` with FBI. Keep your existing imported data.
+
 ## FEZ³DS 1.0.1
 
 - Improved ladder transfers after rotating the world and fixed several false ledges and missed landings in the mines.

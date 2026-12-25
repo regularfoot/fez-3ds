@@ -234,7 +234,22 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
         if (s==S::Options) label=text(options[i]);
         if (s==S::Management) label=text(saves[i]);
         if (s==S::Settings) {
-            if (!i) label=text(f.store.stereo ? L::Stereo3DOn : L::Stereo3DOff);
+            const bool redCyan=f.stereoUnlocked && f.store.anaglyph;
+            constexpr int rows[]={55,82,135,162,189};
+            y=rows[i]+(f.stereoUnlocked ? 0 : 12);
+            if (!i) label=text(f.store.stereo && !redCyan ? L::Stereo3DOn : L::Stereo3DOff);
+            else if (i==2 || i==3) {
+                const bool ru=title[0]>=0x400 && title[0]<0x500;
+                append(buf,i==2 ? (ru ? u"ПЕРЕД ЭКРАНОМ  " : u"IN FRONT OF SCREEN  ")
+                                : (ru ? u"ЗА ЭКРАНОМ  " : u"BEHIND SCREEN  "));
+                number(buf,10*(i==2 ? f.store.frontDepth : f.store.backDepth));
+                append(buf,u"%");
+                label=buf;
+            } else if (i==4) {
+                const bool russian=title[0]>=0x400 && title[0]<0x500;
+                label=russian ? (redCyan ? u"АНАГЛИФ  ВКЛ" : u"АНАГЛИФ  ВЫКЛ")
+                              : (redCyan ? u"ANAGLYPH  ON" : u"ANAGLYPH  OFF");
+            }
             else {
                 const bool ru=title[0]>=0x400 && title[0]<0x500;
                 unsigned value=f.store.worldScale;
@@ -257,8 +272,7 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
                     c.rect(tick-1,y+32,2,6,tick<=mark ? White : Dim);
                 // Desktop zoom is measured in thirds of a 16-pixel block on 3DS.
                 const auto& room=g.room();
-                const int native=f.paused && room.outside() && !room.fixed() &&
-                    !room.pan() && !g.levelLocksZoom() ? int(room.zoom()) : 3;
+                const int native=f.paused && room.outside() && !g.levelLocksZoom() ? int(room.zoom()) : 3;
                 if (native>=3 && native<=6)
                     c.rect(start+(native-3)*(end-start)/3-1,y+26,3,18,0xffcf43);
                 c.rect(mark-5,y+30,10,10,0);
@@ -292,9 +306,11 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
                 border(c,blend(10,200-w/2-9),blend(40,y-7),blend(380,w+18),blend(171,height));
             } else highlight(200-w/2-9,y-7,w+18,height);
             if (s==S::Audio || s==S::Settings) {
-                if (s!=S::Settings || !i || f.store.worldScale>Store::MinScale)
+                bool depth=s==S::Settings && (i==2 || i==3);
+                unsigned value=i==2 ? f.store.frontDepth : f.store.backDepth;
+                if (depth ? value>0 : s!=S::Settings || i!=1 || f.store.worldScale>Store::MinScale)
                     c.label(200-w/2-28,y,u"<",White);
-                if (s!=S::Settings || !i || f.store.worldScale<Store::MaxScale)
+                if (depth ? value<Store::MaxDepth : s!=S::Settings || i!=1 || f.store.worldScale<Store::MaxScale)
                     c.label(200+w/2+17,y,u">",White);
             }
         }

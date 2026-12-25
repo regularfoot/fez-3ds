@@ -286,8 +286,8 @@ def compare_reference(rows, reference):
             assert abs(float(r[k])-float(ref[k])) < .001, (ref["frame"], ref["event"], k, r[k], ref[k])
 
 
-def check(host, sd, route="atlas", *, telemetry_only=False, reference=None):
-    ticks, count = verify(host, sd, route, telemetry_only=telemetry_only)
+def check(host, sd, route="atlas", *, telemetry_only=False, reference=None, embedded=None):
+    ticks, count = verify(host, sd, route, telemetry_only=telemetry_only, embedded=embedded)
     scenes = re.findall(r"^LEVEL\(\w+, (\w+),", (Path(__file__).parents[1] / "source" /
                                                 "levels.inc").read_text(), re.M)
     labels = (host / f"{route}.bin.txt").read_text().splitlines()
@@ -305,7 +305,7 @@ def check(host, sd, route="atlas", *, telemetry_only=False, reference=None):
     check_lifts(rows, labels)
     if reference is not None:
         compare_reference(rows, reference)
-    if (sd / "fez-test.cfg").read_text().strip() in ("world-save", "world-save-log"):
+    if embedded is None and (sd / "fez-test.cfg").read_text().strip() in ("world-save", "world-save-log"):
         from check_resume import compare_writes, journal
         writes, _ = journal(sd, 0, four=False)
         compare_writes(writes, host / f"{route}.log")
@@ -365,5 +365,7 @@ if __name__ == "__main__":
     parser.add_argument("route", nargs="?", default="atlas")
     parser.add_argument("--telemetry-only", action="store_true")
     parser.add_argument("--reference", type=Path)
+    parser.add_argument("--embedded", type=Path, help="Standalone Atlas 3DSX used for this run")
     args = parser.parse_args()
-    check(args.host, args.sd, args.route, telemetry_only=args.telemetry_only, reference=args.reference)
+    check(args.host, args.sd, args.route, telemetry_only=args.telemetry_only, reference=args.reference,
+          embedded=args.embedded)

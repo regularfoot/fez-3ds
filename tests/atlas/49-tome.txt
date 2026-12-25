@@ -104,7 +104,7 @@ mark globe-ladder
 pad 134 u
 mark globe-attic
 falls 0
-press 512:27 32:50
+press 64:22 17:20 64:22 0:34 512:27 32:44
 check d0
 door globe
 falls 0

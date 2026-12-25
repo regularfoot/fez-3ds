@@ -17,13 +17,20 @@ int main(int argc,char** argv) {
     FilmScreen::wave(rgb.data());
     assert(!rgb.back());
     const auto range=std::minmax_element(rgb.begin(),rgb.end()-1);
-    assert(*range.first>=92 && *range.first<=95 && *range.second>=109 && *range.second<=112);
+    assert(*range.first>=55 && *range.first<=59 && *range.second>=145 && *range.second<=149);
+    // Repeating one waveform down every column turns the CRT into rings.
+    unsigned varied=0;
+    for (unsigned tile=0;tile<128;++tile) {
+        unsigned start=tile*64*3;
+        if (rgb[start]!=rgb[start+6]) ++varied;
+    }
+    assert(varied>110);
     static_assert(FilmScreen::vertices<=max);
     for (unsigned frame=0;frame<80;++frame) {
         FilmScreen::grid(buffer.data(),.99f,1,frame*Tick);
         for (unsigned i=0;i<FilmScreen::vertices;++i) {
             const Vertex& v=buffer[i];
-            assert(abs(v.x)<=200*64 && abs(v.y)<=120*64 && abs(v.u)<30000);
+            assert(abs(v.x)<=200*64 && abs(v.y)<=120*64 && abs(v.u)<30000 && abs(v.v)<30000);
         }
         assert(!buffer[FilmScreen::vertices].w);
     }

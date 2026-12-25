@@ -44,7 +44,7 @@ bool load(const char* root,const char* pattern,unsigned page,uint8_t* data,int w
 }
 
 bool overlayAt(int x,int y,Bubble b,bool prompt) {
-    int sx=b.w-12,sy=b.h-(game.speech()->below() ? 8 : 16);
+    int sx=b.w-6,sy=b.h-(game.speech()->below() ? 4 : 8);
     for (int j=0; j<b.h; ++j) {
         for (int i=0; i<b.w; ++i) {
             if (prompt && j>=sy && i>=sx && (texel(448+i-sx,j-sy)&255)) continue;
@@ -53,9 +53,9 @@ bool overlayAt(int x,int y,Bubble b,bool prompt) {
             if (pixel(actual,x+i,y+j)!=rgba>>8 || pixel(rightEye,x+i,y+j)!=rgba>>8) return false;
         }
     }
-    if (prompt && (x+sx+16>400 || y+sy+16>240)) return false;
+    if (prompt && (x+sx+8>400 || y+sy+8>240)) return false;
     unsigned matched=0,samples=0;
-    for (int j=0;j<16;++j) for (int i=0;i<16;++i) {
+    for (int j=0;j<8;++j) for (int i=0;i<8;++i) {
         unsigned rgba=texel(448+i,j);
         const int alpha=rgba&255;
         if (!alpha || x+sx+i>=400 || y+sy+j>=240) continue;
@@ -106,6 +106,32 @@ int main(int argc,char** argv) {
     f=std::fopen("build/data/panel.bin","rb");
     assert(f && panel.read(f));
     std::fclose(f);
+    // A partially typed line must start at the same margin as the
+    // finished one, with the same glyphs as ordinary speech.
+    {
+        auto* body=panel.strings[unsigned(Label::GEEZER_LETTER)];
+        char16_t saved[160];
+        std::memcpy(saved,body,sizeof(saved));
+        const bool russian=panel.find(u'ё') && panel.find(u'Ё');
+        const auto* sample=russian ? u"дом\n  ёж" : u"abc\n  hi";
+        const auto* shape=russian ? u"ДОМ\nЁЖ" : u"ABC\nHI";
+        std::copy_n(sample,9,body);
+        Page page{};
+        page.group=Letter;
+        static uint32_t reference[512*256];
+        Canvas c{panel,reference};
+        for (unsigned n : {3u,7u,8u}) {
+            panel.bubble(bubble,page,n);
+            c.clear(128);
+            c.smallLabel(10,9,shape,0x362f25);
+            char16_t last[]={shape[4],n==8 ? shape[5] : char16_t(0),0};
+            if (n>6) c.smallLabel(10,18,last,0x362f25);
+            for (int y=0;y<128;++y)
+                for (int x=0;x<108;++x)
+                    assert((texel(x,y)==0x362f25ff)==(reference[Canvas::offset(x,y)]==0x362f25ff));
+        }
+        std::memcpy(body,saved,sizeof(saved));
+    }
     if (replay) {
         unsigned index,page,button,count=0;
         while (std::scanf("%u %u %u",&index,&page,&button)==3) {
@@ -144,11 +170,21 @@ int main(int argc,char** argv) {
         if (p.below()) assert(b.w==16+8*int(p.topLines) && b.h<=177);
         else if (p.zu()) assert(b.h<=80);
         maxWidth=std::max(maxWidth,b.w);
-        if (p.group!=Letter) {
-            if (!p.below()) assert(b.h<=96);
+        if (p.group==Letter) {
+            assert(b.w==108 && b.h==128);
+            unsigned ink=0;
+            for (int y=0;y<136;++y)
+                for (int x=0;x<160;++x)
+                    if (texel(x,y)==0x362f25ff) {
+                        ++ink;
+                        assert(x>0 && x<b.w-1 && y>0 && y<b.h-1);
+                    }
+            assert(ink>0);
+        } else {
+            if (!p.below()) assert(b.h<=48 && b.w<=194);
             for (unsigned row=0; row<p.topLines; ++row) {
                 int w=measure(p.upper[row],p.zu());
-                assert(w>0 && (p.below() ? (w+1)/2<=b.h-16 : w<=b.w-24));
+                assert(w>0 && (p.below() ? (w+1)/2<=b.h-16 : (w+1)/2<=b.w-12));
             }
             unsigned ink=0,letters=0;
             for (int y=0;y<b.h;++y)

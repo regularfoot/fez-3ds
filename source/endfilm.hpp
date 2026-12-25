@@ -124,6 +124,7 @@ struct FilmMesh {
         float s=40*(1+39*sq(sq(u)));
         Point cap{(-.25f-.5f*u)*s,.75f*s,0};
         Point eye=scale(cap,-u);
+        eye.y-=s*.36f*4*u*(1-u);
         rect(add({.25f*u*s,-.5f*u*s,0},eye),s,s,pi*.25f*u,0xffffffff);
         rect(add(cap,eye),s*.5f,s*.5f,pi*.5f*u,0xff0000ff);
     }
@@ -196,6 +197,13 @@ struct FilmMesh {
                     Point u=scale(basis[(i+1)%3],-half),v=scale(basis[(i+2)%3],-half);
                     float light=.76f+.34f*basis[i].y+.19f*basis[i].x;
                     uint32_t c=fade(tint,bounded(light));
+                    if (outer) {
+                        // The cool reflected light stays on the cube's faces
+                        // as the camera moves from the outside to the cavity.
+                        constexpr uint32_t lit[]={0xffededea,0xffffffff,0xff8e8e7a};
+                        constexpr uint32_t inside[]={0xffffffff,0xff706f56,0xffb6b6a9};
+                        c=front ? lit[i] : inside[i];
+                    }
                     auto panel=[&](Point a,Point w,Point h) {
                         face(a,add(a,w),add(a,h),add(add(a,w),h),c);
                     };
@@ -207,14 +215,21 @@ struct FilmMesh {
                 }
             };
             bool reveal=e.film==F::AxisAppear;
-            float size=40*e.radius;
+            // Correct the accumulated scale drift in octaves. Keep the
+            // palette and alternating octants in sync at shell boundaries.
+            const float u=start ? 0.f : reveal ? 1.f : bounded(t/18);
+            const float drift=4.5f*u*u*u;
+            unsigned rewind=unsigned(drift+.5f);
+            if (rewind>e.recycledShells) rewind=e.recycledShells;
+            const unsigned first=e.recycledShells-rewind;
+            float size=40*e.radius*exp2f(rewind-drift);
             Point centers[15]{};
             float sizes[15]{};
             Point center{};
             float child=reveal ? size : size*.5f;
             int n=0;
             for (;n<15 && child>.15f;++n,child*=.5f) {
-                int sign=((e.recycledShells+n)%15)%2 ? -1 : 1;
+                int sign=((first+n)%15)%2 ? -1 : 1;
                 if (start) center=add(center,scale(diagonal,-sign*child*.5f));
                 centers[n]=center;
                 sizes[n]=child;
@@ -222,8 +237,9 @@ struct FilmMesh {
             while (n>0) {
                 --n;
                 if (sizes[n]>800) continue;
-                unsigned index=e.recycledShells+n;
-                shell(centers[n],sizes[n],(index%15)%2 ? -1 : 1,hsv(.5f+index/24.f,1,1),false);
+                unsigned index=first+n;
+                float hue=.5f+index/24.f-(index/15)*.0042f;
+                shell(centers[n],sizes[n],(index%15)%2 ? -1 : 1,hsv(hue,1,1),false);
             }
             if (start || (!reveal && e.radius<=20))
                 shell({},size,-1,0xffffffff,true);
@@ -293,7 +309,7 @@ struct FilmMesh {
             float l=sqrtf(x*x+y*y+1);
             float amount=powf(cycle,-fmaxf(0,ceilf(logf(fmaxf(.001f,fmaxf(fabsf(x),fabsf(y))*s*l/91))/logf(cycle))));
             float px=x*l*2.857143f*s*amount,py=y*l*2.857143f*s*amount/aspect;
-            float side=(.0075f-.007f*b)*s*amount;
+            float side=(.0045f-.0042f*b)*s*amount;
             if (side<.06f || fabsf(px)>202+side*2 || fabsf(py)>122+side*2) continue;
             uint32_t c=fade(0xffffffff,1-b,bounded(side)*opacity);
             float a=unit(seed+3)*2*pi;
@@ -368,11 +384,11 @@ struct FilmMesh {
             // The camera passes through a particle volume. Opaque faces
             // belong only to the reveal and would hide the inner points.
             if (!zoom && s<360) box({},s,0,e.angle,0xffffffff);
-            const float dot=zoom ? 1.9f : .68f;
+            const float dot=zoom ? 1.25f : .68f;
             for (unsigned i=0;i<2000;++i) {
                 Point p=iso({unit(i*3)-.5f,unit(i*3+1)-.5f,unit(i*3+2)-.5f},0,e.angle);
                 p=scale(p,s);
-                rect(p,dot,dot,0,0xffffffff);
+                rect(p,dot,dot,0,zoom ? 0x9fffffff : 0xffffffff);
             }
         }
     }
@@ -408,8 +424,8 @@ struct FilmMesh {
         bitmap[index]=(c>>24)|((c>>8)&0xff00)|((c<<8)&0xff0000u)|(c<<24);
     }
     void space(const F& e) {
-        float t=e.stepTime,s=400/e.radius,diffuse=quad(t/10),alpha=1-in((t-23)/3);
-        float points=1-in((t-5)/10);
+        float t=e.stepTime,s=400/e.radius,diffuse=quad(bounded((t-4.5f)/5)),alpha=1-in((t-23)/3);
+        float points=.25f*(1-in((t-5)/10));
         if (points>0) {
             float pitch=s*.125f*powf(1.00125f,t/Tick);
             for (int i=-120;i<120;++i) {
@@ -591,10 +607,10 @@ struct FilmMesh {
 };
 
 // The TV effect uses two coordinates. Snow samples a moving noise map.
-// The second coordinate follows the curved electron beam. One 1024x8
-// strip stores 80 cycles of the three phase-shifted colour channels.
+// The second coordinate follows the curved electron beam. Vary phase
+// across the tube so 211 cycles at 240p cannot form coherent rings.
 struct FilmScreen {
-    static constexpr int cols=40,rows=36,cycles=80;
+    static constexpr int cols=40,rows=36;
     static constexpr unsigned vertices=cols*rows*6;
     static constexpr float pi=float(M_PI);
     static float aperture(float t,float rate,float power) {
@@ -602,18 +618,16 @@ struct FilmScreen {
         return fminf(1e6f,fmaxf(4,a));
     }
     static void wave(uint8_t* out) {
-        // Average the beam over one LCD row. At 240p the original
-        // 211-cycle RGB pattern aliases into broad coloured rings.
-        constexpr float footprint=pi*150.f*720/(512*240);
+        // Integrate each subpixel. The 2x2 resolve combines two rows
+        // again, so using the LCD pitch here would wash out the colour.
+        constexpr float footprint=pi*150.f*720/(512*480);
         const float amplitude=.25f*sinf(footprint)/footprint;
-        for (int i=0;i<1024;++i) {
-            float angle=(i+.5f)*cycles*2*pi/1024;
+        for (int y=0;y<64;++y) for (int i=0;i<128;++i) {
+            float angle=(y*(150.f*720/(512*240))+FilmMesh::unit(y*128+i))*2*pi;
             uint8_t rgb[3];
             for (int c=0;c<3;++c) rgb[2-c]=uint8_t(255*(.4f+amplitude*sinf(angle+c))+.5f);
-            for (int y=0;y<8;++y) {
-                unsigned n=(i/8)*64+(i&1)+2*(y&1)+2*(i&2)+4*(y&2)+4*(i&4)+8*(y&4);
-                for (int c=0;c<3;++c) out[3*n+c]=rgb[c];
-            }
+            unsigned n=(y/8*16+i/8)*64+(i&1)+2*(y&1)+2*(i&2)+4*(y&2)+4*(i&4)+8*(y&4);
+            for (int c=0;c<3;++c) out[3*n+c]=rgb[c];
         }
     }
     // The mask multiplies the already composited image, including the
@@ -638,10 +652,10 @@ struct FilmScreen {
             for (int i=0;i<=cols;++i) {
                 float x=xx[i],y=yy[j],d=x*x+y*y;
                 float warped=y*(1+d*sqrtf(d));
-                float scan=(warped*(150.f*720/512)+phase)/cycles;
+                float scan=(warped*160+phase)/64;
                 uint8_t c=uint8_t(255*(1+k*(mx[i]*my[j]-1))+.5f);
                 row[i]={FilmMesh::fixed(400*x),FilmMesh::fixed(-240*y),0,64,
-                        int16_t(lroundf(scan*16384)),8192,c,c,c,255};
+                        int16_t(lroundf(x*400*128)),int16_t(lroundf(scan*16384)),c,c,c,255};
             }
             if (!j) continue;
             const Vertex* last=line[1-(j&1)];

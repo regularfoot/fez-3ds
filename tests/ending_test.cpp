@@ -84,6 +84,32 @@ void extraControls() {
     std::puts("OK: first-person locks, camera range, five exit buttons, flight after each ending and landing");
 }
 
+void framing() {
+    for (unsigned level=0;level<LocationCount;++level) {
+        if (!g.levels[level].info.portals || level==AreaStargate ||
+            level==AreaVillageville3DEnd32 || level==AreaVillageville3DEnd64) continue;
+        for (unsigned entry=0;entry<g.levels[level].info.portals;++entry) {
+            g.newGame();
+            begin(level,entry);
+            const auto& r=g.room();
+            const auto start=g.camera;
+            for (unsigned scale=Store::MinScale;scale<=Store::MaxScale;++scale) {
+                g.flow.store.worldScale=scale;
+                g.camera=start;
+                float pixels=g.pixelsPerUnit();
+                if (r.outside()) assert(pixels==4*scale);
+                for (int k=0;k<90;++k) g.follow(Tick);
+                assert(fabsf(r.across(g.player.pos)-r.across(g.camera))*pixels<=193);
+                assert(fabsf(g.player.pos.y+.5f-g.camera.y)*pixels<=112);
+                g.act=Act::DotSpiral;
+                assert(g.zoom()==r.zoom());
+                g.act=Act::Free;
+            }
+        }
+    }
+    g.flow.store.worldScale=Store::DefaultScale;
+}
+
 void gate() {
     g.newGame();
     begin(AreaStargate);
@@ -195,8 +221,13 @@ void ending(bool full) {
     assert(g.phase!=Playing);
     for (unsigned i=0;i<400 && g.phase!=Playing;++i) g.tick({});
     assert(g.endingVillage() && e.stage==F::LastVillage && e.full==full);
+    assert(e.villageFade()==1);
+    float village=1;
     unsigned films=0,ticks=0;
     while (g.flow.screen==Screen::Play && ticks++<20000) {
+        assert(e.villageFade()>=0 && e.villageFade()<=village);
+        village=e.villageFade();
+        if (e.film!=F::Wait || e.time>=.9375f) assert(village==0);
         films|=1u<<e.film;
         assert(std::isfinite(g.zoom()) && g.zoom()>0);
         g.tick(control);
@@ -245,6 +276,7 @@ int main(int argc,char** argv) {
     assert(argc==2);
     load(argv[1]);
     extraControls();
+    framing();
     gate();
     ending(false);
     ending(true);

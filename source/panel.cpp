@@ -122,12 +122,12 @@ void Canvas::smallLabel(int x,int y,const char16_t* text,unsigned rgb) {
             pen+=17;
             continue;
         }
-        auto* g=font.find(*text);
+        auto* g=font.find(*text,zu);
         if (!g) continue;
         for (int j=0;j<g->height;j+=2)
             for (int i=0;i<g->width;i+=2)
                 if (g->rows[j]&(1u<<i))
-                    pixel(x+(pen+g->left+i)/2,y+(g->top-8+j)/2,rgb);
+                    pixel(x+(pen+g->left+i)/2,y+(g->top-(zu ? 1 : 8)+j)/2,rgb);
         pen+=g->advance;
     }
 }
@@ -143,26 +143,35 @@ void Canvas::centered(int x,int y,const char16_t* text,unsigned rgb,int scale,in
 
 Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters) const {
     Canvas c{*this,tiled,p.zu()};
+    constexpr int dialogueStep=9;
     if (p.group==Letter) {
-        c.clear(224);
-        c.image(Art::Mail,-54,-32,256,256);
-        // Wrap once, then reveal a prefix with a fixed left margin. Never
-        // measure a partial line to decide where the next glyph goes.
+        c.clear(136);
+        c.image(Art::Mail,-34,-20,160,160);
         char16_t visible[160]{};
         auto* letter=text(Label::GEEZER_LETTER);
-        for (unsigned i=0;i<characters && i<159 && letter[i];++i) visible[i]=letter[i];
-        int y=12;
+        // The dialogue is authored in capitals, the letter in mixed case.
+        // Keep one glyph per reveal tick, including on existing imports.
+        for (unsigned i=0;i<characters && i<159 && letter[i];++i) {
+            char16_t ch=letter[i];
+            if (ch>=u'a' && ch<=u'z') ch-=u'a'-u'A';
+            else if (ch>=u'а' && ch<=u'я') ch-=u'а'-u'А';
+            else if (ch==u'ё') ch=u'Ё';
+            visible[i]=ch;
+        }
+        constexpr int leftMargin=10;
+        int y=9;
         const char16_t* row=visible;
         while (*row) {
-            c.label(12,y,row,0x362f25);
-            y+=*row=='\n' ? 9 : 15;
+            while (*row==u' ' || *row==u'\t') ++row;
+            c.smallLabel(leftMargin,y,row,0x362f25);
+            y+=*row==u'\n' ? 6 : dialogueStep;
             while (*row && *row!='\n') ++row;
             if (*row) ++row;
         }
         auto* assist=text(Label::AchievementInTrialResume);
-        c.label(194,7,assist,0x101010);
-        c.label(192,5,assist,0x80ff80);
-        return {172,204};
+        c.smallLabel(194,5,assist,0x101010);
+        c.smallLabel(193,4,assist,0x80ff80);
+        return {108,128};
     }
     if (p.below()) {
         // The hexahedron speaks in vertical Zu columns. Keep one authored
@@ -189,33 +198,34 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters) const {
                 pen+=g->advance;
             }
         }
-        c.image(Art::Prompt,448,0,16,16);
+        c.image(Art::Prompt,448,0,8,8);
+        // These columns are already drawn at one pixel per stroke.
         return {w,h};
     }
     c.clear(128);
-    constexpr int pad=12;
-    int step=p.zu() ? 14 : 18;
-    int w=82,h=int(p.topLines)*step+14;
+    constexpr int pad=6;
+    int step=p.zu() ? 7 : dialogueStep;
+    int w=41,h=int(p.topLines)*step+7;
     for (unsigned i=0;i<p.topLines;++i) {
-        int width=c.width(p.upper[i])+pad*2;
+        int width=(c.width(p.upper[i])+1)/2+pad*2;
         if (width>w) w=width;
     }
-    w=(w+1)&~1;
+    if (h<16) h=16;
     constexpr int top=0;
-    c.rect(16,top,w-32,h,0);
-    c.rect(0,top+16,w,h-32,0);
-    c.image(Art::NW,0,top,16,16);
-    c.image(Art::NE,w-16,top,16,16);
-    c.image(Art::SW,0,top+h-16,16,16);
-    c.image(Art::SE,w-16,top+h-16,16,16);
-    c.image(Art::Tail,w/2-6,h,8,8);
+    c.rect(8,top,w-16,h,0);
+    c.rect(0,top+8,w,h-16,0);
+    c.image(Art::NW,0,top,8,8);
+    c.image(Art::NE,w-8,top,8,8);
+    c.image(Art::SW,0,top+h-8,8,8);
+    c.image(Art::SE,w-8,top+h-8,8,8);
+    c.image(Art::Tail,w/2-3,h,4,4);
     for (unsigned i=0;i<p.topLines;++i) {
         const auto* line=p.upper[i];
-        c.label((w-c.width(line))/2,top+(p.zu() ? 8 : 11)+step*i,line,0xffffff);
+        c.smallLabel((w-(c.width(line)+1)/2)/2,top+(p.zu() ? 4 : 5)+step*i,line,0xffffff);
     }
     // The button is an independent sprite sharing the page's texture.
-    c.image(Art::Prompt,448,0,16,16);
-    return {w,h+8};
+    c.image(Art::Prompt,448,0,8,8);
+    return {w,h+4};
 }
 
 Bubble Panel::scroll(uint32_t* tiled,Label id) const {

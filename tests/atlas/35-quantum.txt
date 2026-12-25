@@ -1,4 +1,4 @@
-press 256:27 16:72 32:15 16:48 64:22 129:10 0:20
+press 32:82 0:60 256:27 16:10 256:27 16:8 128:18 129:10 0:20
 check d4
 door bell_tower
 falls 0
@@ -28,15 +28,15 @@ press 32:10 17:20 32:15 64:22 0:29
 check y 0 20 0 -1 1
 mark q-20
 falls 0
-press 17:20 16:15 129:10 16:24 33:20 32:15 64:16 0:25
+press 512:27 32:13 33:38 64:16 33:20 256:27 32:18 64:22 0:29
 check y 0 25 0 -1 1
 mark q-25
 falls 0
-press 32:10 33:38 32:10
+press 32:39 33:38 32:8
 check y 0 27 0 -1 1
 mark q-27
 falls 0
-press 256:27 16:24 17:20 32:15 64:22 0:29
+press 32:13 256:27 16:26 17:38 64:22 0:29
 check y 0 30 0 -1 1
 mark q-30
 falls 0
@@ -48,15 +48,15 @@ press 256:27 17:20 16:15 32:15 16:15 17:38 32:10
 check y 0 36 0 -1 1
 mark q-36
 falls 0
-press 17:20 32:15 256:27 64:16 0:25
+press 256:27 1:15 32:30 512:27 33:38 32:8
 check y 0 39 0 -1 1
 mark q-39
 falls 0
-press 33:20 32:15 64:16 0:25
+press 17:38 64:10
 check y 0 42 0 -1 1
 mark q-42
 falls 0
-press 16:10 33:20 32:15 64:16 0:25
+press 256:27 16:13 17:20 32:9 96:17 0:24
 check y 0 45 0 -1 1
 mark q-45
 falls 0
@@ -87,7 +87,7 @@ mark q-stepping-1
 press 16:10 32:24 1:33 96:17 32:9
 check p 41 53 67.5 0 1.45
 mark q-stepping-2
-press 32:30 1:33 96:17 32:9
+press 32:29 1:33 96:17 32:9
 check p 34 53 43.5 0 1.5
 mark q-stepping-3
 press 17:20 32:15 64:16 0:25
@@ -118,7 +118,7 @@ press 256:27 17:38 32:10
 check y 0 73 0 -1 1
 mark q-73
 falls 0
-press 17:38 32:10
+press 16:10 17:38 32:8
 check y 0 75 0 -1 1
 mark q-75
 falls 0
@@ -127,7 +127,7 @@ press 16:13 17:38 64:10
 check p 40.5 77 34.5 3 .73
 mark q-77
 falls 0
-press 17:38 32:10
+press 16:10 17:38 32:10
 check y 0 79 0 -1 1
 mark q-79
 falls 0

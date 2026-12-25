@@ -17,9 +17,17 @@
 !/tools/
 !/tools/*.py
 !/tools/*.sh
+!/tools/sync/
+!/tools/sync/*.cpp
+!/tools/sync/*.c
+!/tools/sync/*.h
+!/tools/sync/FEZ-Sync.command
 !/tests/
 !/tests/*.cpp
 !/tests/*.hpp
+!/tests/physics_checks.inc
+!/tests/static_views.inc
+!/tests/glasses_lcd.inc
 !/tests/*.py
 !/tests/coverage_report.html
 !/tests/biome_report.html
@@ -37,6 +45,7 @@ __pycache__/
 !/home/
 !/home/fez.rsf
 !/home/mini.sh
+!/home/home_art.py
 
 !/.github/
 !/.github/workflows/

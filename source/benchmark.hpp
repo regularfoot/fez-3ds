@@ -4,6 +4,14 @@
 namespace fez {
 struct Game;
 namespace bench {
+#ifdef FEZ_PHYSICS_TEST
+bool fullRiftPass();
+void focus(Game& g);
+void effects(bool composed,unsigned visible,unsigned quads);
+void summary();
+#else
+inline bool fullRiftPass() { return false; }
+#endif
 enum Segment { Simulation,Sound,Setup,Sky,Terrain,Residents,Environment,Collectibles,
                Contact,PlayerSprite,Shadows,Liquid,Rain,Grade,Prizes,Effects,Submit,SegmentCount };
 #ifdef FEZ_DIAGNOSTICS

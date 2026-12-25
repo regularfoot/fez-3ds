@@ -11,9 +11,9 @@ const char* path;
 u32 context=0,frameNumber=0;
 constexpr const char* names[]={
     "idle","input","update","audio","checkpoint","bottom","wait-gpu","prepare","left","right","submit",
-    "trace","film","geometry","lighting"
+    "trace","film","geometry","lighting","resolve-left","resolve-right","combine","swap"
 };
-static_assert(sizeof(names)/sizeof(*names)==StageCount && StageCount<=16);
+static_assert(sizeof(names)/sizeof(*names)==StageCount && StageCount<=32);
 static_assert(LocationCount<=256 && unsigned(Screen::Flight)<32 && unsigned(Act::DotPan)<32);
 const char* screenName(u32 screen) {
     switch (Screen(screen)) {
@@ -36,10 +36,10 @@ void monitor(void*) {
             // One line per stall, never touch a save file. No SD I/O during
             // normal frames. A hard system lock can prevent even this write.
             if (FILE* f=fopen(path,"a")) {
-                unsigned location=(value>>4)&255,screen=(value>>12)&31;
+                unsigned location=(value>>5)&255,screen=(value>>13)&31;
                 fprintf(f,"time=%llu frame=%lu stage=%s scene=%s screen=%s(%u) phase=%lu act=%lu slot=%lu stereo=%lu\n",
-                        osGetTime(),current,names[value&15],sceneFiles[location],screenName(screen),screen,
-                        (value>>17)&3,(value>>19)&31,1+((value>>24)&3),(value>>26)&1);
+                        osGetTime(),current,names[value&31],sceneFiles[location],screenName(screen),screen,
+                        (value>>18)&3,(value>>20)&31,1+((value>>25)&3),(value>>27)&1);
                 fclose(f);
             }
         }
@@ -52,6 +52,13 @@ void monitor(void*) {
 void start(bool test) {
 #ifdef FEZ_DIAGNOSTICS
     path=test ? "sdmc:/fez-stall.log" : FEZ_SAVE_DIRECTORY "/stall.log";
+    // The test runner reuses the same SD root. Keep earlier stalls for
+    // inspection without charging them to every subsequent replay.
+    if (test) {
+        char archive[80];
+        snprintf(archive,sizeof archive,"sdmc:/fez-stall-%llu.log",osGetTime());
+        rename(path,archive);
+    }
 #else
     (void)test;
     path=FEZ_SAVE_DIRECTORY "/stall.log";
@@ -61,8 +68,8 @@ void start(bool test) {
 }
 void frame(unsigned index) { __atomic_store_n(&frameNumber,index,__ATOMIC_RELAXED); }
 void mark(Stage stage,const Game& g) {
-    u32 value=stage==Idle ? 0 : u32(stage)|(u32(g.location)<<4)|(u32(g.flow.screen)<<12)|
-              (u32(g.phase)<<17)|(u32(g.act)<<19)|(g.flow.slot<<24)|(u32(gfxIs3D())<<26);
+    u32 value=stage==Idle ? 0 : u32(stage)|(u32(g.location)<<5)|(u32(g.flow.screen)<<13)|
+              (u32(g.phase)<<18)|(u32(g.act)<<20)|(g.flow.slot<<25)|(u32(gfxIs3D())<<27);
     __atomic_store_n(&context,value,__ATOMIC_RELAXED);
 }
 void stop() {

@@ -70,7 +70,7 @@ void Game::reset(bool sameVisit) {
     phaseTime=fade=turnTime=0;
     turnDir=queuedTurn=0;
     camera=room().info.focus;
-    if (room().outside() && !room().fixed() && !room().pan() && (entry || location==AreaMineWrap))
+    if (room().outside() && (entry || (room().info.flags&(4|16)) || location==AreaMineWrap))
         camera=room().point(room().across(player.pos),player.pos.y+1.5f,
                                                        room().depth(player.pos));
     lockDoor=room().outside();
@@ -81,6 +81,23 @@ void Game::reset(bool sameVisit) {
         camera={0,.125f,0};
     }
     markGround();
+}
+
+// A wall can push the player just outside a rotating body's depth while
+// its projected top still supports his feet. Its phase resets on load.
+static bool transientFloor(const Room& room,const Player& player) {
+    if (!room.shapeCount) return false;
+    auto plane=room.collision(player.background);
+    float x=room.across(player.pos)*(player.background ? -1.f : 1.f);
+    float depth=room.depth(player.pos)*(player.background ? -1.f : 1.f);
+    for (const auto& p:plane.contacts(x-Player::Radius,x+Player::Radius)) {
+        if (!p.shape() || !p.solid() || p.hi<x-Player::Radius ||
+            fabsf(p.y-player.pos.y)>.0125f) continue;
+        auto actor=room.bodies[room.shapes[p.shape()-1].body].actor;
+        if ((actor==SpinBlock || actor==RotatingGroup) && plane.supportsFeet(p,x,depth))
+            return true;
+    }
+    return false;
 }
 
 void Game::markGround() {
@@ -589,7 +606,7 @@ void Game::follow(float dt,Input in) {
     camera.x+=(target.x-camera.x)*horizontal;
     camera.z+=(target.z-camera.z)*horizontal;
     camera.y+=(target.y-camera.y)*fminf(1,dt*(player.grounded ? 7.f : 4.5f));
-    if (location==AreaMineWrap)
+    if (location==AreaMineWrap || location==AreaPyramid)
         camera.y=fmaxf(player.pos.y+.5f-limitY,fminf(player.pos.y+.5f+limitY,camera.y));
     // At 2x a fast descent can leave the screen before free fall starts.
     if (r.outside() && !player.grounded && player.vertical<0 && !player.ignoreFall)
@@ -621,7 +638,7 @@ void Game::moveSky(float dt) {
     const auto& r=room();
     if (air.clouds.masks)
         air.clouds.tick(dt,r.info.width,r.info.depth,r.across(camera),camera.y,
-                        (r.side&1) ? r.info.depth : r.info.width,drawAngle(),
+                        (r.side&1) ? r.info.depth : r.info.width,drawAngle()+sight.yaw*float(2/M_PI),
                         !turning() && !enteringTunnel && !sight.active && effect!=Reward::Chest);
     if (!r.hasLayers()) return;
     skyWind+=dt*(260.f/360.f)*r.sky.wind*.025f;
@@ -728,7 +745,10 @@ void Game::tick(Input input, float dt) {
     tickScene(player.clip==Die ? Input{} : input,dt);
     // Keep scene cuts and the title flight independent of the field zoom.
     // A second Dot line can arrive while we are still easing back to play.
-    if (location!=before || flow.screen==Screen::Flight || flow.screen==Screen::Zoom)
+    // The flyover starts after the door transition, when the new level
+    // is already current. Its first frame must use the scripted zoom.
+    if ((act==Act::DotSpiral && actTime==0) || location!=before ||
+        flow.screen==Screen::Flight || flow.screen==Screen::Zoom)
         framingTime=0;
     else if (film!=filmCamera() && flow.screen==Screen::Play) {
         framingFrom=previous;
@@ -891,7 +911,16 @@ void Game::simulate(Input input,float dt) {
     if (phase==Playing && !cinematic()) updateTips(dt,input);
     recovery=fmaxf(0,recovery-dt);
     reloadFade=fmaxf(0,reloadFade-dt);
-    if (!cinematic()) elapsed+=dt;
+    const bool dotFlight=act==Act::DotPan || act==Act::DotTour || act==Act::DotSpiral;
+    if (!cinematic() || dotFlight) elapsed+=dt;
+    // The flyover skips mechanismStep. Advance only decorative rotation
+    // (the village mill in current packs), leaving puzzle state frozen.
+    if (dotFlight) {
+        const auto& r=room();
+        for (unsigned i=0;i<r.bodyCount;++i)
+            if (r.bodies[i].actor==RotatingArt)
+                machines.poses[i].rotateArt(r.bodies[i],dt);
+    }
     if (phase==Playing) {
         if ((room().hasGate() || warp.travelling) && warpStep(input,dt)) return;
         if (enteringTunnel) { crossTunnel(dt); return; }
@@ -979,7 +1008,10 @@ void Game::simulate(Input input,float dt) {
                 return;
             } else if (player.grounded && !player.motion && standingOn()<0 && fabsf(player.speed)<.5f) {
                 safeTime+=dt;
-                if (safeTime>=.17f) markGround();
+                if (safeTime>=.17f) {
+                    if (transientFloor(room(),player)) safeTime=0;
+                    else markGround();
+                }
             } else safeTime=0;
             checkItems();
         }
@@ -1011,7 +1043,7 @@ void Game::simulate(Input input,float dt) {
                 settleWater();
                 entryActions();
                 markGround();
-                if (!room().pan() && !room().fixed() && room().outside() &&
+                if (room().outside() &&
                     (entry || location==Tower || location==Core || location>Elders)) {
                     camera=player.pos;
                     camera.y+=1.5f;

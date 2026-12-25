@@ -9,7 +9,8 @@ STATE_OFFSET = 12 + 4 * (3 * LEVELS + LEVELS // 32 + 1)
 HISTORY_OFFSET = STATE_OFFSET + FIELDS.size
 HISTORY_SIZE = 8 + 16 + LEVELS * (3 * 4 + 2 * 2)
 SIZES = {b"F3S2": HISTORY_OFFSET + 4, b"F3S3": HISTORY_OFFSET + HISTORY_SIZE + 4}
-FOUR_WRITES = 111
+# Controller route through the revised Arch and Two Walls pickups.
+FOUR_WRITES = 110
 
 
 def valid_record(data):

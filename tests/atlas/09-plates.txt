@@ -1,25 +1,28 @@
-press 16:26 64:110 512:27 33:20 32:9 64:22 33:20 64:22 0:34 512:27 96:38 32:22
+press 16:24 64:110 512:27 33:20 32:15 33:20 64:44 33:20 64:22 0:34 512:27 32:60
 check p 25.3 24 21.5 0 .45
 falls 0
 pad 1 X
 pad 130
+pivot 0 3
 mark red-pivot
 falls 0
-press 16:13 80:19 16:13 256:27 16:13 80:19 16:26 80:19 64:110 512:27 16:7
+press 16:13 80:19 16:13 256:27 16:13 80:19 16:26 80:19 64:264 512:27 16:7
 check p 19.3 29 21.5 0 .45
 falls 0
 pad 1 X
 pad 130
+pivot 1 3
 mark second-triple-pivot
 falls 0
-press 32:13 256:27 64:110 512:27 96:53
+press 32:13 256:27 64:264 512:27 96:53
 check p 13.3 34 21.5 0 .45
 falls 0
 pad 1 X
 pad 130
+pivot 2 3
 mark third-triple-pivot
 falls 0
-press 32:10 33:20 32:15 512:27 32:15 1:15 64:6
+press 32:10 33:20 32:15 512:27 32:15 1:15 64:22
 check y 0 38 0 -1 1
 falls 0
 press 33:20 64:22 0:19
@@ -55,7 +58,7 @@ walk -10.5
 pad 90 Au
 pad 30
 falls 0
-press 16:24 32:24 17:20 64:22 33:20 80:17 1:15 128:18 32:11
+press 16:24 32:24 17:20 64:55 33:20 80:17 1:15 128:45 32:11
 check y 0 22 0 -1 1
 falls 0
 walk -13.6
@@ -76,38 +79,38 @@ press 32:10 33:20 64:22 32:6
 check y 0 36 0 -1 1
 falls 0
 mark spinning-platform
-press 512:27 17:20 32:15 64:22 0:19
+press 32:34 33:20 128:18 64:22 0:19
 check y 0 39 0 -1 1
 falls 0
 mark pillar-of-three
-press 16:24 1:15 64:22 32:10
+press 32:24 256:27 16:10 256:27 16:10 17:11
 check i0
-press 32:10
+press 512:27 64:22 128:18 256:27 32:1
 check y 0 39 0 -1 1
 falls 0
 idle
 falls 0
 mark plate-bit
-press 32:10 1:15 64:44 32:24 33:20 64:22 32:6
+press 32:16 1:15 64:44 32:24 33:20 64:22 32:6
 check y 0 41 0 -1 1
 falls 0
 mark upper-spinner
-press 512:27 16:10 17:38 64:38 0:18
+press 512:27 16:13 17:38 64:38 0:18
 check y 0 43 0 -1 1
 falls 0
 press 17:20 16:15 64:22 1:15 64:22 256:27 32:7
 check y 0 46 0 -1 1
 falls 0
 mark first-rotating-plate
-press 33:20 32:30 1:15 128:18 32:11
+press 32:24 16:24 32:34 33:20 32:30 1:15 64:22 256:27 32:5
 check y 0 50 0 -1 1
 falls 0
 mark opposed-plates
-press 33:20 256:27 16:15 256:27 64:22 32:24 17:20 64:22 0:19
+press 512:27 32:24 33:20 32:30 33:20 64:22 0:19
 check y 0 55 0 -1 1
 falls 0
 mark plate-balcony
-press 16:24 17:38 64:22 0:34 1:15 0:269
+press 33:20 64:22 0:34 1:15 0:268
 check i1
 idle
 falls 0

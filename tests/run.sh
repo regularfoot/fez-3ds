@@ -15,6 +15,8 @@ build_test() {
     "$CXX" -std=c++17 -Wall -Wextra -Werror -O2 -ffp-contract=off -Isource "$@"
 }
 CXX=${CXX:-c++}
+build_test tests/rift_bounds_test.cpp -o "$host/rift-bounds"
+"$host/rift-bounds"
 build_test tests/frame_budget_test.cpp -o "$host/frame-budget"
 "$host/frame-budget"
 build_test tests/title_test.cpp -o "$host/title"
@@ -43,13 +45,16 @@ for unit in room panel story game adventure elders warp flow save menu; do
     build_test -c "source/$unit.cpp" -o "$host/$unit.o"
     objects="$objects $host/$unit.o"
 done
-for test in room fall route dialogue flow packed travel background world collection mechanisms blocks hazards vines owls wildlife first_person ending endfilm explore warp; do
+for test in room fall route dialogue flow packed travel background world collection mechanisms blocks hazards vines owls wildlife first_person ending endfilm explore warp physics footing; do
     build_test "tests/${test}_test.cpp" $objects -o "build/$test-test"
 done
 build/room-test build/data/room.bin build/data/panel.bin
 build/fall-test build/data
 build/route-test build/data
 build/world-test build/data
+build/physics-test build/data > "$host/physics.log"
+tail -n 1 "$host/physics.log"
+build/footing-test build/data
 build/mechanisms-test build/data
 build/blocks-test build/data
 build/hazards-test build/data

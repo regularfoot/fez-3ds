@@ -1,4 +1,4 @@
-"""Package an offline importer from the pinned public v1.0.1 assets only."""
+"""Package an offline importer from the pinned public v1.0.2 assets only."""
 from pathlib import Path
 import hashlib
 import importlib.metadata
@@ -68,7 +68,7 @@ shutil.copyfile(source/"COPYING.LGPLv2.1",licenses/"FFmpeg-LGPL.txt")
 shutil.copyfile(work/"ffmpeg-7.1.3.tar.xz",licenses/"ffmpeg-7.1.3.tar.xz")
 shutil.copyfile(root/"tools/importer_ffmpeg.sh",licenses/"importer_ffmpeg.sh")
 shutil.copyfile(root/"NOTICE.md",out/"NOTICE.md")
-(out/"README.txt").write_text("""FEZ³DS 1.0.1 — Offline installer
+(out/"README.txt").write_text("""FEZ³DS 1.0.2 — Offline installer
 Extract the entire ZIP. Open FEZ-Importer. Choose your own FEZ 1.12 installation
 and the SD card root. Back up saves first. Review the folders and click Install.
 Launch via Homebrew Launcher or use FBI to install /cias/FEZ-Mini.cia.

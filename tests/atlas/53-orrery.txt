@@ -1,10 +1,10 @@
 mark visitor-column
-press 1:15 512:27 32:30 96:17 33:20 0:60 33:20 0:60 32:66
+press 1:15 512:27 32:30 96:17 33:20 0:60 33:20 0:60 32:67
 check d2
 door orrery
 falls 0
 mark orrery-entry
-press 16:48 17:38
+press 16:51 17:38
 check y 0 50 0 -1 1
 mark orrery-50
 falls 0
@@ -27,7 +27,7 @@ face 1
 pad 78
 mark orrery-orbit-3
 falls 0
-press 512:27 16:6 129:10 32:15 129:10 0:60 16:19
+press 512:27 16:6 129:10 32:15 129:10 0:60 16:20
 check d0
 door orrery_b
 mark planet-inner

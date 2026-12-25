@@ -320,11 +320,22 @@ void scriptedBolts() {
     std::puts("OK: four return doors, three automatic bolt calls, all projections and rider exclusion");
 }
 
+void waitHeld(int frames) {
+    Input in{};
+    in.interactHeld=true;
+    for (int i=0;i<frames;++i) g.tick(in);
+    require(g.machines.handle>=0,"valve released early");
+}
+
 void sharedWater() {
     g.newGame();
     begin(AreaWaterWheel);
     controller(findBody(Valve));
-    wind(-1);
+    for (int turn=0;turn<5;++turn) {
+        wind(-1);
+        waitHeld(65);
+        require(close(g.room().water,12-turn),"one unit per turn");
+    }
     release();
     for (int i=0;i<320;++i) g.mechanismStep({},Tick);
     require(close(g.room().water,8) && close(g.history.waterOffset(),-5),"wheel drawdown");
@@ -347,7 +358,10 @@ void sharedWater() {
     require(connected==11,"water network");
     begin(AreaWaterWheel);
     controller(findBody(Valve));
-    wind(1);
+    for (int turn=0;turn<6;++turn) {
+        wind(1);
+        waitHeld(65);
+    }
     release();
     for (int i=0;i<400;++i) g.mechanismStep({},Tick);
     begin(Lighthouse);
@@ -374,10 +388,28 @@ void winding() {
     begin(AreaSewerStart);
     require(close(g.room().water,25),"restored water");
     controller(valve);
+    unsigned raft=findBody(Raft);
+    wind(-1);
+    waitHeld(80);
+    require(g.room().water<24 && g.room().water>22,"partial drain");
+    require(fabsf(g.machines.poses[raft].center(g.room().bodies[raft]).y-
+                  g.room().water+.3125f)<.1f,"raft lag while holding valve");
+    require(verify(raft)>0,"raft contact");
+    waitHeld(120);
+    require(close(g.room().water,22),"three-second valve timeout");
     wind(-1);
     release();
     for (int k=0;k<400;++k) g.mechanismStep({},Tick);
     require(close(g.room().water,19),"drain");
+    g.newGame();
+    begin(AreaSewerStart);
+    g.room().water=24.5f;
+    controller(valve);
+    wind(-1);
+    waitHeld(200);
+    release();
+    begin(AreaSewerStart);
+    require(close(g.room().water,21.5f),"fractional level after reload");
 
     begin(AreaPivotTwo);
     unsigned bolt=findBody(Bolt);

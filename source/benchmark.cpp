@@ -1,5 +1,8 @@
 #ifdef FEZ_DIAGNOSTICS
 #include "benchmark.hpp"
+#ifdef FEZ_PHYSICS_TEST
+#include "../tests/physics_reports.hpp"
+#endif
 #include "room.hpp"
 #include <3ds.h>
 #include <citro3d.h>
@@ -8,11 +11,20 @@
 namespace fez::bench {
 namespace {
 constexpr unsigned Warm=30, Count=120, Span=Warm+Count+1;
+#ifdef FEZ_PHYSICS_TEST
+enum Path { NoHoles, FullScreen, Bounded, RedCyan, Adaptive, Paths };
+constexpr const char* labels[]={"no-holes","full-screen","bounded","red-cyan","adaptive"};
+#else
 enum Path { Original, Full, Half, Native, Automatic, Paths };
 constexpr const char* labels[]={"before","full","half","native","auto"};
+#endif
 enum Subject { Play, Goggles, Logo };
 struct Trial { unsigned room; bool stereo,turn; Subject subject=Play; };
 constexpr Trial trials[]={
+#ifdef FEZ_PHYSICS_TEST
+    {AreaRails,false,false},{AreaRails,true,false},
+    {Waterfall,true,true},{AreaRails,true,true},
+#else
     {House,false,false},{House,true,false},
     {Village,false,false},{Village,true,false},
     {World,false,true},{World,true,true},
@@ -20,12 +32,20 @@ constexpr Trial trials[]={
     {AreaClock,true,false},{AreaMineWrap,true,false},
     {AreaLava,true,false},{AreaObservatory,true,false},
     {World,true,false,Goggles},{House,true,false,Logo},
+#endif
 };
 constexpr unsigned Runs=sizeof(trials)/sizeof(*trials)*Paths;
+#ifdef FEZ_PHYSICS_TEST
+constexpr unsigned interval(unsigned) { return 1; }
+#else
 constexpr unsigned interval(unsigned index) {
     return index%Paths==Automatic && trials[index/Paths].subject==Goggles ? 2 : 1;
 }
+#endif
 struct Totals {
+#ifdef FEZ_PHYSICS_TEST
+    unsigned composed=0,holes=0,peak=0,quads=0;
+#endif
     uint32_t segments[SegmentCount]{};
     uint32_t usec=0,vblanks=0,misses=0,noSync=0;
     uint32_t logic=0,render=0,queue=0,wait=0;
@@ -56,11 +76,51 @@ void reset(bool enabled) {
     run=step=0;
     if (active) for (auto& t:results) t={};
 }
+#ifdef FEZ_PHYSICS_TEST
+bool reference() { return false; }
+static void saveTrial(unsigned index);
+bool fullRiftPass() { return active && run%Paths==FullScreen; }
+void focus(Game& g) {
+    // Keep the same cluster framed across all paths and quarter-turns.
+    g.camera=trial().room==AreaRails ? Vec3{25,18,6} : Vec3{19,26,9};
+}
+void effects(bool composed,unsigned visible,unsigned quads) {
+    if (!active || step<Warm || step==Span-1) return;
+    results[run].composed+=composed;
+    auto& t=results[run];
+    t.holes+=quads!=0;
+    if (visible>t.peak) t.peak=visible;
+    if (quads>t.quads) t.quads=quads;
+}
+void summary() {
+    if (run+1!=Runs || step!=Span-1) {
+        printf("FPS test interrupted\n");
+        return;
+    }
+    if (!reports::archive(envIsHomebrew())) printf("Could not archive both runs\n");
+    for (unsigned i=0;i<Runs;++i) {
+        const auto& t=results[i];
+        bool stereo=trials[i/Paths].stereo;
+        bool color=stereo && i%Paths==RedCyan;
+        bool ok=t.composed==(color ? Count : 0) && t.stereo==(stereo && !color ? Count : 0)
+             && t.one+t.two+t.four==Count && (color ? t.one==Count : i%Paths==Adaptive || t.four==Count)
+             && (i%Paths==NoHoles ? !t.holes : t.holes==Count && t.peak>=8);
+        const char* name=i%Paths==RedCyan && !stereo ? "locked" : labels[i%Paths];
+        printf("%s %s %-11s %5.1f FPS %s\n",trials[i/Paths].room==Waterfall ? "Falls" :
+               trials[i/Paths].turn ? "Spin " : "Rails",stereo ? "3D":"2D",name,
+               t.usec ? 1e6*Count/t.usec : 0.,ok ? "":"CHECK");
+    }
+}
+// Restoring the default display after anaglyph also restores the game's
+// sampling budget. The renderer overrides the fixed rate for active anaglyph.
+unsigned samples() { return active && run%Paths!=Adaptive ? 4 : 0; }
+#else
 bool reference() { return active && run%Paths==Original; }
 unsigned samples() {
     if (!active || run%Paths==Automatic) return 0;
     return run%Paths==Native ? 1 : run%Paths==Half ? 2 : 4;
 }
+#endif
 void input(unsigned frame,Game& g,uint32_t& down,uint32_t& held) {
     first=stamp=svcGetSystemTick();
     run=frame/Span;
@@ -72,7 +132,21 @@ void input(unsigned frame,Game& g,uint32_t& down,uint32_t& held) {
         g.mailRead=true;
         g.fez=g.dotDone=g.metElder=g.location!=House && g.location!=Village;
         g.entry=0;
+#ifdef FEZ_PHYSICS_TEST
+        g.holeSeed=123;
+        g.flow.store.worldScale=Store::MinScale;
+        g.flow.store.stereo=true;
+        g.flow.store.anaglyph=run%Paths==RedCyan;
+        // The first pass has no glasses. The second unlocks them in RAM.
+        if (trial().stereo) g.history.global|=WorldHistory::Stereo;
+#endif
         g.reset();
+#ifdef FEZ_PHYSICS_TEST
+        g.progress.hints|=1u<<BlackHoleHelp;
+        focus(g);
+        g.holes.enabled=run%Paths!=NoHoles;
+        for (auto& h:g.holes.image) h.age=1;
+#endif
         g.progress.visit(g.location);
         g.sun.hour=17.75;
         g.lockDoor=false;
@@ -108,7 +182,12 @@ void input(unsigned frame,Game& g,uint32_t& down,uint32_t& held) {
         if ((t>=8 && t<16) || (t>=68 && t<76)) held|=KEY_A;
     }
 }
-float slider() { return trial().stereo ? 1.f : 0.f; }
+float slider() {
+#ifdef FEZ_PHYSICS_TEST
+    if (run%Paths==RedCyan) return 0.f;
+#endif
+    return trial().stereo ? 1.f : 0.f;
+}
 bool stop(unsigned frame) { return frame+1>=Runs*Span; }
 bool mark(unsigned frame,char (&name)[32]) {
     if (frame%Span!=Warm-3 && frame%Span!=Warm+Count) return false;
@@ -152,6 +231,11 @@ void begin() {
             t.worst=intervals[Count-1];
             t.cpu95=cpu[Count*95/100-1];
             t.gpu95=gpu[Count*95/100-1];
+#ifdef FEZ_PHYSICS_TEST
+            // The final sample is complete. SD writes here are outside
+            // both measurement windows, before the next warmup.
+            saveTrial(run);
+#endif
         }
     }
     acquired=stamp=now;
@@ -171,12 +255,14 @@ void end(bool stereo,unsigned samples) {
     t.stereo+=stereo;
     t.one+=samples==1; t.two+=samples==2; t.four+=samples==4;
 }
-void report(FILE* out) {
-    if (!active || !out || run+1!=Runs || step!=Span-1) return;
-    fprintf(out,"bench=2 runs=%u warm=%u count=%u\n",Runs,Warm,Count);
-    for (unsigned i=0;i<Runs;++i) {
+static void reportRange(FILE* out,unsigned firstTrial,unsigned endTrial) {
+    for (unsigned i=firstTrial;i<endTrial;++i) {
         const auto& t=results[i];
         const auto& s=trials[i/Paths];
+#ifdef FEZ_PHYSICS_TEST
+        fprintf(out,"fps=%.2f composed=%u holeFrames=%u peakVolumes=%u peakQuads=%u ",
+                t.usec ? 1e6*Count/t.usec : 0.,t.composed,t.holes,t.peak,t.quads);
+#endif
         fprintf(out,"trial=%u scene=%s mode=%s eyes=%u turn=%u elapsed=%lu blanks=%lu missed=%lu unsynced=%lu "
                 "p50=%lu p95=%lu p99=%lu worst=%lu logic=%lu render=%lu gpu=%lu wait=%lu cpu95=%lu gpu95=%lu "
                 "triangles=%lu draws=%lu stereo=%lu x1=%lu x2=%lu x4=%lu interval=%u\n",
@@ -192,6 +278,23 @@ void report(FILE* out) {
         for (unsigned j=0;j<SegmentCount;++j) fprintf(out," %s=%lu",names[j],t.segments[j]/Count);
         fputc('\n',out);
     }
+}
+#ifdef FEZ_PHYSICS_TEST
+static void saveTrial(unsigned index) {
+    if (FILE* f=fopen("sdmc:/fez-trials.log",index ? "a" : "w")) {
+        reportRange(f,index,index+1);
+        fclose(f);
+    }
+}
+#endif
+void report(FILE* out) {
+    if (!active || !out || run+1!=Runs || step!=Span-1) return;
+#ifdef FEZ_PHYSICS_TEST
+    fprintf(out,"bench=rifts runs=%u warm=%u count=%u adaptive=1 anaglyph1x=1\n",Runs,Warm,Count);
+#else
+    fprintf(out,"bench=2 runs=%u warm=%u count=%u\n",Runs,Warm,Count);
+#endif
+    reportRange(out,0,Runs);
 }
 } // namespace fez::bench
 #endif

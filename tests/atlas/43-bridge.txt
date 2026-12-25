@@ -15,7 +15,7 @@ press 256:27 16:96 17:38 96:17
 check p 15.5 53 22 3 3.78
 mark bridge-bend
 falls 0
-press 16:72 32:15
+press 16:72 32:18
 check p 50.5 50 31 3 3.5
 mark last-bend
 press 16:48 17:20 32:15 17:38 16:4

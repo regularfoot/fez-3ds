@@ -4,7 +4,7 @@ mark red-tree-door
 door tree_crumble
 falls 0
 mark first-crumbling
-press 256:27 65:25 64:6 16:24 256:27 32:60
+press 256:27 65:25 64:50 16:24 256:27 32:60
 check c 23.5 42 21.5 2 .66
 mark first-grip
 pad 55 u
@@ -12,7 +12,7 @@ pad 1 A
 pad 50 u
 falls 0
 mark roots-rear
-press 256:27 32:10 33:20 16:15 256:27 33:20 64:22
+press 0:17 256:27 32:10 33:20 16:15 256:27 33:20 64:22
 check p 15 48 13 -1 3.2
 mark roots-arch
 press 16:48 17:20 16:15 17:20 16:3
@@ -38,11 +38,11 @@ press 256:27 16:24 17:20 64:22 32:6
 check y 0 56 0 -1 1
 mark breaking-56
 falls 0
-press 256:27 16:10 17:38 64:38 0:18
+press 256:27 16:20 17:38 64:38 0:18
 check y 0 58 0 -1 1
 mark breaking-58
 falls 0
-press 1:15 64:22 256:27 64:22 16:24 17:20 64:22 32:6
+press 256:27 16:24 17:20 64:22 32:4
 check y 0 60 0 -1 1
 mark breaking-60
 falls 0
@@ -64,7 +64,7 @@ idle
 falls 0
 bag 179 1 20 6
 mark sixth-map
-press 256:27 16:48 64:22 512:27 32:10 16:48 64:22 16:24 64:22 256:27 32:15 512:27 16:24 64:22 16:39 128:18 64:22 32:9 129:10 128:36 32:13
+press 256:27 16:48 64:22 512:27 32:10 16:48 64:22 16:24 64:22 256:27 32:15 512:27 16:24 64:22 16:39 128:18 64:22 32:9 129:10 128:80 32:13
 check d0
 door tree
 falls 0

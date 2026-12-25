@@ -10,7 +10,7 @@ from brand import icon
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 TITLE = "FEZ³DS"
 MODULES = ("audio", "audit_fez", "data_pack", "dialogue", "fez_content", "gomez",
            "import_game", "import_window", "levels", "lighting", "mechanisms", "navigation", "packed",
@@ -48,19 +48,33 @@ def write(name, data):
 
 
 def package(stem):
-    if stem not in ("fez", "fez-diagnostics"):
+    if stem not in ("fez", "fez-diagnostics", "fez-physics", "fez-atlas", "fez-sync"):
         raise ValueError("unknown executable")
     with tempfile.TemporaryDirectory(prefix="fez3ds-") as work:
         folder = Path(work)
         for size in (48, 24):
             (folder / f"{size}.png").write_bytes(icon(size))
         title = TITLE if stem == "fez" else TITLE + " Diagnostics"
+        extra = []
+        if stem == "fez-atlas":
+            title = TITLE + " Atlas"
+            tape = (BUILD / "test-objects/atlas.bin").read_bytes()
+            if tape[:4] != b"FZK3" or not 8 < len(tape) == 8 + int.from_bytes(tape[4:8], "little") * 4:
+                raise ValueError("Build a cold-boot atlas tape first")
+            romfs = folder / "romfs"
+            romfs.mkdir()
+            (romfs / "atlas.bin").write_bytes(tape)
+            extra.append(f"--romfs={romfs}")
+        if stem == "fez-physics":
+            title = TITLE + " Physics"
+        if stem == "fez-sync":
+            title = "FEZ Sync"
         meta = folder / "icon.smdh"
         subprocess.run(["smdhtool", "--create", title,
                         "Unofficial FEZ port for Nintendo 3DS", "FEZ3DS project",
                         folder / "48.png", meta, folder / "24.png"], check=True)
         executable = folder / "fez.3dsx"
-        subprocess.run(["3dsxtool", BUILD / (stem+".elf"), executable, f"--smdh={meta}"], check=True)
+        subprocess.run(["3dsxtool", BUILD / (stem+".elf"), executable, f"--smdh={meta}", *extra], check=True)
         write(stem+".3dsx", executable.read_bytes())
     if stem == "fez":
         write("import.pyz", importer())

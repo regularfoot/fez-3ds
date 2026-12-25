@@ -7,7 +7,7 @@ namespace watch {
 // the context, so it never needs the game, sound or graphics locks.
 enum Stage : uint32_t {
     Idle, Input, Update, Sound, Save, Lower, WaitGPU, Scene, DrawLeft, DrawRight, Submit,
-    Trace, Film, Geometry, Lighting, StageCount
+    Trace, Film, Geometry, Lighting, ResolveLeft, ResolveRight, Combine, Swap, StageCount
 };
 void start(bool test);
 void mark(Stage stage,const Game& g);

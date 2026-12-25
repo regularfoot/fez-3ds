@@ -25,11 +25,28 @@ struct Cell {
 };
 static_assert(sizeof(Model)==10 && sizeof(Face)==14 && sizeof(Original)==8 && sizeof(Lighting)==16);
 
+// The resident vertex pages belong to this field until the room is unloaded.
+// Only these view inputs affect cell selection or the emitted face set.
+struct ViewKey {
+    unsigned begin,end,mask;
+    float x,y,z,nx,nz,reach;
+    float matrix[16];
+};
+static_assert(sizeof(ViewKey)==25*4);
+
 struct Field {
     Model models[1024];
     Face faces[40960];
     Original placed[1024];
-    Lighting light[49152];
+    // FQ01 includes lighting for the authored instances, but the effect
+    // is unlit. Reuse the decode space after loading, keeping the GPU budget.
+    union {
+        Lighting light[49152];
+        uint16_t visibleCells[MaxCells];
+    };
+    ViewKey projection;
+    unsigned visibleCount;
+    bool selected,streamValid;
     Color sunlight[4];
     Cell cells[MaxCells];
     uint16_t row[Height+1],pool[Donors],batch[MaxCells],positions[MaxCells];
@@ -89,6 +106,8 @@ struct Field {
 
     void reset(uint32_t state) {
         seed=state ? state : 1;
+        selected=streamValid=false;
+        visibleCount=0;
         freeze=0;
         generated=changed=count=0;
         clipped=false;
@@ -138,12 +157,24 @@ struct Field {
     unsigned original(const Cell& c) const { return c.real==Missing ? Missing : placed[c.real].model; }
 
     template<class Visible>
-    void update(Vec3 center,unsigned side,bool turning,unsigned lo,unsigned hi,Visible visible) {
+    void select(const ViewKey& view,Visible visible) {
+        if (selected && !memcmp(&projection,&view,sizeof(view))) return;
+        projection=view;
+        selected=true;
+        streamValid=false;
+        visibleCount=0;
+        // Test the immutable source cell, including empty cells which may
+        // receive a donor on this frame. Keep the RNG traversal order.
+        for (unsigned i=view.begin;i<view.end;++i)
+            if (visible(cells[i].at)) visibleCells[visibleCount++]=i;
+    }
+
+    void update(Vec3 center,unsigned side,bool turning) {
         changed=0;
         unsigned far=0;
-        for (unsigned i=lo;i<hi;++i) {
+        for (unsigned j=0;j<visibleCount;++j) {
+            unsigned i=visibleCells[j];
             auto& cell=cells[i];
-            if (!visible(cell.at)) continue;
             if (clean(cell.at,center,side,turning)) {
                 if (cell.drawing!=i || cell.model!=original(cell)) ++changed;
                 cell.model=original(cell);
@@ -153,11 +184,13 @@ struct Field {
                 ++far;
             }
         }
+        if (changed) streamValid=false;
         bool quiet=freeze-->=0;
         if (!quiet && random(100)<2) freeze=int(random(15));
         if (turning || !far || random(100)>=90) return;
         // A freeze still mutates a small subset. Shuffle the donor and its
         // display position independently, without reusing either in this pass.
+        streamValid=false;
         unsigned steps=random(quiet ? far/50 : far)+1;
         while (steps-- && far) {
             unsigned src=random(far),dst=random(far);
@@ -185,18 +218,34 @@ struct Field {
             if (!(mask&(1u<<face))) continue;
             int ax=face&1 ? 0 : face ? -4 : 4;
             int az=face&1 ? (face==1 ? -4 : 4) : 0;
-            for (unsigned i=m.begin[s];i<m.begin[s+1];++i) {
-                if (generated+4>capacity) { clipped=true; return; }
+            unsigned first=m.begin[s],count=m.begin[s+1]-first;
+            unsigned room=(capacity-generated)/4;
+            if (count>room) { clipped=true; count=room; }
+            const int cx=(p.x+1)*32,cy=(p.y+1)*32,cz=(p.z+1)*32;
+            Vertex* out=dest+generated;
+            for (unsigned i=first;i<first+count;++i,out+=4) {
                 const auto& f=faces[i];
-                int x=(p.x+1)*32-az*f.z,z=(p.z+1)*32+ax*f.z;
-                int y=(p.y+1)*32;
-                auto add=[&](int a,int b,unsigned u,unsigned v) {
-                    dest[generated++]={int16_t(x+ax*a),int16_t(y+4*b),int16_t(z+az*a),64,
-                                       int16_t(u),int16_t(v),255,255,255,255};
+                int x=cx-az*f.z,z=cz+ax*f.z;
+                int16_t xa=x+ax*f.a,xc=x+ax*f.c,za=z+az*f.a,zc=z+az*f.c;
+                int16_t yb=cy+4*f.b,yd=cy+4*f.d;
+                // Stream aligned words into the GPU pages instead of issuing
+                // separate halfword stores for each coordinate on ARM11.
+                auto pair=[](uint16_t lo,uint16_t hi) {
+                    return uint32_t(lo)|(uint32_t(hi)<<16);
                 };
-                add(f.a,f.b,f.u0,f.v1); add(f.c,f.b,f.u1,f.v1);
-                add(f.c,f.d,f.u1,f.v0); add(f.a,f.d,f.u0,f.v0);
+                auto put=[&](unsigned k,uint32_t xy,uint32_t zw,uint32_t uv) {
+                    const uint32_t words[]={xy,zw,uv,0xffffffffu};
+                    static_assert(sizeof(words)==sizeof(Vertex));
+                    memcpy(__builtin_assume_aligned(out+k,4),words,sizeof(words));
+                };
+                const auto left=pair(za,64),right=pair(zc,64);
+                put(0,pair(xa,yb),left,pair(f.u0,f.v1));
+                put(1,pair(xc,yb),right,pair(f.u1,f.v1));
+                put(2,pair(xc,yd),right,pair(f.u1,f.v0));
+                put(3,pair(xa,yd),left,pair(f.u0,f.v0));
             }
+            generated+=count*4;
+            if (clipped) return;
         }
     }
 };

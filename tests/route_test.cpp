@@ -16,7 +16,22 @@ constexpr Input right{0,false,false,0,false,false,1}, left{0,false,false,0,false
 
 static void advance(int count, Input input={}) {
     for (int i=0; i<count; ++i) {
+        auto phase=game.act;
+        float clock=game.elapsed;
+        int mill=-1;
+        if (game.location==World && (phase==Act::DotSpiral || phase==Act::DotPan || phase==Act::DotTour))
+            for (unsigned k=0;k<game.room().bodyCount;++k) {
+                const auto& b=game.room().bodies[k];
+                if (b.actor==RotatingArt && b.params[2]<0) mill=int(k);
+            }
+        float angle=mill<0 ? 0 : game.machines.poses[mill].angle.z;
         game.tick(input);
+        // Keep the mill and butterflies moving while Dot owns the camera.
+        if (game.location==World && game.act==phase &&
+            (phase==Act::DotSpiral || phase==Act::DotPan || phase==Act::DotTour)) {
+            assert(game.elapsed>clock);
+            assert(mill>=0 && game.machines.poses[mill].angle.z<angle);
+        }
         assert(p.frameIndex < game.room().count(p.clip));
         assert(std::isfinite(p.pos.x) && std::isfinite(p.pos.y) && std::isfinite(p.pos.z));
         assert(game.fade>=0 && game.fade<=1);

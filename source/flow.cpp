@@ -108,7 +108,8 @@ unsigned Flow::rows() const {
         case S::Options: return paused ? 3 : 4;
         case S::Slots: case S::CopyFrom: case S::CopyTo:
         case S::Clear: case S::Management: return 3;
-        case S::Corrupt: case S::Audio: case S::Settings: return 2;
+        case S::Corrupt: case S::Audio: return 2;
+        case S::Settings: return 4+stereoUnlocked;
         default: return 0;
     }
 }
@@ -172,7 +173,15 @@ void Flow::select(Game& g) {
             else { pollWrites(true); show(S::Management); }
             break;
         case S::Settings:
-            if (!choice) store.stereo=!store.stereo;
+            if (!choice) {
+                store.stereo=(stereoUnlocked && store.anaglyph) || !store.stereo;
+                if (store.stereo && stereoUnlocked) store.anaglyph=false;
+            } else if (choice==2 || choice==3) {
+                unsigned& value=choice==2 ? store.frontDepth : store.backDepth;
+                value=(value+1)%(Store::MaxDepth+1);
+            } else if (stereoUnlocked && choice==4) {
+                store.anaglyph=!store.anaglyph;
+            }
             else store.worldScale=store.worldScale==Store::MaxScale ? Store::MinScale : store.worldScale+1;
             ++version;
             break;
@@ -255,6 +264,9 @@ bool Flow::advance(Game& g,Input in,float dt) {
         // Hidden frames leave the mesh orientation unchanged between saves.
         if (saveAge<.7f) saveAngle=fmodf(saveAngle+3*dt,float(M_PI*2));
     }
+    // During play the glasses can be awarded before the next checkpoint.
+    stereoUnlocked=((loaded || paused ? g.history.global : store.slots[slot].history.global)
+                    &WorldHistory::Stereo)!=0;
     if (screen==S::Play) {
         if (tileTurning()) return true;
         sinceSave+=dt;
@@ -333,7 +345,14 @@ bool Flow::advance(Game& g,Input in,float dt) {
             ++version;
         }
     } else if (abs(d)==2 && screen==S::Settings) {
-        if (!choice) select(g);
+        if (choice==2 || choice==3) {
+            unsigned& value=choice==2 ? store.frontDepth : store.backDepth;
+            if ((d<0 && value) || (d>0 && value<Store::MaxDepth)) {
+                if (d<0) --value; else ++value;
+                play(d>0 ? Cue::Raise : Cue::Lower);
+                ++version;
+            }
+        } else if (choice!=1) select(g);
         else if ((d<0 && store.worldScale>Store::MinScale) || (d>0 && store.worldScale<Store::MaxScale)) {
             if (d<0) --store.worldScale; else ++store.worldScale;
             play(d>0 ? Cue::Raise : Cue::Lower);

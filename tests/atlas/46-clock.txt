@@ -27,11 +27,11 @@ check d1
 falls 0
 pad 90
 mark first-library-door
-press 256:27 16:34 256:27 16:10 17:38 64:16 16:24 17:20 32:9
+press 16:13 256:27 16:13 80:19 256:27 16:13 17:20 128:18 80:19 17:8 0:33
 check y 0 27 0 -1 1
 mark clock-27
 falls 0
-press 16:10 17:20 0:60 33:20 0:34
+press 16:10 17:14 0:60 33:20 0:34
 check y 0 31 0 -1 1
 mark clock-31
 falls 0
@@ -44,31 +44,31 @@ walk 47.8
 press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
 falls 0
 mark clock-driven
-press 32:24 33:38 256:27 64:22 256:27 32:34 16:48 17:20 64:13
+press 32:24 33:38 256:27 64:55 256:27 32:34 16:48 17:20 64:33
 check c 41.5 34 30.5 2 1.6
 mark first-clock-vines
-pad 98 u
+pad 187 u
 falls 0
 check c 41.5 38 30.5 2 1.6
 mark second-clock-vines
-pad 150 u
+pad 229 u
 falls 0
 mark winding-down
-pad 98 u
+pad 156 u
 mark clock-upturn
-pad 144 u
+pad 195 u
 falls 0
 pad 1 A
 pad 32 A
 idle
 falls 0
 mark clock-up
-press 512:27 33:20 64:43 65:25 64:14
+press 512:27 33:20 64:43 33:20 64:33
 check c 41 47 40.5 0 1.15
 mark first-handhold
 falls 0
 pad 6 u
-pad 60
+# Jump as the rotating vines come into reach.
 pad 24 A
 pad 40 u
 falls 0
@@ -78,15 +78,15 @@ pad 24 A
 pad 47 u
 falls 0
 mark core-grab
-press 64:43 16:24 33:20 256:27 32:15 80:17 256:27 16:48 17:20 64:12 256:27 64:16 512:27 64:2
+press 256:27 17:20 64:6 256:27 64:6 256:27 128:18 33:20 32:5 256:27 512:27 64:22 256:27 512:27 65:25 256:27 64:22 256:27
 check c 36.5 54 35.5 3 1.8
 mark last-vines
 falls 0
-press 128:18 256:27 64:22 256:27 65:25 256:27 128:18 256:27 64:14
+press 128:18 256:27 512:27 17:20 64:9
 check c 35.5 56 36.5 3 1.12
 mark last-spiral-vine
 press 33:20 32:7
-press 64:16
+press 64:43
 check y 0 58 0 -1 1
 falls 0
 mark clock-roof
@@ -121,7 +121,7 @@ check p 31.5 58 49.5 0 .45
 falls 0
 hand 1 closed
 mark hand-blue-wait
-suspend 8
+suspend 55
 pad 32
 hand 1 open
 appearance 2 stars
@@ -147,7 +147,7 @@ check p 51.5 58 25.5 0 .45
 falls 0
 hand 2 closed
 mark hand-green-wait
-suspend 225
+suspend 165
 pad 32
 hand 2 open
 appearance 3 stars

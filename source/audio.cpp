@@ -63,7 +63,10 @@ void service(void*) {
 
 bool start(bool probe) {
     test=probe;
-    if (!mixer.open(FEZ_DATA_DIRECTORY "/audio.bin")) { setup=-4; return false; }
+    if (!mixer.open(FEZ_DATA_DIRECTORY "/audio.bin",effectBudget(envGetHeapSize()))) {
+        setup=-4;
+        return false;
+    }
     setup=ndspInit();
     if (R_FAILED(setup)) return false;
     online=true;

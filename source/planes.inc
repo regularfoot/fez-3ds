@@ -25,6 +25,35 @@ void bindCascade(const Game& g) {
     C3D_TexBind(0,&cascadeTexture);
 }
 
+// The closed waterfall stands four blocks in front of the rock face.
+// When viewed obliquely its curtain no longer hides the black portal
+// painted on that face. Extend the adjacent rock inside the doorframe,
+// on the same depth plane and with the same lighting as the wall.
+void sealCascade(const Room& room,const Mesh& mesh,const Batch& b,const Batch& last) {
+    int index=room.entrance(7);
+    if (index<0) return;
+    const auto& d=room.doors[index];
+    const float x=-d.center(),y=d.bottom;
+    for (unsigned j=b.start;j<last.start+last.count;j+=6) {
+        const Vertex* q=mesh.vertices+j/6*4;
+        const auto& a=q[0];
+        const auto& c=q[2];
+        if (d.side!=2 || a.z!=c.z || a.z!=(-d.depth+1)*64 ||
+            a.x<(x+4)*64 || c.x>(x-1)*64 || a.y>y*64 || c.y<(y+4)*64) continue;
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        for (unsigned i=0;i<4;++i) {
+            float px=(x+(i&1 ? -1 : 1))*64,py=(y+(i&2 ? 4 : 0))*64;
+            float u=a.u+(px+3*64-a.x)*(c.u-a.u)/(c.x-a.x);
+            float v=a.v+(py-a.y)*(c.v-a.v)/(c.y-a.y);
+            C3D_ImmSendAttrib(px,py,a.z-1,64);
+            C3D_ImmSendAttrib(u,v,0,1);
+            C3D_ImmSendAttrib(a.r,a.g,a.b,a.a);
+        }
+        C3D_ImmDrawEnd();
+        return;
+    }
+}
+
 void drawPlane(const View& v,const Game& g,const Sprite& s,float time,Mesh& mesh,u32 color,SurfaceTint tint) {
     const auto& r=g.room();
     if (g.heart.phase==Game::Heart::Absent) return;
@@ -85,6 +114,7 @@ void drawPlane(const View& v,const Game& g,const Sprite& s,float time,Mesh& mesh
                 planeQuad(v,size,splash,at,{0,0,1},{0,1,0},splash.w/16.f,splash.h/16.f);
         }
     }
+    if (giant) center=Cascade::streamOrigin(center,normal);
     auto strip=[&](Vec3 axis) {
         float span=p.repeat() ? s.speed : height;
         unsigned count=unsigned(ceilf(height/span));

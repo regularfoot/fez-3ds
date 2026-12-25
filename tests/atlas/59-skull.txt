@@ -4,7 +4,7 @@ check i0
 idle
 falls 0
 mark skull-west
-press 16:10 17:38 128:18 16:15 256:27 33:38 32:15 256:27 33:20 64:22 17:20 32:15 17:12
+press 16:10 17:20 16:30 64:22 256:27 1:15 32:15 16:15 96:17 33:20 16:15 256:27 33:20 64:22 17:20 32:15 17:10
 check i2
 press 64:44 256:27 64:16 0:25
 check y 0 17 0 -1 1
@@ -18,7 +18,7 @@ press 0:8 1024:45 1280:1 1024:48 0:48
 falls 0
 press 32:10 33:20 32:15 64:22 0:19
 check y 0 21 0 -1 1
-press 32:10 1:15 128:18 32:11
+press 32:10 1:18 128:18 32:11
 check y 0 23 0 -1 1
 falls 0
 press 32:29 33:20 64:44 33:11
@@ -64,7 +64,7 @@ mark skull-open
 door skull_b
 falls 0
 mark skull-vault
-press 17:38 32:15 256:27 64:16 0:25
+press 17:38 32:14 256:27 64:16 0:25
 check y 0 11 0 -1 1
 mark vault-11
 falls 0
@@ -92,7 +92,7 @@ door skull
 falls 0
 wall 1 open
 mark skull-remembered
-press 16:68 32:15 256:27 16:10 256:27 128:18 80:17
+press 16:68 32:15 256:27 16:10 256:27 128:23 80:17
 check d0
 door graveyard_gate
 falls 0

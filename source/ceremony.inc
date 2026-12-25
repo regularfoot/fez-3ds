@@ -381,7 +381,9 @@ void faults(const View& v,const Game& g) {
     if (f<=0) return;
     const auto& noise=g.ritual.faults;
     bool finale=g.ending.rebuild();
-    unsigned count=finale ? unsigned(f*400) : noise.active;
+    // Scale the number of glitch tiles to the LCD coverage of the
+    // reconstruction shot. The intro uses its own authored tile list.
+    unsigned count=finale ? unsigned(f*75) : noise.active;
     unsigned seed=unsigned(g.clock*24)*1901;
     v.stereo(false);
     C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);

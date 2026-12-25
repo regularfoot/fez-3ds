@@ -28,6 +28,7 @@ bool Game::pipeStep(Input in,float dt) {
             pipe.phase=P::Intake;
             pipe.target=t.destination();
             pipe.descending=descend;
+            pipe.setLip(t);
             pipe.time=0;
             if (ascend) p.pos=r.point(r.across(p.pos),p.pos.y,r.depth(at));
             p.speed=p.vertical=p.windup=p.jumpQueue=p.groundDelta=p.releaseDelta=0;
@@ -77,10 +78,15 @@ bool Game::pipeStep(Input in,float dt) {
         auto& next=room();
         next.side=side;
         next.previousZoom=zoom;
+        pipe.phase=P::FadeIn;
+        pipe.descending=descending;
         Vec3 center{};
         for (unsigned i=0;i<next.info.tunnels;++i) {
             const auto& t=next.tunnels[i];
-            if (t.pipe() && t.destination()==origin) center=t.center();
+            if (t.pipe() && t.destination()==origin) {
+                center=t.center();
+                pipe.setLip(t);
+            }
         }
         p=Player{};
         p.pose(Idle);
@@ -91,8 +97,6 @@ bool Game::pipeStep(Input in,float dt) {
         camera.y+=1;
         parkRails(16);
         pipe.arrived=true;
-        pipe.phase=P::FadeIn;
-        pipe.descending=descending;
         pipe.pressed=down;
         pipe.black=1;
         settleWater();

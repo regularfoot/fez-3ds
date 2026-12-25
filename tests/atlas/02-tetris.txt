@@ -38,7 +38,12 @@ mark zu-stack
 press 256:27 16:24 256:27 17:20 256:27 16:24 1024:79
 check b2
 pad 1
-press 16:10 1:15 96:17 16:4 1040:56 0:60
+press 16:21 33:8 0:9 32:9 16:4 1040:56 0:47
+# Check both rows and the stack before the collapse moves them.
+block 0 16.25 19.5 11.75
+block 1 12.75 20.5 13.5
+block 2 14.5 19.5 15.25
+block 3 12.75 19.5 13.5
 mark zu-collapse
 pad 65
 mark zu-disappear
@@ -63,7 +68,7 @@ press 256:27 32:24 0:60 80:17 64:22 32:15 96:17 80:19 17:38 0:60 17:20 16:15 0:6
 check d0
 door nature_hub
 falls 0
-press 512:27 32:72 0:60 33:20 64:22 0:34 32:18
+press 512:27 32:72 33:20 64:16 33:20 32:15 64:22 0:19
 check d0
 door core
 falls 0

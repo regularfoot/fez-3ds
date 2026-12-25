@@ -43,6 +43,7 @@ bool decode(const uint8_t* p, unsigned channels, int16_t* out) {
 #include "score.inc"
 
 bool Mixer::open(const char* path,unsigned budget) {
+    gain={};
     file=fopen(path,"rb");
     if (!file) return false;
     uint32_t header[7];
@@ -68,7 +69,7 @@ bool Mixer::open(const char* path,unsigned budget) {
     // headroom for DSP setup, the worker and subsequent file operations.
     // The page cache can also play every effect with zero preload space.
     unsigned bytes=sample[Effects].offset-sample[0].offset;
-    if (bytes>Resident) bytes=Resident;
+    if (bytes>ExtendedResident) bytes=ExtendedResident;
     if (bytes>budget) bytes=budget;
     bytes-=bytes%Block;
     fxBytes=fxCount=0;
@@ -325,11 +326,10 @@ void Mixer::render(const Mix& msg,int16_t* out,unsigned frames) {
                 l.pos+=count;
             }
         }
+        uint16_t gains[chunk];
+        gain.envelope(sum,n,gains);
         for (unsigned j=0;j<2*n;++j) {
-            // Q10 lane gains. Leave 3 dB of headroom for coherent peaks
-            // when a collectible note and a directional cue share a channel.
-            constexpr int masterQ8=181;
-            int value=int((int64_t(sum[j])*masterQ8)>>18);
+            int value=int((int64_t(sum[j])*gains[j/2])>>18);
             unsigned magnitude=unsigned(abs(value));
             if (magnitude>peak) peak=magnitude;
             if (magnitude>32767) ++clipped;

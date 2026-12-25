@@ -2,15 +2,15 @@ press 32:10 256:27 16:10 256:27 16:10 1:15 64:22 32:7
 check y 0 36.5 0 -1 1
 mark over-tree-36.5
 falls 0
-press 16:34 1:15 64:22 16:7
+press 16:37 1:15 64:22 16:7
 check y 0 38.5 0 -1 1
 mark over-tree-38.5
 falls 0
-press 17:20 64:22 0:19
+press 17:17 64:22 0:19
 check y 0 41.5 0 -1 1
 mark over-tree-41.5
 falls 0
-press 33:20 64:22 1:15 64:22 256:27 32:4
+press 33:20 64:22 1:15 64:16 256:27 32:4
 check y 0 46 0 -1 1
 mark over-tree-46
 falls 0
@@ -27,7 +27,7 @@ idle
 falls 0
 mark cloud-cipher
 face 1
-press 32:10 33:20 32:25 64:22 0:19
+press 32:10 33:20 32:24 64:22 0:19
 check p 20.5 52 23 1 1
 mark invisible-52
 press 16:10 33:20 32:5 64:22 0:19

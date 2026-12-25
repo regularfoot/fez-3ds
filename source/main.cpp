@@ -10,11 +10,19 @@
 #include "storage.hpp"
 #include "audio.hpp"
 #include "watch.hpp"
+#ifdef FEZ_PHYSICS_TEST
+#include "../tests/approach.hpp"
+#endif
 
 using namespace fez;
 namespace {
 Game game;
 Panel panel;
+#ifdef FEZ_PHYSICS_TEST
+#include "../tests/physics_checks.inc"
+#include "../tests/static_views.inc"
+#include "../tests/glasses_lcd.inc"
+#endif
 
 const char* start() {
     if (!gomez.load(FEZ_DATA_DIRECTORY)) return "gomez.bin";
@@ -68,7 +76,21 @@ int main() {
     if (R_SUCCEEDED(APT_CheckNew3DS(&newHardware)) && newHardware)
         osSetSpeedupEnable(true);
     const auto test=probe::requested();
+#ifdef FEZ_ATLAS_TEST
+    if (test!=probe::Expedition) {
+        if (FILE* f=fopen("sdmc:/fez-error.txt","w")) {
+            fputs("Atlas: cannot open embedded replay\n",f);
+            fclose(f);
+        }
+        gfxExit();
+        return 1;
+    }
+#endif
+#ifdef FEZ_PHYSICS_TEST
+    const bool showLoading=true;
+#else
     const bool showLoading=test==probe::Off || test==probe::Startup;
+#endif
     storage::beginLoading(showLoading);
     auto data=storage::inspect(FEZ_DATA_DIRECTORY,storage::checked);
     while (data.status!=storage::Status::Ready) {
@@ -115,6 +137,19 @@ int main() {
         mkdir("sdmc:/3ds",0777);
         game.flow.boot(FEZ_SAVE_DIRECTORY);
     }
+#ifdef FEZ_PHYSICS_TEST
+    FILE* physics=fopen("sdmc:/fez-physics.log","w");
+    if (physics) fprintf(physics,"hardware=%s\n",newHardware ? "new":"old");
+    int failures=physics ? physicsChecks(game,physics) : -1;
+    if (physics) fclose(physics);
+    if (failures<0) {
+        stopRenderer();
+        gfxExit();
+        return 1;
+    }
+    game.newGame();
+    game.flow.show(Screen::Play);
+#endif
     if (test==probe::Expedition) {
         if (probe::boot()) game.flow.boot(probe::journal() ? "sdmc:/fez-replay" : nullptr);
         else if (probe::fresh()) game.newGame();
@@ -138,6 +173,10 @@ int main() {
     auto writeStats=[]() {
         if (FILE* f=fopen("sdmc:/fez-render.log","w")) {
             rendererStats(f);
+#ifdef FEZ_PHYSICS_TEST
+            reportStillViews(f);
+            reportGlasses(f);
+#endif
             storage::timing(f);
             fclose(f);
         }
@@ -158,6 +197,9 @@ int main() {
     bool inspecting=false;
     Input input{};
     TouchControls touchControls{};
+#ifdef FEZ_PORT_SYNC
+    int testResult=1;
+#endif
     for (unsigned frame=0; aptMainLoop(); ++frame) {
         watch::frame(frame);
         watch::mark(watch::Input,game);
@@ -263,6 +305,9 @@ int main() {
             advanced=true;
         }
         if (advanced) input.climb=0;
+#ifdef FEZ_PHYSICS_TEST
+        if (test==probe::Speed) bench::focus(game);
+#endif
         if (test==probe::Expedition && probe::skipDraw(frame)) continue;
         bench::split(bench::Simulation);
         watch::mark(watch::Sound,game);
@@ -302,7 +347,7 @@ int main() {
                        !test || test==probe::Speed || test==probe::ViewReturn);
         if (test) probe::trackBuffer(game);
         watch::mark(watch::Submit,game);
-        submitFrame();
+        submitFrame(game);
 #ifdef FEZ_DIAGNOSTICS
         if (test==probe::Speed) bench::end(gfxIs3D(),screenSamples());
 #endif
@@ -317,7 +362,16 @@ int main() {
             }
             break;
         }
-        if (test && probe::done(frame,test)) break;
+        if (test && probe::done(frame,test)) {
+#ifdef FEZ_PHYSICS_TEST
+            if (!checkStillViews()) ++failures;
+            if (!checkGlasses()) ++failures;
+#endif
+#ifdef FEZ_PORT_SYNC
+            testResult=0;
+#endif
+            break;
+        }
     }
     watch::stop();
     if (test) {
@@ -333,6 +387,25 @@ int main() {
     }
     audio::stop();
     stopRenderer();
+#ifdef FEZ_PHYSICS_TEST
+    consoleInit(GFX_BOTTOM,nullptr);
+    printf("Physics failures: %d\n",failures);
+    bench::summary();
+#ifdef FEZ_PORT_SYNC
+    if (failures) testResult=1;
+#else
+    printf("See fez-physics.log and fez-render.log\nPress START to exit.\n");
+    while (aptMainLoop()) {
+        hidScanInput();
+        if (hidKeysDown()&KEY_START) break;
+        gspWaitForVBlank();
+    }
+#endif
+#endif
     gfxExit();
+#ifdef FEZ_PORT_SYNC
+    return testResult;
+#else
     return 0;
+#endif
 }

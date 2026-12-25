@@ -28,8 +28,7 @@ struct EndProjection {
         C3D_FrameBufColor(&low,target.data,GPU_RB_RGBA8);
         C3D_FrameBufDepth(&low,screen[0]->frameBuf.depthBuf,screen[0]->frameBuf.depthFmt);
         scanlines=sceneImage.soft[0];
-        scanlines.width=1024; scanlines.height=8;
-        C3D_TexSetFilter(&scanlines,GPU_LINEAR,GPU_LINEAR);
+        C3D_TexSetFilter(&scanlines,GPU_NEAREST,GPU_NEAREST);
         C3D_TexSetWrap(&scanlines,GPU_REPEAT,GPU_REPEAT);
         clones=menuStars;
         C3D_TexSetWrap(&clones,GPU_REPEAT,GPU_REPEAT);
@@ -40,7 +39,10 @@ struct EndProjection {
         if (e.rebuild() && e.frozen && !held) sceneImage.save(false);
         held=e.rebuild() && e.frozen;
         w=h=0;
-        if (e.stage!=F::LastVillage || g.flow.screen!=Screen::Play) return;
+        if (e.stage!=F::LastVillage || g.flow.screen!=Screen::Play) {
+            tvReady=false;
+            return;
+        }
         ++frames;
         if (e.film==F::Pixelizer && e.pixelStep>=4) {
             w=e.pixelWidth();

@@ -19,6 +19,14 @@ void planes() {
             if (p.actor()==79) {
                 ++giant;
                 assert(s.dx==6 && s.speed==2);
+                assert(s.pos.z==10 && p.rotation[1]==1 && p.rotation[3]==0);
+                auto at=Cascade::streamOrigin(s.pos,{0,0,-1});
+                assert(at.y==s.pos.y && at.x==s.pos.x);
+                // Sweep both directions from the face to an edge-on view.
+                for (int angle=-89;angle<=89;++angle) {
+                    float nz=-cosf(angle*float(M_PI)/180);
+                    assert((at.z-s.pos.z)*nz>0 && s.pos.z-at.z<1.f/16);
+                }
             } else if (!p.neon() && !p.inscription()) {
                 const auto& cel=r.frame(s.idle,0);
                 assert(s.speed==cel.h/16.f);

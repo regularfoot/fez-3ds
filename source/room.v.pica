@@ -1,5 +1,6 @@
 .fvec transform[4]
 .fvec eye
+.fvec eyeScale
 .fvec starScale
 .bool vertexEffect
 .bool orthoEye
@@ -39,7 +40,12 @@
         mul r2.x, eye.y, r2.x
         min r2.x, eye.z, r2.x
         max r2.x, -eye.z, r2.x
-        mul r2.x, eye.w, r2.x
+        ; Split at zero disparity after clamping. The CPU swaps the
+        ; positive and negative scales for the opposite eye.
+        min r2.y, eyeScale.z, r2.x
+        max r2.x, eyeScale.z, r2.x
+        mul r2.xy, eyeScale.xy, r2.xy
+        add r2.x, r2.x, r2.y
         add r0.y, r0.y, r2.x
     .end
     mov positionOut, r0

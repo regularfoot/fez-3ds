@@ -6,19 +6,32 @@
 
 An unofficial native C++ port of FEZ for Nintendo 3DS. Stereoscopic 3D works during regular play, turns and first-person exploration with the sunglasses. The lower screen shows your progress, map information and treasure maps.
 
-**Version 1.0.0 · 64 cubes.** A continuous controller replay reaches both endings, collects 32 cubes, 32 anti-cubes, 3 heart pieces, 4 artifacts and 9 maps, and turns all 138 map nodes gold. The clock tower test simulates time with the lid closed.
+Use Settings to adjust depth in front of and behind the screen independently in 10% steps. Both default to 50%. The 3DS slider still controls overall strength.
 
-An earlier build passed four tests on a physical Old 3DS, including all 1,968 checkpoints in the accelerated Russian campaign. Hardware performance varies by scene and stereo setting. The full replay in Azahar renders every frame and compares autosaves byte for byte. Visual comparisons with the original are ongoing. See [test coverage](docs/testing.md) and [known issues](CHANGELOG.md).
+**Version 1.0.2 · 64 cubes.** A continuous controller replay reaches both endings, collects 32 cubes, 32 anti-cubes, 3 heart pieces, 4 artifacts and 9 maps, and turns all 138 map nodes gold. The clock tower test simulates time with the lid closed.
+
+The 1.0.2 Atlas test build passed **1,968 of 1,968 checkpoints** on a physical Old 3DS with no falls. The accelerated run compared gameplay and progress with the Mac reference across 153 locations. All 31,120 rendered frames stayed in stereo. Atlas skips frames between checkpoints, so these results do not measure real-time FPS. [Release notes](https://github.com/regularfoot/fez-3ds/blob/v1.0.2/docs/release-1.0.2.md) · [Test coverage](docs/testing.md)
 
 The controller replay visits 153 scenes. Three additional scenes in the source data have no known incoming route and are loaded separately. The [local coverage report](docs/testing.md#сводка-по-локациям) lists each scene, its rewards and the evidence collected for it.
 
-Version 1.0.0 reads F3S2 slots and writes F3S3. Keep a backup for use with earlier versions.
+Version 1.0.2 reads F3S2 slots and writes F3S3. Keep a backup for use with earlier versions.
 
 **Bring your own PC copy of FEZ 1.12.** The executable and desktop importer ship without game data. Conversion runs locally on your computer. Keep both the original packs and the converted files private.
 
+## More RAM with Mini CIA
+
+**Install `FEZ-Mini.cia` and launch it from the HOME Menu for more memory.** On a physical Old 3DS, we measured a 64 MiB application budget for the `.3dsx` in Homebrew Launcher and 80 MiB for the installed CIA. That gives the game an extra **16 MiB (+25%)**.
+
+| Console | Mini CIA application memory | Increase over 64 MiB |
+| --- | ---: | ---: |
+| Old 3DS / 2DS | 80 MiB | +16 MiB |
+| New 3DS / New 2DS XL | 178 MiB | +114 MiB |
+
+We verified the 178 MiB New 3DS mode in Azahar. The `.3dsx` budget depends on how Homebrew Launcher starts. The program itself uses part of that budget. Extra room for level data, graphics and audio does not guarantee a higher frame rate. Both versions use the same imported data and saves.
+
 ## Install
 
-Go to the [v1.0.1 downloads](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.1) and choose one of the two installation methods. Both use the same save slots. Back up `3ds/fez` first and allow 1.5 GiB free on the card.
+Go to the [v1.0.2 downloads](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.2) and choose one of the two installation methods. Both use the same save slots. Back up `3ds/fez` first and allow 1.5 GiB free on the card.
 
 ### Standalone installer
 
@@ -30,7 +43,7 @@ This option includes the 3DSX and Mini CIA. Python and the conversion tools run 
 
 ### Python importer
 
-Use `fez-3ds-v1.0.1.zip` for the Python workflow on macOS, Windows or Linux. For HOME Menu, download the separate `FEZ-Mini.cia` and install it with FBI.
+Use `fez-3ds-v1.0.2.zip` for the Python workflow on macOS, Windows or Linux. For HOME Menu, download the separate `FEZ-Mini.cia` and install it with FBI.
 
 **Upgrading a development build.** Back up `3ds/fez` and import again with the included tool. Data format 14 includes `boot.bin` for faster loading and the original light mask, plus `vistas.bin` for distant islands. Formats 12 and 13 still load. To use the new effects and faster startup, run the matching importer. The progress bar tracks the files checked and loaded. Keep the files in `3ds/fez` that hold your saves.
 

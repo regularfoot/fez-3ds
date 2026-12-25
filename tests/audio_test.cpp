@@ -36,10 +36,46 @@ static void checkCache(unsigned limit) {
                 count,limit,Effects);
 }
 int main(int argc,char** argv) {
-    assert(mixer.open("build/data/audio.bin"));
+    {
+        OutputGain level{};
+        int samples[512]{};
+        uint16_t gains[256]{};
+        level.envelope(samples,256,gains);
+        assert(gains[0]==432 && gains[255]==432);
+        // Both channels get the same linear boost below the limiter.
+        samples[0]=8192*1024;
+        samples[1]=-4096*1024;
+        level.envelope(samples,256,gains);
+        assert((int64_t(samples[0])*gains[0]>>18)==13824);
+        assert((int64_t(samples[1])*gains[0]>>18)==-6912);
+        samples[2*100+1]=-40000*1024;
+        level.envelope(samples,256,gains);
+        assert(gains[60]==432 && gains[99]<200 && gains[100]==181);
+        assert(gains[255]>181 && gains[255]<200);
+        samples[201]=0;
+        for (int i=0;i<24;++i) level.envelope(samples,256,gains);
+        assert(gains[255]==432);
+    }
+    static_assert(effectBudget(29*1024*1024)==Resident);
+    assert(mixer.open("build/data/audio.bin",effectBudget(43*1024*1024)));
+    assert(mixer.fxCount==Effects);
     static_assert(supportedPlans(RoomPlans) && supportedPlans(RoomPlans+2));
     static_assert(!supportedPlans(RoomPlans+1) && !supportedPlans(RoomPlans+4));
-    assert(mixer.plans==RoomPlans+2 && mixer.bank[Film32Plan-1].header.count>0);
+    // Older supported SD banks contain only the two plans per room.
+    assert(mixer.plans==RoomPlans ||
+           (mixer.plans==RoomPlans+2 && mixer.bank[Film32Plan-1].header.count>0));
+    {
+        assert(small.open("build/data/audio.bin",0));
+        Mix silent{};
+        silent.cue(Sound::Jump);
+        silent.stems[unsigned(Sound::Ambience)-Effects]=1;
+        silent.volumes(0,0);
+        int16_t out[BufferFrames*2];
+        small.render(silent,out,BufferFrames);
+        small.close();
+        for (auto v:out) assert(v==0);
+    }
+    checkCache(Resident);
     checkCache(0);
     checkCache(1024*1024+53);
     checkCache(2*1024*1024);

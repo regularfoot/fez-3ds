@@ -2,23 +2,12 @@
 face 2
 
 # NATURE_HUB. Climb to the high shard, then drop on the far side.
-face 3
-walk 20.5
-face 0
-walk 15.5
-reach
-jump
-walk 7.5
-jump
+press 16:58 17:20 32:18 33:20 512:27 32:30 256:27 16:10 256:27 33:20 32:15 64:38 1:15 64:44 1:15 64:22 0:34 32:10 17:20 32:2
+idle
 bag 17 0 0 1
 mark forest-high
-drop
-walk 6
-jump 3
-drop
-face 2
-walk -2.5
-drop
+press 512:27 16:24 0:60 16:7 129:10 32:7
+idle
 bag 18 0 0 1
 mark forest-low
 reach
@@ -64,25 +53,14 @@ face 3
 jump 4.5
 bag 19 0 0 1
 mark arch-below
-pad 18 A
-face 2
-pad 30 lu
-pad 55 u
-face 3
-reach 4.5
-pad 20 d
-pad 254 r
-pad 1 Ad
+press 16:10 33:20 32:15 64:22 17:20 64:16 80:95 16:24 80:38 16:96 80:19 16:24 128:18 32:14
 idle
 bag 20 0 0 1
 mark arch-platform-bit
 # Wait for the moving platform to rise into jumping range.
-pad 165
-reach
-walk 13.5
-pad 30 d
-face 0
-jump 19.5
+press 1:15 512:27 64:22 32:24 33:5
+press 256:27 32:13 256:27 0:26
+idle
 bag 21 0 0 1
 mark arch-last
 face 3
@@ -110,26 +88,17 @@ at nature_hub 1 18
 press 32:34 0:60 33:20 64:22 256:27 128:18 256:27 80:19 17:20 0:60 16:30
 door bell_tower
 mark bell-in
-press 33:20 64:22 0:34 256:27 16:72 256:27 32:24 17:20 256:27 16:30 33:20 0:60 32:34 16:24 17:20 16:30 33:20 256:27 80:17 16:27 17:20 64:22 0:34 1:15 512:27 0:60 512:27 33:20 16:15 256:27 17:20 128:18 16:48
-idle
-face 2
-walk -18.2
-reach -16.8
-press 17:20 64:22 0:19
+press 17:20 64:22 0:34 256:27 17:20 0:60 33:20 256:27 16:15 32:15 256:27 16:24 17:20 16:15 17:20 64:22 256:27 16:10 17:38 0:8 33:20 32:15 512:27 32:10 512:27 33:20 16:15 33:20 64:22 33:20 0:60 256:27 16:72 256:27 16:10 17:38 64:22 0:34 17:20 64:22 0:19
 check y 0 41 0 -1 1
-press 17:20 0:60 16:10 1:15 0:27
+press 17:20 256:27 32:15 64:22 0:30
 check y 0 43.5 0 -1 1
 mark bell-lift
-idle
-walk -10.55
-pad 144
-walk -9.35
-press 16:10 17:20 32:39 64:22 0:34 16:9 129:10 32:3 0:120 129:10 0:120 32:3
+press 512:27 16:24 17:20 16:10 64:22 0:19
 check p 6.5 48 25.5 2 .75
-press 256:27 33:20 64:18
+press 17:20 16:15 512:27 0:60 17:20 0:25
 check y 0 51 0 -1 1
 mark bell-summit
-press 32:41 256:27 16:10 256:27 32:10 16:5 32:24 16:28
+press 16:31
 check d1
 
 # Cross the tunnel to reach the front of the upper wall.
@@ -145,7 +114,7 @@ press 16:24 17:20 64:22 16:8
 check p 31.7 17 21 0 .6
 press 33:20 64:22 0:19
 check y 0 20 0 -1 1
-press 16:24 17:20 64:22 96:19 129:10 32:2
+press 16:24 17:20 64:66 129:3
 check p 35.6 24 16 0 .7
 press 32:10 512:27 32:106
 check p 35.5 24 5.5 3 .49
@@ -177,7 +146,7 @@ walk 14.5
 reach 15.36
 pad 90 u
 bag 21 0 0 1
-press 33:20 64:16 128:18 1:15 64:18
+press 33:20 128:18 1:15 64:22 32:2
 check y 0 39.9 0 -1 1
 mark ancient-vines
 press 32:116 128:18 1:15 64:22 32:14
@@ -242,8 +211,9 @@ jump 8.5
 reach
 at two_walls 3 32
 mark on-wall
+press 16:34 256:27 32:10 256:27 32:82 256:27 32:10 256:27 32:6
+idle
 face 1
-walk -16.5
 bag 23 0 0 1
 face 0
 walk 29.5

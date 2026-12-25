@@ -291,7 +291,10 @@ void Game::resetMechanisms() {
         if (wheel && !(history.global&WorldHistory::WaterChanged))
             history.waterOffset(float(wheel)-1-levels[AreaWaterWheel].info.water);
         r.water=r.info.water+history.waterOffset();
-    } else r.water=water ? float(water)-1 : r.info.water;
+    } else {
+        r.water=water ? float(water)-1 : r.info.water;
+        if (water && r.info.liquid==Sewer) r.water+=(history.flags[location]>>24)/256.f;
+    }
     for (unsigned k=0;k<r.actionCount;++k) a.timers[k]=-1;
     unsigned slot=0;
     for (unsigned i=0;i<r.bodyCount;++i) {
@@ -343,16 +346,25 @@ void Game::execute(const ScriptAction& action) {
                 p.time=0;
             }
             break;
-        case 3:
+        case 3: {
             a.waterTarget=action.y;
             a.waterSpeed=fabsf(action.x);
-            if (r.info.liquid==Water) history.waterOffset(action.y-r.info.water);
-            // A save on the way up must not fill the shaft above the last
-            // safe landing. Lava records the last completed rise.
-            else if (location!=AreaLava)
-                history.flags[location]=(history.flags[location]&~511u) | (unsigned(action.y+1)&511);
-            change();
+            // RaiseWater ends when its script expires, even if the absolute
+            // limit is still far away. Earlier v14 packs left z unused.
+            float seconds=action.z;
+            if (!seconds && (action.trigger==2 || action.trigger==3)) {
+                switch (location) {
+                    case AreaSewerStart: case AreaSewerPivot: seconds=3; break;
+                    case AreaSewerPillars: seconds=2; break;
+                    case AreaWaterWheel: case AreaSewerHub: case AreaSewerToLava: seconds=1; break;
+                }
+            }
+            if (seconds>0) {
+                float travel=a.waterSpeed*seconds;
+                a.waterTarget=fmaxf(r.water-travel,fminf(action.y,r.water+travel));
+            }
             break;
+        }
         case 4:
             for (unsigned i=0;i<r.bodyCount;++i)
                 if (r.bodies[i].group==int(action.target)) {
@@ -611,10 +623,16 @@ bool Game::mechanismStep(Input input,float dt) {
         if (step>=fabsf(delta)) {
             a.waterSpeed=0;
             r.water=a.waterTarget;
-            if (location==AreaLava) {
-                history.flags[location]=(history.flags[location]&~511u) | (unsigned(r.water+1)&511);
-                change();
+            // Save only a settled height. The upper byte of sewer flags
+            // keeps partial triles, including the 24.5 start water line.
+            if (r.info.liquid==Water) history.waterOffset(r.water-r.info.water);
+            else {
+                auto& flags=history.flags[location];
+                unsigned units=unsigned(fmaxf(0,r.water)*256+.5f);
+                flags=(flags&~511u) | (((units>>8)+1)&511);
+                if (r.info.liquid==Sewer) flags=(flags&0xffffffu) | (units<<24);
             }
+            change();
         }
     }
     if (!r.bodyCount && location!=AreaLava && !a.injury) return false;
@@ -643,9 +661,7 @@ bool Game::mechanismStep(Input input,float dt) {
                     }
                     if (m.hidden) break;
                 }
-                m.time+=dt;
-                m.angle={b.params[0]*m.time*float(2*M_PI),b.params[1]*m.time*float(2*M_PI),
-                         b.params[2]*m.time*float(2*M_PI)};
+                m.rotateArt(b,dt);
                 m.displacement.y=r.offsets[b.link];
                 break;
             case ClockHand: {
@@ -831,7 +847,13 @@ bool Game::mechanismStep(Input input,float dt) {
             player.pose(Idle);
         }
     }
-    bool handling=free && a.handle<0 && a.rider<0 && blockStep(input,dt,support);
+    bool handling=false;
+    if (free && a.handle<0 && a.rider<0) handling=blockStep(input,dt,support);
+    else if (a.handle>=0 && r.bodies[a.handle].actor==Valve) {
+        // A held valve owns the player's input, but buoyancy continues.
+        for (unsigned j=0;j<r.bodyCount;++j)
+            if (r.bodies[j].actor==Raft) moveBlock(j,dt,-1);
+    }
     syncBodies();
     if (locked && !a.locked()) player.determineBackground(r);
     return handling || locked || a.locked();

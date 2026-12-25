@@ -85,6 +85,46 @@ unsigned Room::atTime(Clip clip,float seconds) const {
     return i;
 }
 
+// Four matching rows across two adjacent columns cover the joint even
+// at the edge of a narrow facade. Count occluders (2) and pending joints
+// (3) as masonry, for the mixed solid/occluder case.
+static bool wallColumn(Supports plane,const Platform& tile,float lo) {
+    unsigned rows=0;
+    for (const auto& q:plane.contacts(lo+.5f,lo+.5f)) {
+        if (q.thin() || q.shape() || q.motion || q.hi<=lo+.5f) continue;
+        if (q.front()>tile.front() && q.bottom()<tile.y+1 && q.y>tile.bottom()) return false;
+        if (q.lo!=lo || q.hi!=lo+1 || q.depth!=tile.depth || q.thickness!=32 ||
+            q.height!=16 || q.surface!=tile.surface || q.kind<1 || q.kind>3) continue;
+        if (q.y==tile.y-1) rows|=1;
+        if (q.y==tile.y) rows|=2;
+        if (q.y==tile.y+1) rows|=4;
+        if (q.y==tile.y+2) rows|=8;
+    }
+    return rows==15;
+}
+
+static bool wallInterior(Supports plane,const Platform& tile,bool masonry) {
+    // A flush stack hides the lower top. Kind 3 is a top already
+    // marked in this pass, so traversal order cannot change the result.
+    // In sewers the alternating brick courses can include one blocking
+    // face between two top-only rows. Require a matching cap above it.
+    auto column=plane.contacts(tile.lo+.5f,tile.lo+.5f);
+    auto flush=[&](const Platform& p,float y) {
+        return !p.motion && !p.shape() && !p.thin() && !p.harmful() && !p.maskOnly() &&
+               p.lo==tile.lo && p.hi==tile.hi && p.depth==tile.depth &&
+               p.height==16 && p.thickness==32 && p.bottom()==y;
+    };
+    for (const auto& upper:column) {
+        if (!flush(upper,tile.y)) continue;
+        if ((upper.kind==1 || upper.kind==3) && upper.surface==tile.surface) return true;
+        if (!masonry || upper.kind!=2) continue;
+        for (const auto& cap:column)
+            if ((cap.kind==1 || cap.kind==3) && cap.surface==tile.surface && flush(cap,upper.y)) return true;
+    }
+    return wallColumn(plane,tile,tile.lo) &&
+           (wallColumn(plane,tile,tile.lo-1) || wallColumn(plane,tile,tile.hi));
+}
+
 bool Room::read(FILE* f) {
     if (!f || fread(&info,sizeof(info),1,f)!=1 || memcmp(info.magic,"F3DD",4)
         || info.location>=LocationCount || info.target>=LocationCount || info.front>3 || !zoom() || zoom()>8
@@ -235,6 +275,22 @@ bool Room::read(FILE* f) {
     if (info.location==Village || info.location==Elders) {
         const auto& boot=frame(Boot,0);
         if (boot.w!=512 || boot.h!=360) return false;
+    }
+    // v14 LIGHTHOUSE_HOUSE_A packed the 60 panel triangles at the end of
+    // the room mesh. Split only that legacy layout, preserving the original
+    // index and vertex offsets so existing SD packs need no re-import.
+    if (info.location==AreaLighthouseHouseA && info.portals==2 && info.batches==3 &&
+        doors[1].target==AreaLighthouseSpin && doors[1].side==2 && doors[1].hinged() &&
+        batches[0].object==Static && batches[0].count==11496 && batches[1].object==Lid+1 &&
+        batches[2].object==GoldMesh && !quadIndices) {
+        Batch old[]={batches[0],batches[1],batches[2]};
+        if (!batches.allocate(4)) return false;
+        info.batches=4;
+        batches[0]=old[0];
+        batches[0].count-=180;
+        batches[1]={{7,1,11.875f},{8,3,12},batches[0].count,180,old[0].page,old[0].mask,2};
+        batches[2]=old[1];
+        batches[3]=old[2];
     }
     unsigned first = 0;
     unsigned heartMask=0;
@@ -398,11 +454,14 @@ bool Room::read(FILE* f) {
     for (const auto& view:views)
         for (unsigned i=view.first+1;i<view.first+view.count;++i)
             if (platforms[i-1].lo>platforms[i].lo) return false;
-    // The mine facade is built from stacked top-only triles. Shared
+    // Facades are built from stacked top-only triles. Shared
     // horizontal faces inside a column occlude, but cannot support feet.
     // Never bake in a destructible neighbour: its top can be revealed.
-    if (info.location==AreaMineA || info.location==AreaMineWrap || info.location==AreaMineBombPillar) {
-        for (const auto& view:views) {
+    const bool mine=info.location==AreaMineA || info.location==AreaMineWrap ||
+                    info.location==AreaMineBombPillar;
+    {
+        for (unsigned side=0;side<4;++side) {
+            const auto& view=views[side];
             unsigned end=view.first+view.count;
             for (unsigned first=view.first,last;first<end;first=last) {
                 last=first+1;
@@ -410,6 +469,11 @@ bool Room::read(FILE* f) {
                 for (unsigned i=first;i<last;++i) {
                     auto& p=platforms[i];
                     if (p.kind!=1 || p.motion || p.shape() || p.thin() || p.harmful()) continue;
+                    if (!mine) {
+                        if (p.height==16 && p.thickness==32 && p.hi-p.lo==1 &&
+                            wallInterior(supports(side),p,info.liquid==Sewer)) p.kind=3;
+                        continue;
+                    }
                     for (unsigned j=first;j<last;++j) {
                         const auto& above=platforms[j];
                         if (above.bottom()!=p.y || above.depth!=p.depth || above.hi!=p.hi ||
@@ -435,9 +499,9 @@ bool Room::read(FILE* f) {
                         break;
                     }
                 }
-                for (unsigned i=first;i<last;++i)
-                    if (!platforms[i].shape() && platforms[i].kind==3) platforms[i].kind=2;
             }
+            for (unsigned i=view.first;i<end;++i)
+                if (!platforms[i].shape() && platforms[i].kind==3) platforms[i].kind=2;
         }
     }
     bool mobile=false;
@@ -650,10 +714,10 @@ void Player::hugWalls(const Room& r,const Vec3* previous) {
     // centred two trixels ahead of the sprite. Keep rear contacts on
     // their own support and resolve landings at the current height.
     float center=x,feet=pos.y;
-    if (!r.outside() && grounded && !background) {
-        const auto& anchor=previous ? *previous : pos;
-        center=r.across(anchor)+(left ? -.125f : .125f);
-        feet=anchor.y;
+    // At rest that offset can probe a different piece of furniture.
+    if (!r.outside() && grounded && !background && previous && r.across(*previous)!=x) {
+        center=r.across(*previous)+(left ? -.125f : .125f);
+        feet=previous->y;
     }
     auto hit=plane.walls(center,feet,depth);
     // DetermineInBackground is run in full on a turn. In motion we
@@ -839,12 +903,16 @@ static float approach(float x, float target, float change) {
 }
 
 
-int Player::nearbyClimb(const Room& room, float direction) const {
+static bool movingIntoLadder(unsigned view,float move) {
+    return (view==1 && move>.5f) || (view==3 && move<-.5f);
+}
+
+int Player::nearbyClimb(const Room& room, float direction, float move) const {
     // The ladder inside the globe uses the same climb data as outdoor walls.
     if (!room.info.climbs) return -1;
     int index=-1;
     float best=1;
-    for (unsigned i=0;i<room.info.climbs;++i) {
+    for (unsigned i=0;direction && i<room.info.climbs;++i) {
         const auto& c=room.climbs[i];
         if (c.side()!=room.side) continue;
         float offset=fabsf((c.lo+c.hi)*.5f-room.across(pos));
@@ -858,14 +926,20 @@ int Player::nearbyClimb(const Room& room, float direction) const {
         index=int(i);
         best=offset;
     }
-    if (index>=0 || direction<=0) return index;
-    // Vine triles are also grabbable edge-on. Query their actual axis in
-    // this projection, and keep a player behind a wall on the same layer.
+    if (index>=0 || direction<0) return index;
+    // Side approaches use the projected ladder centre. Only an airborne
+    // player can grab by moving into its face without pressing Up.
     float closest=-1e6f;
     for (unsigned i=0;i<room.info.climbs;++i) {
         const auto& c=room.climbs[i];
-        if (!c.vine() || c.side()==room.side || pos.y<c.bottom-.35f ||
-            pos.y>=c.limit()-.01f) continue;
+        if (c.side()==room.side || pos.y<c.bottom-.35f || pos.y>=c.limit()-.01f) continue;
+        unsigned view=(room.side+4-c.side())&3;
+        if (c.vine()) {
+            if (!direction) continue;
+        } else {
+            if (!(view&1)) continue;
+            if (!direction && (grounded || !movingIntoLadder(view,move))) continue;
+        }
         Vec3 at=Room::unproject(c.side(),(c.lo+c.hi)*.5f,pos.y,c.depth);
         float x=room.across(at),z=room.depth(at);
         if (fabsf(room.across(pos)-x)>.5f) continue;
@@ -904,6 +978,7 @@ void Player::rotateGrip(const Room& room) {
 }
 
 void Player::launch(float factor) {
+    takeoffView=-1;
     descending=landing=false;
     vertical=JumpImpulse*factor*((1.325f+.675f*gravity)*.5f);
     grounded=false;
@@ -1046,8 +1121,10 @@ static void advanceGripCycle(Player& p,const Room& room,float elapsed) {
 }
 
 bool Player::climbStep(const Room& room, Input input, float dt) {
-    if (climbing<0 && !input.jump && !regrab && fabsf(input.climb)>.45f) {
-        climbing=nearbyClimb(room, input.climb);
+    float direction=fabsf(input.climb)>.45f ? input.climb : 0;
+    if (climbing<0 && !input.jump && !regrab &&
+        (direction || (!grounded && fabsf(input.move)>.5f))) {
+        climbing=nearbyClimb(room,direction,input.move);
         if (climbing>=0) {
             grounded=freeFall=false;
             motion=0;
@@ -1062,7 +1139,9 @@ bool Player::climbStep(const Room& room, Input input, float dt) {
     }
     if (climbing<0) return false;
     const auto& c=room.climbs[climbing];
-    if (input.jump || (!c.vine() && fabsf(input.move)>.5f)) {
+    unsigned approachSide=(room.side+4-gripSide)&3;
+    bool intoLadder=movingIntoLadder(approachSide,input.move);
+    if (input.jump || (!c.vine() && !intoLadder && fabsf(input.move)>.5f)) {
         detach(input,input.jump && !input.drop);
         return false;
     }
@@ -1335,6 +1414,8 @@ bool Player::swimStep(const Room& room,Input input,float dt) {
 
 void Player::tick(const Room& room, Input input, float dt) {
     ceiling=false;
+    if (grounded || hanging>=0 || climbing>=0 || pulling() || swimming() || sinking)
+        takeoffView=-1;
     gravity=room.info.location==AreaPyramid ? .25f : 1;
     regrab=fmaxf(0,regrab-dt);
     if (room.info.liquid) {
@@ -1414,8 +1495,17 @@ void Player::tick(const Room& room, Input input, float dt) {
             descending=landing=false;
             timer=0;
         }
-        if (windup>0 && (windup-=dt)<=0) launch(carrying ? .885f/1.025f*(carrying==2 ? .75f : 1) : 1);
+        if (windup>0 && (windup-=dt)<=0) {
+            bool fixed=grounded && !motion && !jetpack;
+            launch(carrying ? .885f/1.025f*(carrying==2 ? .75f : 1) : 1);
+            if (fixed) {
+                takeoffView=int(room.side)+(background ? 4 : 0);
+                takeoffDepth=depth;
+            }
+        }
         float next=sweep(plane,along,along+sign*speed*dt);
+        if (next!=along || takeoffView!=int(room.side)+(background ? 4 : 0) || powered)
+            takeoffView=-1;
         // Jump.Act still sees the ground on the launch tick. Held
         // thrust starts one tick later, inside the same 250 ms window.
         if (sinceJump!=0) vertical=fmaxf(-Terminal,vertical-Gravity*gravity*dt);
@@ -1449,6 +1539,23 @@ void Player::tick(const Room& room, Input input, float dt) {
             return room.sealed(background ? room.side^2 : room.side,x,p.y+.001f,p.depth);
         };
         const float samples[]={next,next-reach,next+reach};
+        // A thin step can disappear behind the next riser by the end of
+        // the tick. Probe at the crossing itself, on the original row.
+        // A higher landing still wins, and a removed or covered floor
+        // cannot be recreated from the stored depth.
+        const Platform* origin=nullptr;
+        if (takeoffView>=0 && vertical<=0 && pos.y>=departure && y<=departure) {
+            for (float x:samples) {
+                auto p=plane.floorAt(x,departure-.0001f,takeoffDepth,departure);
+                if (p && p->y==departure && p->y!=ignoreHeight && !p->motion &&
+                    !p->shape() && !p->thin() &&
+                    fabsf(p->depth-takeoffDepth)<=p->halfDepth() && !covered(*p,x)) {
+                    origin=p;
+                    break;
+                }
+            }
+            takeoffView=-1;
+        }
         for (float x:samples) {
             if (vertical<=0) {
                 auto p=walking ? plane.rider(motion,x,pos.y,depth) : nullptr;
@@ -1467,6 +1574,10 @@ void Player::tick(const Room& room, Input input, float dt) {
                     vertical=0;
                 }
             }
+        }
+        if (origin && (!support || support->y<=origin->y)) {
+            support=origin;
+            depth=takeoffDepth;
         }
         if (support && background && depth-support->depth>support->halfDepth()) {
             // Once both feet have left the original row, the first solid
@@ -1507,6 +1618,7 @@ void Player::tick(const Room& room, Input input, float dt) {
                 (vertical<=0 || p->y-departure>=1.25f)) ledge=p;
         }
         if (support) {
+            takeoffView=-1;
             y=support->y;
             if (fabsf(depth-support->depth)>support->halfDepth()) depth=support->depth;
             surface=support->surface&127;
@@ -1537,6 +1649,17 @@ void Player::tick(const Room& room, Input input, float dt) {
                     vertical< -5.f || p.y<=pos.y+.08f || p.y>pos.y+.91f ||
                     (next-lip)*edge<-.05f || (next-lip)*edge>.26f ||
                     !plane.supportsFeet(p,next,depth)) continue;
+                // A projected lip may have another copy behind the wall
+                // beside it. Keep the hands on the camera side of that
+                // wall when approaching it from the front.
+                if (!background) {
+                    const auto* wall=plane.nearest(lip+edge*.001f,p.y-.001f);
+                    if (wall && !wall->solid() && !wall->thin() && !wall->maskOnly() &&
+                        wall->front()>p.front() && depth>=wall->front()) {
+                        const auto* front=plane.nearest(lip-edge*.001f,p.y-.001f);
+                        if (front && front->front()>wall->front()) continue;
+                    }
+                }
                 bool exposed=true;
                 for (const auto& q:plane.window(lip,lip,p.y,p.y))
                     if (q.solid() && q.y==p.y && (edge<0 ? q.hi==lip : q.lo==lip) &&

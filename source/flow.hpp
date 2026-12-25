@@ -57,7 +57,9 @@ struct Store {
     uint32_t sequence[Slots]{};
     bool corrupt[Slots]{};
     int sound=10,music=10;
-    bool stereo=true;
+    bool stereo=true, anaglyph=false;
+    static constexpr unsigned MaxDepth=10, DefaultFront=5, DefaultBack=5;
+    unsigned frontDepth=DefaultFront, backDepth=DefaultBack;
     // Quarter-size steps give integral LCD pixels per 16-trixel block.
     static constexpr unsigned MinScale=4,DefaultScale=6,MaxScale=8;
     unsigned worldScale=DefaultScale;
@@ -101,6 +103,7 @@ struct Flow {
         return 1/(1+199*u*u*u);
     }
     bool menu() const { return screen>=Screen::Slots && screen<Screen::Exit; }
+    bool stereoUnlocked=false;
     bool available() const { return store.slots[slot].used(); }
     void boot(const char* path);
     bool smoothBoot=false,finalCredits=false;

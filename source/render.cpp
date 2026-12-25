@@ -10,6 +10,7 @@
 #include "endfilm.hpp"
 #include "panel.hpp"
 #include "packed.hpp"
+#include "atlas_cache.hpp"
 #include "startup.hpp"
 #include "light_mask.hpp"
 #include "vistas.hpp"
@@ -19,10 +20,13 @@
 #include "benchmark.hpp"
 #include "visibility.hpp"
 #include "frame_budget.hpp"
+#include "rift_bounds.hpp"
 #include "terrain_filter.hpp"
 #include "support_shadow.hpp"
 #include "look_mesh.hpp"
 #include "stereo_queue.hpp"
+#include "anaglyph.hpp"
+#include "glasses_view.hpp"
 
 namespace fez {
 namespace {
@@ -101,7 +105,7 @@ unsigned cachedVersion=0;
 int creditScroll=-1;
 shaderProgram_s program;
 DVLB_s* shader;
-int matrixLoc, eyeLoc, starScaleLoc, vertexEffectLoc, orthoEyeLoc, dollyLoc;
+int matrixLoc, eyeLoc, eyeScaleLoc, starScaleLoc, vertexEffectLoc, orthoEyeLoc, dollyLoc;
 int shardModeLoc, faceLightLoc;
 // This program is assembled from room.v.pica, then linked into the executable.
 extern "C" {
@@ -120,6 +124,7 @@ bool fileRead(const char* path, void* dest, size_t count) {
 }
 
 static packed::SceneReader sceneReader;
+static AtlasCache atlasCache;
 static startup::Lights lights;
 static FILE* openScene(unsigned location,bool geometry=false) {
     char path[80];
@@ -199,6 +204,17 @@ bool Mesh::load(const Room& room,uint32_t replayEpoch) {
     snprintf(path,sizeof(path),FEZ_DATA_DIRECTORY "/%s%satlas.bin",h.location ? sceneFiles[h.location] : "",
              h.location ? "-" : "");
     auto& tex=texture(room);
+    // Files with an additional sky or quantum field must consume the
+    // whole stream and restore the associated resources together.
+    bool cacheable=tex.size==AtlasCache::Size && !(h.flags&32) && h.location!=AreaQuantum;
+    if (cacheable) {
+        atlasCache.reserve(envGetHeapSize());
+        if (atlasCache.restore(h.location,tex.data)) {
+            C3D_TexFlush(&tex);
+            resident=h.location;
+            return true;
+        }
+    }
     f=sceneReader.open(path);
     if (!f) return false;
     ok=packed::read(f,tex.data,tex.size);
@@ -227,6 +243,7 @@ bool Mesh::load(const Room& room,uint32_t replayEpoch) {
     ok=ok && fgetc(f)==EOF && !ferror(f);
     fclose(f);
     if (!ok) return false;
+    if (cacheable) atlasCache.store(h.location,tex.data);
     C3D_TexFlush(&tex);
     resident=h.location;
     return true;
@@ -242,6 +259,7 @@ struct View {
     Vec3 center;
     float halfWidth,halfHeight,pixels,nx,nz;
     float eye,zero,depthUnit,horizontal,limit;
+    float frontGain=1,backGain=1;
     unsigned mask;
     bool perspective=false;
     Vec3 eyePosition{};
@@ -253,14 +271,18 @@ struct View {
     Vec3 point(float x,float y,float depth) const {
         return {center.x+x*nz+depth*nx,center.y+y,center.z-x*nx+depth*nz};
     }
+    C3D_FVec clipPlane(int i) const {
+        auto p=matrix.r[i>>1];
+        if (i%2) p=FVec4_Scale(p,-1);
+        if (i!=5) p=FVec4_Add(p,matrix.r[3]);
+        return p;
+    }
     bool visible(const Batch& b) const {
         if (perspective) {
             // Reject only if every corner of the AABB is outside the same
             // frustum plane. Near walls often span both sides of the eye.
             for (int i=0;i<6;++i) {
-                auto p=matrix.r[i>>1];
-                if (i%2) p=FVec4_Scale(p,-1);
-                if (i!=5) p=FVec4_Add(p,matrix.r[3]);
+                auto p=clipPlane(i);
                 if (p.w+p.x*(p.x>0 ? b.high.x : b.low.x)+
                         p.y*(p.y>0 ? b.high.y : b.low.y)+
                         p.z*(p.z>0 ? b.high.z : b.low.z)<-.01f) return false;
@@ -282,6 +304,9 @@ struct View {
         C3D_BoolUnifSet(GPU_VERTEX_SHADER,orthoEyeLoc,shifted && !perspective);
         C3D_BoolUnifSet(GPU_VERTEX_SHADER,dollyLoc,shifted && perspective);
         C3D_FVUnifSet(GPU_VERTEX_SHADER,eyeLoc,zero,amount*eye/depthUnit,amount*limit,horizontal);
+        if (shifted && !perspective)
+            C3D_FVUnifSet(GPU_VERTEX_SHADER,eyeScaleLoc,horizontal*(eye>0 ? frontGain : backGain),
+                          horizontal*(eye>0 ? backGain : frontGain),0,0);
     }
     void stereo(bool on) const { parallax(on ? 1.f : 0.f); }
     // Place an odd-width sprite by its outside edge on every cardinal view.
@@ -344,6 +369,12 @@ View viewFor(const Game& game, float inspect, float strength) {
     Mtx_LookAt(&view,FVec3_New(c.x+distance*v.nx,c.y,c.z+distance*v.nz),
                FVec3_New(c.x,c.y,c.z),FVec3_New(0,1,0),false);
     Mtx_Multiply(&v.matrix,&projection,&view);
+    // At 1x sampling, 20/24/28 pixels per block put some rows exactly
+    // on nearest-texel boundaries. Bias the vertical LCD sample only
+    // (tilted projection). Geometry and the sprite still move together.
+    if (outside && !tracking && activeSamples==1 &&
+        (v.pixels==20 || v.pixels==24 || v.pixels==28))
+        v.matrix.r[0].w+=.125f/120;
     if (game.flow.screen==Screen::Zoom) {
         float scale=game.flow.houseScale();
         for (unsigned i=0;i<2;++i) v.matrix.r[i]=FVec4_Scale(v.matrix.r[i],scale);
@@ -405,13 +436,14 @@ void vertex(Vec3 p,float u=0,float v=0) {
 }
 
 void billboard(const View& view, unsigned size, const Frame& a, Vec3 base,
-               float anchor, bool left=false, float width=0, float height=0) {
+               float anchor, bool left=false, float width=0, float height=0,
+               float top=0,float bottom=1) {
     float inverse=1.f/size;
     if (!width) width=a.w/16.f;
     if (!height) height=a.h/16.f;
     C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
     for (unsigned i=0; i<4; ++i) {
-        float s=(i&1) ? 1.f : 0.f, t=(i&2) ? 1.f : 0.f;
+        float s=(i&1) ? 1.f : 0.f, t=(i&2) ? bottom : top;
         float offset=(left ? -1.f : 1.f)*(s*width-anchor);
         vertex({base.x+offset*view.nz,base.y+(1-t)*height,base.z-offset*view.nx},
                (a.x+s*a.w)*inverse,(a.y+t*a.h)*inverse);
@@ -476,6 +508,8 @@ void drawGomez(const View& v, const Game& game,u32 color) {
         pos.z+=front.z;
     }
     v.align(pos,center/16.f);
+    float top=0,bottom=1;
+    if (!game.pipe.crop(pos.y,a.h/16.f,top,bottom)) return;
     // Both eyes see Gomez at exactly the same LCD coordinates.
     v.stereo(false);
     C3D_TexBind(0,&playerTex);
@@ -517,7 +551,7 @@ void drawGomez(const View& v, const Game& game,u32 color) {
         if (stencilAvailable()) C3D_StencilTest(true,GPU_EQUAL,0,NoSilhouette,0);
         C3D_DepthTest(true,GPU_LESS,GPU_WRITE_COLOR);
         texturedOpacity(.5f*(1-game.fade)*opacity,0);
-        billboard(v,64,a,pos,center/16.f,player.left);
+        billboard(v,64,a,pos,center/16.f,player.left,0,0,top,bottom);
         if (stencilAvailable()) C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
         C3D_DepthTest(true,GPU_GEQUAL,room.lesserGate() ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
     } else if (game.presenting() || game.warp.travelling) C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
@@ -526,7 +560,7 @@ void drawGomez(const View& v, const Game& game,u32 color) {
     if (game.sight.active || opacity<1) texturedOpacity(opacity,color&0xffffff);
     else textured(color);
     if (room.outside()) shadowReceiver(true);
-    billboard(v,64,a,pos,center/16.f,player.left);
+    billboard(v,64,a,pos,center/16.f,player.left,0,0,top,bottom);
     if (room.outside()) shadowReceiver(false);
     C3D_TexBind(0,&meshes[room.info.atlas==1024].texture(room));
     if (game.location==Elders && game.glassesOpacity()>0) {
@@ -651,12 +685,16 @@ Daylight drawSky(const View& v,const Game& game,u32 fade,bool gradientOnly=false
             textured(rgb({strength,strength,strength}));
             C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE_MINUS_DST_COLOR,GPU_ONE,GPU_ONE,GPU_ZERO);
             float dx=roundf(game.drawAngle()*128+v.center.x*2.f),dy=roundf(v.center.y*2.f);
-            C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
-            for (unsigned j=0;j<4;++j) {
-                float x=(j&1) ? 203 : -203,y=(j&2) ? 120 : -120;
-                vertex(v.point(x/v.pixels,-y/v.pixels,-36),(x+256+dx)/512,(y+128-dy)/256);
+            if (game.sight.active && game.sight.blend>0) {
+                starPanorama(v,game.sight.yaw,game.sight.pitch,game.sight.blend,dx,dy);
+            } else {
+                C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+                for (unsigned j=0;j<4;++j) {
+                    float x=(j&1) ? 203 : -203,y=(j&2) ? 120 : -120;
+                    vertex(v.point(x/v.pixels,-y/v.pixels,-36),(x+256+dx)/512,(y+128-dy)/256);
+                }
+                C3D_ImmDrawEnd();
             }
-            C3D_ImmDrawEnd();
             normalBlend();
             C3D_TexBind(0,&atlas);
             textured(fade);
@@ -802,11 +840,12 @@ terrain::Cache* filterFor(const View& v,const Game& game,const Mesh& mesh,unsign
     float reach=v.eye==0 ? 0.f : game.room().outside() ? 2.f/.23f : 2.f/.48f;
     terrain::Window window{game.location,v.mask,swap,swap ? v.center.z : v.center.x,
         v.center.y,swap ? p.x : p.z,v.halfWidth,v.halfHeight,reach};
-    if (activeSamples==1 && v.eye!=0 && v.pixels==24 && game.room().outside() &&
+    // The one-slope edge rejection assumes symmetric stereo.
+    if (activeSamples==1 && v.frontGain==v.backGain && v.eye!=0 && v.pixels==24 && game.room().outside() &&
         !game.cinematic() && !game.summoned() && !game.ending.controls() &&
         game.player.grounded && game.player.speed==0 && fabsf(window.x)<128 &&
         fabsf(window.x*24-roundf(window.x*24))<.001f)
-        window.slope=fabsf(v.eye);
+        window.slope=fabsf(v.eye)*v.frontGain;
     if (!side && game.room().bodyCount>=16)
         fixedWalls=terrain::restingWalls(game.room(),game.machines.poses);
     window.walls=fixedWalls;
@@ -1215,6 +1254,8 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,t
             C3D_AlphaTest(true,GPU_GREATER,127);
         } else if (glitch>=0) drawAppearance(v,glitch,vanishing,b.object,mesh.texture(room),draw);
         else draw();
+        if (decal && game.atWaterfall() && game.waterfall<0 && b.start<mesh.quads)
+            sealCascade(room,mesh,b,room.batches[i]);
         if (flash) {
             auto* env=C3D_GetTexEnv(0);
             auto original=*env;
@@ -1460,12 +1501,12 @@ void dialogue(const View& v, const Game& game) {
         float amount=game.letter.opacity();
         fadeQuad(v,0,.4f*amount);
         texturedOpacity(amount);
-        // Full-size ink on the upper LCD. Linear sampling on the 2x
-        // render target softens contours before the display transfer.
-        uiStrip(v,60,28,172,204,0,0,172,204);
+        // Keep the original letter and prompt aligned on the left of the top LCD.
+        constexpr int letterLeft=96;
+        uiStrip(v,letterLeft,62,bubble.w,bubble.h,0,0,bubble.w,bubble.h);
         if (game.letter.age>2) {
             texturedOpacity(amount*bounded(game.letter.age-2));
-            uiStrip(v,60,3,300,22,192,0,300,22);
+            uiStrip(v,letterLeft,44,150,16,192,0,150,16);
         }
         return;
     }
@@ -1478,7 +1519,7 @@ void dialogue(const View& v, const Game& game) {
         left=clamp(200+int(roundf(v.right(cube)*v.pixels))+int(3.2f*v.pixels),6,394-w);
         top=clamp(120-int(roundf((cube.y-v.center.y)*v.pixels))-h+6,5,226-h);
         uiStrip(v,left,top,w,h,0,0,w,h);
-        prompt=top+h-8;
+        prompt=top+h-4;
     } else {
         Vec3 anchor=game.hero();
         float height=Player::Height;
@@ -1499,14 +1540,14 @@ void dialogue(const View& v, const Game& game) {
         bool flip=!map && head-h<5 && feet+3+h<=235;
         left=map ? 200-w/2 : clamp(x-w/2,6,394-w);
         top=map ? 8 : clamp(flip ? feet+3 : head-h,5,235-h);
-        int tail=map ? w/2 : clamp(x-left,16,w-16);
-        uiStrip(v,left,top+(flip ? 8 : 0),w,h-8,0,0,w,h-8);
-        uiStrip(v,left+tail-6,top+(flip ? 0 : h-8),8,8,w/2-6,flip ? h : h-8,8,flip ? -8 : 8);
-        prompt=top+h-16;
+        int tail=map ? w/2 : clamp(x-left,8,w-8);
+        uiStrip(v,left,top+(flip ? 4 : 0),w,h-4,0,0,w,h-4);
+        uiStrip(v,left+tail-3,top+(flip ? 0 : h-4),4,4,w/2-3,flip ? h : h-4,4,flip ? -4 : 4);
+        prompt=top+h-8;
     }
     if (game.pageTime>game.promptAt) {
         texturedOpacity(5*(game.pageTime-game.promptAt));
-        uiStrip(v,left+w-12,prompt,16,16,448,0,16,16);
+        uiStrip(v,left+w-6,prompt,8,8,448,0,8,8);
     }
 }
 
@@ -1943,6 +1984,13 @@ void drawLayers(const Game& game,const View& ui,float inspect,unsigned side,floa
         fadeQuad(v,0xffffffu,game.warp.white);
         fadeQuad(v,0,fmaxf(death,fmaxf(game.warp.black,game.pipe.black)));
     }
+    float village=game.ending.villageFade();
+    if (village>0 && game.flow.screen==Screen::Play) {
+        v.stereo(false);
+        C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+        normalBlend();
+        fadeQuad(v,0,village);
+    }
     if (game.flow.paused) frontEnd(v,game.flow);
     else if (game.scope.visible()) drawTelescope(ui,game,side);
     else if (game.flow.screen==Screen::Zoom) {
@@ -1961,8 +2009,12 @@ void drawLayers(const Game& game,const View& ui,float inspect,unsigned side,floa
     }
 }
 
-void drawEye(const Game& game,float inspect,unsigned side,float depth) {
+void drawEye(const Game& game,float inspect,unsigned side,float depth,bool native) {
     View v=viewFor(game,inspect,depth);
+    if (native) {
+        v.frontGain=game.flow.store.frontDepth/float(Store::MaxDepth);
+        v.backGain=game.flow.store.backDepth/float(Store::MaxDepth);
+    }
     drawLayers(game,v,inspect,side,depth);
     bench::split(bench::Effects);
     float opacity=game.flow.indicatorOpacity();
@@ -2018,6 +2070,7 @@ const char* startRenderer(Game& game) {
     C3D_BindProgram(&program);
     matrixLoc=shaderInstanceGetUniformLocation(program.vertexShader,"transform");
     eyeLoc=shaderInstanceGetUniformLocation(program.vertexShader,"eye");
+    eyeScaleLoc=shaderInstanceGetUniformLocation(program.vertexShader,"eyeScale");
     starScaleLoc=shaderInstanceGetUniformLocation(program.vertexShader,"starScale");
     vertexEffectLoc=shaderInstanceGetUniformLocation(program.vertexShader,"vertexEffect");
     orthoEyeLoc=shaderInstanceGetUniformLocation(program.vertexShader,"orthoEye");
@@ -2027,7 +2080,7 @@ const char* startRenderer(Game& game) {
     if (faceLightLoc<0 || shardModeLoc<0x68 || shardModeLoc>=0x78) return "shard lighting";
     C3D_BoolUnifSet(GPU_VERTEX_SHADER,shardModeLoc,false);
     // citro3d expects DVLE register IDs, including the base for booleans.
-    if (matrixLoc<0 || eyeLoc<0 || starScaleLoc<0 || orthoEyeLoc<0x68 || orthoEyeLoc>=0x78 ||
+    if (matrixLoc<0 || eyeScaleLoc<0 || eyeLoc<0 || starScaleLoc<0 || orthoEyeLoc<0x68 || orthoEyeLoc>=0x78 ||
         dollyLoc<0x68 || dollyLoc>=0x78 || vertexEffectLoc<0x68 || vertexEffectLoc>=0x78) return "projection";
     C3D_BoolUnifSet(GPU_VERTEX_SHADER,vertexEffectLoc,false);
     if (!playerLight.init()) return "player light";
@@ -2101,6 +2154,7 @@ const char* startRenderer(Game& game) {
     C3D_TexSetFilter(&holeRips,GPU_NEAREST,GPU_NEAREST);
     C3D_TexSetWrap(&holeRips,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);
     C3D_TexFlush(&holeRips);
+    rifts.measure(static_cast<const u32*>(holeRips.data));
     if (!sceneImage.init()) return "screen capture textures";
     if (!C3D_TexInit(&menuStars,512,256,GPU_RGBA8)) return "menu star field";
     if (!endProjection.start()) return "noise.bin";
@@ -2193,8 +2247,10 @@ void rendererStats(FILE* log) {
             horizontalFaces.frames,horizontalFaces.loads,horizontalFaces.peak,horizontalFaces.calls,horizontalFaces.clipped);
     fprintf(log,"distantLoads=%u noiseRestores=%u\n",distantViews.loads,distantViews.restores);
     if (rifts.frames) fprintf(log,"holeFrames=%u holePeak=%u holeClipped=%u\n",rifts.frames,rifts.peak,rifts.clipped);
-    if (quantumStats.frames) fprintf(log,"quantumFrames=%u quantumPeak=%u quantumClipped=%u quantumFrozen=%u\n",
-            quantumStats.frames,quantumStats.peak,quantumStats.clipped,quantumStats.still);
+    fprintf(log,"atlasSlots=%u atlasHits=%u\n",atlasCache.limit,atlasCache.hits);
+    fprintf(log,"riftInset=%u\n",rifts.inset);
+    if (quantumStats.frames) fprintf(log,"quantumFrames=%u quantumPeak=%u quantumClipped=%u quantumFrozen=%u quantumReused=%u\n",
+            quantumStats.frames,quantumStats.peak,quantumStats.clipped,quantumStats.still,quantumStats.reused);
     fprintf(log,"endingFrames=%u peakVertices=%u pixelSamples=%u lostTriangles=%u\n",
             endProjection.frames,endProjection.peak,endProjection.points,endProjection.overflow);
     fprintf(log,"eye=%ux%u depth=%u shared=%d vram=%lu\n",fb.height,fb.width,
@@ -2209,12 +2265,34 @@ void rendererStats(FILE* log) {
             templeSky.frames,templeSky.uploads,templeSky.peak,templeSky.clipped);
 }
 
+// Both views resolve to ordinary BGR8 before the LCD swap. Keep the hardware
+// in 2D so the red and cyan channels reach both eyes even on a 2DS.
+static u8* cyanPage=nullptr;
+static bool composeStereo=false;
+static constexpr unsigned lcdBytes=400*240*3;
+
 bool render(const Game& game, const Panel& panel, float inspect, float depth, bool fullBright, bool adaptive) {
+    composeStereo=game.flow.store.anaglyph && game.flow.screen==Screen::Play &&
+                  (game.history.global&WorldHistory::Stereo);
+    if (composeStereo && !cyanPage) {
+        cyanPage=static_cast<u8*>(linearAlloc(lcdBytes));
+        if (cyanPage) GSPGPU_FlushDataCache(cyanPage,lcdBytes);
+    }
+    if (!composeStereo && cyanPage) {
+        linearFree(cyanPage);
+        cyanPage=nullptr;
+    }
+    if (composeStereo) {
+        composeStereo=cyanPage!=nullptr;
+        depth=composeStereo ? .55f : 0.f;
+    } else if (!game.flow.store.frontDepth && !game.flow.store.backDepth) depth=0;
     fixedWalls=false;
 #ifdef FEZ_DIAGNOSTICS
     terrainBuildMask=0;
 #endif
-    unsigned samples=bench::samples();
+    // Anaglyph renders both eyes, then combines two native-size LCD pages.
+    // Avoid supersampling either eye, including on the first frame.
+    unsigned samples=composeStereo ? 1u : bench::samples();
     // Screens whose appearance depends on oversampling (the title, zoom,
     // map and pause transitions) stay at the full resolution.
     if (!samples && adaptive && game.flow.screen==Screen::Play && !game.flow.tileTurning() &&
@@ -2222,6 +2300,10 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
         unsigned key=game.location*2+(depth>0);
         samples=sampleBudget.update(key,game.sight.active,previousCPU,C3D_GetDrawingTime());
     } else sampleBudget.reset();
+    // A dense quantum field can exceed 130k dynamic vertices per eye.
+    // Avoid a four-sample spike on entry, including fixed-clock replays.
+    if (game.location==AreaQuantum && game.flow.screen==Screen::Play &&
+        game.overlay==Overlay::None && !game.flow.tileTurning() && !bench::samples()) samples=1;
     selectSamples(samples);
     watch::mark(watch::Geometry,game);
     const auto& display=game.displayRoom();
@@ -2296,7 +2378,6 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
     wasOpening=flow.openingPause();
     wasReturning=returning;
     bool smoothUI=flow.tileTurning();
-    smoothUI|=game.speech() && game.speech()->group==Letter;
     auto filter=smoothUI ? GPU_LINEAR : GPU_NEAREST;
     C3D_TexSetFilter(&speechTex,filter,filter);
     static unsigned oldFace=0,oldCursor=0;
@@ -2364,7 +2445,7 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
                       flow.screen==Screen::Play && !flow.tileTurning() && !game.ending.controls() &&
                       !game.cinematic() && game.overlay==Overlay::None);
     watch::mark(watch::DrawLeft,game);
-    drawEye(game,inspect,0,depth);
+    drawEye(game,inspect,0,depth,stereo && !composeStereo);
     u32 used,capacity;
     GPUCMD_GetBuffer(nullptr,&capacity,&used);
     used+=stereoQueue.partial;
@@ -2376,12 +2457,18 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
         ++commands.monoFallbacks;
         stereo=false;
     }
-    if (stereo!=gfxIs3D()) gfxSet3D(stereo);
+    composeStereo=composeStereo && stereo;
+#ifdef FEZ_PHYSICS_TEST
+    bench::effects(composeStereo,game.holes.enabled ? rifts.volumes : 0,
+                   game.holes.enabled ? rifts.quads : 0);
+#endif
+    const bool nativeStereo=stereo && !composeStereo;
+    if (nativeStereo!=gfxIs3D()) gfxSet3D(nativeStereo);
     if (stereo) {
         watch::mark(watch::DrawRight,game);
         C3D_FrameSplit(CommandFlags);
         stereoQueue.handoff();
-        drawEye(game,inspect,1,-depth);
+        drawEye(game,inspect,1,-depth,nativeStereo);
         ++commands.stereo;
     }
     commands.phase=flow.screen==Screen::Flight ? &commands.flight :
@@ -2393,10 +2480,33 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
 
 unsigned screenSamples() { return activeSamples; }
 
-void submitFrame() {
+void submitFrame(const Game& game) {
     stereoQueue.complete();
     bench::overlap(stereoQueue.submitted);
-    C3D_FrameEnd(CommandFlags);
+    if (composeStereo) {
+        // Keep both targets linked, but skip their automatic LCD transfers
+        // and swap. Retire the scene queue before resolving either eye.
+        screen[0]->used=screen[1]->used=false;
+        C3D_FrameEnd(CommandFlags);
+        auto* left=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,nullptr,nullptr);
+        for (unsigned i=0;i<2;++i) {
+            watch::mark(i ? watch::ResolveRight : watch::ResolveLeft,game);
+            auto& fb=screen[i]->frameBuf;
+            // GX takes the pre-scale dimensions on both sides, just like
+            // C3D_FrameBufTransfer. The flags downsample to 240 x 400.
+            const u32 dim=GX_BUFFER_DIM(fb.width,fb.height);
+            C3D_SyncDisplayTransfer(static_cast<u32*>(fb.colorBuf),dim,
+                                    reinterpret_cast<u32*>(i ? cyanPage : left),dim,
+                                    screen[i]->transferFlags);
+        }
+        watch::mark(watch::Combine,game);
+        GSPGPU_InvalidateDataCache(left,lcdBytes);
+        GSPGPU_InvalidateDataCache(cyanPage,lcdBytes);
+        combineEyes(reinterpret_cast<u32*>(left),reinterpret_cast<const u32*>(cyanPage),lcdBytes/12);
+        GSPGPU_FlushDataCache(left,lcdBytes);
+        watch::mark(watch::Swap,game);
+        gfxScreenSwapBuffers(GFX_TOP,false);
+    } else C3D_FrameEnd(CommandFlags);
     previousCPU=C3D_GetProcessingTime();
 #ifdef FEZ_DIAGNOSTICS
     // FrameBegin starts citro3d's CPU clock before LCD readback. Three
@@ -2410,7 +2520,10 @@ void submitFrame() {
 }
 
 void stopRenderer() {
-    C3D_FrameSync();
+    if (cyanPage) { linearFree(cyanPage); cyanPage=nullptr; }
+    // HOME -> Close may return APTCMD_WAKEUP_CANCEL without restoring
+    // GPU rights. There is no next VBlank to wait for in that case.
+    if (gspHasGpuRight() && !aptShouldClose()) C3D_FrameSync();
     waves.close();
     if (terrainCache[0].indices) linearFree(terrainCache[0].indices);
     for (auto& cache:terrainCache) { cache.indices=nullptr; cache.valid=false; }
@@ -2431,6 +2544,7 @@ void stopRenderer() {
     if (extraSky.data) C3D_TexDelete(&extraSky);
     if (cascadeTexture.data) C3D_TexDelete(&cascadeTexture);
     for (Mesh& mesh:meshes) mesh.release();
+    atlasCache.release();
     horizontalFaces.close();
     playerLight.close();
     shaderProgramFree(&program);

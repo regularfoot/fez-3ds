@@ -5,6 +5,7 @@ import sys
 import hashlib
 
 TITLE = 0x000400000F3E4200
+PHYSICS_TITLE = 0x000400000F3E4300
 
 
 def require(ok, message):
@@ -12,7 +13,7 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def verify(blob, icon, banner, version):
+def verify(blob, icon, banner, version, title=TITLE):
     def get(fmt, offset):
         return struct.unpack_from(fmt, blob, offset)[0]
     def area(n):
@@ -24,13 +25,16 @@ def verify(blob, icon, banner, version):
     size = get('<Q', 24)
     require(size >= 0xa00 and start + size <= len(blob), 'content outside CIA')
     require(blob[start+256:start+260] == b'NCCH', 'missing NCCH')
-    require(get('<Q', start+0x118) == get('>Q', ticket+0x1dc) == get('>Q', tmd+0x18c) == TITLE,
+    require(get('<Q', start+0x118) == get('>Q', ticket+0x1dc) == get('>Q', tmd+0x18c) == title,
             'unexpected title ID')
     require(get('>H', ticket+0x1e6) == get('>H', tmd+0x1dc) == version,
             'incorrect ticket or title version')
     require(get('<I', start+0x180) == 0x400, 'unexpected exheader')
     # The RSF value alone failed to catch the Max Payne regression.
     require(blob[start+0x40f] == 48, 'main thread priority must be 48')
+    for aci in (start+0x400, start+0x800):
+        require(blob[aci+14] >> 4 == 3, 'expected Old 3DS 80MB application mode')
+        require(blob[aci+13] & 15 == 2, 'expected New 3DS 178MB application mode')
     require(get('<Q', start+0x1b0) == 0, 'unexpected RomFS')
     exefs = start + 512 * get('<I', start+0x1a0)
     files = {}
@@ -51,5 +55,6 @@ def verify(blob, icon, banner, version):
 
 if __name__ == '__main__':
     args = [Path(arg).read_bytes() for arg in sys.argv[1:4]]
-    verify(*args, int(sys.argv[4]))
-    print('OK: FEZ Mini, title and ticket, priority 48, ExeFS, icon, banner, no RomFS')
+    require(sys.argv[5:] in ([], ['--physics']), 'unexpected build type')
+    verify(*args, int(sys.argv[4]), PHYSICS_TITLE if sys.argv[5:] else TITLE)
+    print('OK: title and ticket, priority 48, 80/178MB, ExeFS, icon, banner, no RomFS')

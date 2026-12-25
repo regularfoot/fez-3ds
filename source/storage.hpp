@@ -2,7 +2,9 @@
 #include <stdio.h>
 
 #define FEZ_SAVE_DIRECTORY "sdmc:/3ds/fez"
+#ifndef FEZ_DATA_DIRECTORY
 #define FEZ_DATA_DIRECTORY FEZ_SAVE_DIRECTORY "/data"
+#endif
 
 namespace fez::storage {
 enum class Status { Ready, Missing, Incompatible, Incomplete, LoadError };

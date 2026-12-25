@@ -102,7 +102,12 @@ struct PauseTest {
     unsigned total=0,rear=0;
     Game replay;
     void update() {
-        if (g.location==Elders || !g.fez || !g.dotDone || g.flow.screen!=Screen::Play ||
+        // Match Flow::checkpoint. In particular, the player can already be
+        // in the destination room while the safe position belongs to the
+        // previous room until the first landing after a pipe ride.
+        if (g.pipe.phase!=PipeRide::Off || g.pipe.landing || g.endingLevel() ||
+            g.location==AreaDrum || g.ending.controls() || (g.location==Village && g.fez) ||
+            g.location==Elders || !g.fez || !g.dotDone || g.flow.screen!=Screen::Play ||
             g.phase!=Playing || g.act!=Act::Free || g.overlay!=Overlay::None) return;
         Save save{};
         save.capture(g);
@@ -849,6 +854,13 @@ void run(const std::string& raw) {
             if (g.room().bodies[j].actor==SuckBlock && m.stage==3 && m.slot==int(j)) ++count;
         }
         expect((input>>target) && count==target && (target==4)==g.machines.blockSolved,command);
+    } else if (op=="pivot") {
+        unsigned id;
+        int quarter;
+        const auto& r=g.room();
+        expect((input>>id>>quarter) && id<r.bodyCount && r.bodies[id].actor==Pivot,command);
+        const auto& pose=g.machines.poses[id];
+        expect(!pose.spin && pose.quarter==quarter,command);
     } else if (op=="block") {
         unsigned id;
         Vec3 at{};

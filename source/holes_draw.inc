@@ -4,17 +4,39 @@
 struct RiftRenderer {
     struct Pass { unsigned start,edge,end; } pass[3]{};
     unsigned quads=0,frames=0,peak=0,clipped=0;
-    void put(Vec3 center,unsigned face,float w,float h,unsigned tile,unsigned mirror) {
+#ifdef FEZ_PHYSICS_TEST
+    unsigned volumes=0;
+#endif
+    RiftBounds stars;
+    // Measure the shared transparent border of the four 32x32 rip tiles
+    // once. Retain one clear texel for nearest-sampling and raster ties.
+    unsigned inset=0;
+    void measure(const u32* pixels) {
+        unsigned border=16;
+        for (unsigned y=0;y<64;++y) for (unsigned x=0;x<64;++x) {
+            unsigned index=Canvas::offset(x,y)%4096+(y/8)*512;
+            if (!(pixels[index]&255)) continue;
+            unsigned u=x%32,v=y%32;
+            if (u<border) border=u;
+            if (31-u<border) border=31-u;
+            if (v<border) border=v;
+            if (31-v<border) border=31-v;
+        }
+        inset=border ? border-1 : 0;
+    }
+    void put(Vec3 center,unsigned face,float w,float h,unsigned tile,unsigned mirror,unsigned crop=0) {
         if (NavResources::riftStart+4*quads>=NavResources::rainStart) { ++clipped; return; }
         auto* dst=navResources.lines+NavResources::riftStart+quads*4;
+        auto d=Room::unproject(face,.5f*w,0,0);
+        auto fixed=[](float x){ return int16_t(roundf(x*64)); };
+        int16_t xs[]={fixed(center.x-d.x),fixed(center.x+d.x)};
+        int16_t ys[]={fixed(center.y+.5f*h),fixed(center.y-.5f*h)};
+        int16_t zs[]={fixed(center.z-d.z),fixed(center.z+d.z)};
         for (unsigned k=0;k<4;++k) {
-            Vec3 delta=Room::unproject(face,(k&1 ? .5f : -.5f)*w,(k&2 ? -.5f : .5f)*h,0);
             unsigned uv=k^mirror;
-            dst[k]={int16_t(roundf((center.x+delta.x)*64)),
-                    int16_t(roundf((center.y+delta.y)*64)),
-                    int16_t(roundf((center.z+delta.z)*64)),64,
-                    int16_t(((tile&1)+(uv&1))*8192),
-                    int16_t(((tile>>1)+(uv>>1))*8192),255,255,255,255};
+            dst[k]={xs[k&1],ys[k>>1],zs[k&1],64,
+                    int16_t((tile&1)*8192+((uv&1) ? 32-crop : crop)*256),
+                    int16_t((tile>>1)*8192+((uv&2) ? 32-crop : crop)*256),255,255,255,255};
         }
         ++quads;
     }
@@ -22,17 +44,31 @@ struct RiftRenderer {
         quads=0;
         const unsigned n=g.story.holeCount(g.location);
         const auto* list=g.story.holes+g.story.firstHole[g.location];
+        unsigned visible=0;
+        stars.reset();
+        for (unsigned j=0;j<n;++j) {
+            if (!g.holes.image[j].visible) continue;
+            const auto& box=list[j];
+            Batch bounds{};
+            bounds.mask=~0u;
+            bounds.low={box.low.x-2,box.low.y-2,box.low.z-2};
+            bounds.high={box.high.x+2,box.high.y+2,box.high.z+2};
+            if (v.visible(bounds)) visible|=1u<<j;
+        }
+#ifdef FEZ_PHYSICS_TEST
+        volumes=__builtin_popcount(visible);
+#endif
+        if (!visible) return;
+        // Keep the full-size reference path for matched hardware trials.
+        const unsigned crop=bench::fullRiftPass() ? 0 : inset;
+        const float span=(32-2*crop)/16.f;
         for (unsigned c=0;c<3;++c) {
             pass[c].start=quads;
             for (int outline=0;outline<2;++outline) {
                 if (outline) pass[c].edge=quads;
                 for (unsigned j=0;j<n;++j) {
+                    if (!(visible&(1u<<j))) continue;
                     const auto& box=list[j];
-                    Batch bounds{};
-                    bounds.mask=~0u;
-                    bounds.low={box.low.x-2,box.low.y-2,box.low.z-2};
-                    bounds.high={box.high.x+2,box.high.y+2,box.high.z+2};
-                    if (!v.visible(bounds)) continue;
                     const auto& state=g.holes.image[j];
                     if (!(state.visible&(1u<<c))) continue;
                     Vec3 offset=state.offset[c],mid=box.center();
@@ -44,9 +80,19 @@ struct RiftRenderer {
                         float width=(side&1) ? dz : dx;
                         Vec3 center{mid.x+.5f*normal.x*dx+offset.x,
                                     mid.y+offset.y,mid.z+.5f*normal.z*dz+offset.z};
-                        if (v.perspective && normal.x*(v.center.x-center.x)+
-                                             normal.z*(v.center.z-center.z)<=0) continue;
-                        if (!outline) { put(center,side,width,h,0,0); continue; }
+                        // Through the glasses the eye dollies toward the focus point.
+                        // A face between them still faces the camera.
+                        if (v.perspective && normal.x*(v.eyePosition.x-center.x)+
+                                             normal.z*(v.eyePosition.z-center.z)<=0) continue;
+                        if (!outline) {
+                            put(center,side,width,h,0,0);
+                            // Only the bodies write the stencil. Include the
+                            // displaced silhouettes of all three channels.
+                            float x=v.right(center),y=center.y-v.center.y;
+                            float radius=.5f*width*fabsf(side&1 ? v.nx : v.nz);
+                            stars.box[j].include({x-radius,y-.5f*h,x+radius,y+.5f*h});
+                            continue;
+                        }
                         // A two-trile rip per perimeter cell. Corners are
                         // shared and use one of the source atlas quadrants.
                         uint32_t seed=0x9e3779b9u*(1+j*4+side)+unsigned(g.location);
@@ -54,7 +100,7 @@ struct RiftRenderer {
                             auto d=Room::unproject(side,x,y,0);
                             seed=seed*1664525u+1013904223u;
                             put({center.x+d.x,center.y+d.y,center.z+d.z},
-                                side,2,2,seed>>30,state.mirror);
+                                side,span,span,seed>>30,state.mirror,crop);
                         };
                         float rx=(width-1)*.5f,ry=(h-1)*.5f;
                         for (int k=0;k<width;++k) {
@@ -72,6 +118,8 @@ struct RiftRenderer {
             pass[c].end=quads;
         }
         if (quads) {
+            if (!v.perspective && !bench::fullRiftPass())
+                stars.pack(v.halfWidth,v.halfHeight,.03f+3/v.pixels);
             ++frames;
             if (peak<quads) peak=quads;
             navResources.uploadLines(quads*4,false,NavResources::riftStart);
@@ -98,6 +146,7 @@ struct RiftRenderer {
         C3D_SetBufInfo(&navResources.mapBuffers);
         for (unsigned c=0;c<3;++c) {
             auto& p=pass[c];
+            if (p.start==p.end) continue;
             normalBlend();
             C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITEMASK(1u<<c));
             if (stencil) {
@@ -131,7 +180,19 @@ struct RiftRenderer {
             C3D_TexBind(0,&holeStars);
             textured();
             C3D_BoolUnifSet(GPU_VERTEX_SHADER,vertexEffectLoc,true);
-            screenQuad(ui);
+            // Screen-derived UVs stay fixed when the quad shrinks. Allow
+            // for fixed-point rounding and the two-pixel stereo shift.
+            if (v.perspective || bench::fullRiftPass()) screenQuad(ui);
+            else if (stars.count) {
+                C3D_ImmDrawBegin(GPU_TRIANGLES);
+                constexpr unsigned corners[]={0,1,2,2,1,3};
+                for (unsigned k=0;k<stars.count;++k) {
+                    const auto& a=stars.box[k];
+                    for (auto i:corners)
+                        vertex(ui.point(i&1 ? a.r : a.l,i&2 ? a.b : a.t,0));
+                }
+                C3D_ImmDrawEnd();
+            }
             C3D_BoolUnifSet(GPU_VERTEX_SHADER,vertexEffectLoc,false);
             C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
             v.apply();

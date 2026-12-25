@@ -9,16 +9,26 @@ ROUTES = ("prologue expedition rotor facades shadow rearjump pace-0 pace-2 "
           "gold turnpiece four three mixed continue roof-save roof-resume").split()
 
 
-def verify(host, report, route=None, *, telemetry_only=False):
+def verify(host, report, route=None, *, telemetry_only=False, embedded=None):
     name = route or report.name
     route = name
     tape = (host / f"{route}.bin").read_bytes()
     labels = (host / f"{route}.bin.txt").read_bytes()
-    assert tape == (report / "fez-run.bin").read_bytes(), f"{name}: controller input changed"
-    assert labels == (report / "fez-run.bin.txt").read_bytes(), f"{name}: stop names changed"
+    if embedded is None:
+        assert tape == (report / "fez-run.bin").read_bytes(), f"{name}: controller input changed"
+        assert labels == (report / "fez-run.bin.txt").read_bytes(), f"{name}: stop names changed"
+        mode = (report / "fez-test.cfg").read_text().strip()
+    else:
+        # The standalone build reads the tape from its 3DSX RomFS and
+        # ignores SD configs. Stop labels are checked against the host log.
+        assert name == "atlas" and telemetry_only and tape.startswith(b"FZK3")
+        image = embedded.read_bytes()
+        assert image[:4] == b"3DSX" and len(image) >= 44
+        offset, = struct.unpack_from("<I", image, 40)
+        assert 44 <= offset < len(image) and tape in image[offset:], "Atlas input changed"
+        mode = "world-marks-log"
     magic, steps = struct.unpack_from("<4sI", tape)
     assert magic in (b"FZK1", b"FZK2", b"FZK3") and len(tape) == 8+4*steps, name
-    mode = (report / "fez-test.cfg").read_text().strip()
     if telemetry_only:
         assert mode in ("world-marks-log", "world-save-log"), (name, mode)
         assert not next(report.glob("fez-*.raw"), None), "Unexpected framebuffer in telemetry mode"

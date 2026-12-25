@@ -82,16 +82,16 @@ at village 0 24
 walk 25.94
 pad 38 u
 mark ladder
-pad 49 u
+pad 160 u
 at village 0 28
 walk 20.5
 pad 50 u
 mark vines
-pad 64 u
+pad 210 u
 mark vine-top
 pad 16 A
 pad 3 Au
-pad 78 u
+pad 150 u
 at village 0 36
 mark upper
 pad 14 r
@@ -102,7 +102,7 @@ at village 0 37.5
 mark step
 pad 19 A
 pad 1
-pad 76 u
+pad 150 u
 at village 0 40
 walk 20.5
 mark top

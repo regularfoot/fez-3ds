@@ -185,6 +185,20 @@ Mode requested() {
     scaleCheck=lateBiomes=biomes=haloTest=false;
     bench::reset(false);
     resetProbeViews();
+#ifdef FEZ_ATLAS_TEST
+    // Load only the embedded cold-boot route. Never switch to a real save
+    // slot or inherit an unrelated diagnostic config on the user's card.
+    if (R_FAILED(romfsInit()) || !path.open("romfs:/atlas.bin") || path.version!=3)
+        return Off;
+    logOnly=marksOnly=fromBoot=true;
+    steps=path.total;
+    return active=Expedition;
+#endif
+#ifdef FEZ_PHYSICS_TEST
+    logOnly=true;
+    bench::reset(true);
+    return active=Speed;
+#endif
     FILE* f=fopen("sdmc:/fez-test.cfg","rb");
     if (!f) return Off;
     char mode[32]={};
@@ -1209,6 +1223,9 @@ bool done(unsigned frame, Mode mode) {
 
 void finish(const Game& game) {
     path.close();
+#ifdef FEZ_ATLAS_TEST
+    romfsExit();
+#endif
     free(runs);
     if (film && fclose(film)) filmError=true;
     if (filmError) event(game,99998,"capture-error");

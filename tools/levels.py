@@ -283,6 +283,16 @@ class Layout:
             path.motion=self.group_motion[obj.group]
             path.offset=round((z-path.depth)*32)
         for obj in level.arts.values():
+            # This door has two invisible collision tiles. Its visible
+            # panel belongs to their group, not to the static wall.
+            if obj.name=="LIGHTHOUSE_INT_DOORAO":
+                panels={self.tile.get(id(level.triles[t.position])) for t in level.groups[obj.group].tiles}
+                check(len(panels)==1 and None not in panels,level.name+": unbound lighthouse door")
+                panel=panels.pop()
+                check(1<=panel<=len(self.links) and self.links[panel-1].tiles==2,
+                      level.name+": lighthouse door group")
+                self.art[id(obj)]=panel
+                continue
             # AttachedGroup binds the model independently of the triles.
             # BIG_TOWER's heads, for example, are below their grass tiles.
             tag = self.motion_tag(obj)

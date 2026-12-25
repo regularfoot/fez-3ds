@@ -34,7 +34,7 @@ mark pink-vine
 pad 150 u
 falls 0
 mark pink-above
-press 33:20 96:17 33:20 96:17 128:18 1:15 64:18
+press 33:20 96:17 33:20 96:17 128:45 1:15 64:45
 check y 0 18 0 -1 1
 mark heart-floor
 press 256:27 16:78 32:7 1:15 64:22 32:14

@@ -16,6 +16,12 @@ enum class Sound : unsigned {
 constexpr unsigned Rate=24000, BufferFrames=384, Block=512, Effects=unsigned(Sound::Ambience),
                    Total=unsigned(Sound::Count), Tracks=Total-Effects, Voices=10;
 constexpr unsigned Resident=8*1024*1024;
+// Large application profiles can keep the entire effects bank resident.
+// The mixer still checks the actual allocation and falls back to streaming.
+constexpr unsigned ExtendedResident=12*1024*1024;
+constexpr unsigned effectBudget(unsigned heap) {
+    return heap>=40*1024*1024 ? ExtendedResident : Resident;
+}
 static_assert(Resident%Block==0);
 constexpr unsigned MaxSamples=464, MaxPlans=384, MaxParts=32, StreamPages=24;
 struct ScoreCue {
@@ -98,7 +104,45 @@ struct Stream {
     uint8_t bytes[16384];
     unsigned first=0, end=0, stamp=0;
 };
+// Gain shared by both channels, with up to 1 ms look-ahead inside the
+// existing decoder block. No extra buffering or shift in cue timing.
+struct OutputGain {
+    // Q8 gain, 20% above the original 360. Preserve the peak ceiling
+    // and the limiter timing as the available gain range changes.
+    static constexpr int normal=432, floorGain=181, target=27000;
+    static constexpr int range=normal-floorGain;
+    static constexpr int attack=(range+Rate/1000-1)/(Rate/1000);
+    static constexpr int ramp=(Rate*240/1000+range/2)/range;
+    int current=normal*ramp;
+    void envelope(const int* stereo,unsigned n,uint16_t* gain) {
+        int ceiling=normal;
+        for (unsigned i=n;i--;) {
+            int l=stereo[2*i],r=stereo[2*i+1];
+            unsigned a=l<0 ? 0u-unsigned(l) : unsigned(l);
+            unsigned b=r<0 ? 0u-unsigned(r) : unsigned(r);
+            unsigned high=a>b ? a : b;
+            // Shift Q10 sums to Q8 before dividing to stay in 32 bits.
+            if (high>unsigned((int64_t(target)<<18)/normal)) {
+                int safe=int((unsigned(target)<<16)/(high>>2));
+                if (safe<ceiling) ceiling=safe<floorGain ? floorGain : safe;
+            }
+            gain[i]=uint16_t(ceiling);
+            if (ceiling<normal) {
+                ceiling+=attack;
+                if (ceiling>normal) ceiling=normal;
+            }
+        }
+        // Return to full gain over ~240 ms after a loud transient.
+        for (unsigned i=0;i<n;++i) {
+            if (current<normal*ramp) ++current;
+            if (current>gain[i]*ramp) current=gain[i]*ramp;
+            gain[i]=uint16_t(current/ramp);
+        }
+    }
+};
+
 struct Mixer {
+    OutputGain gain{};
     Sample sample[MaxSamples]{};
     FILE* file=nullptr;
     uint8_t* fx=nullptr;

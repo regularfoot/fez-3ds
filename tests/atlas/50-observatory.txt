@@ -25,7 +25,7 @@ falls 0
 pad 90 u
 falls 0
 mark first-vine-top
-press 32:24 96:38 32:26
+press 32:24 96:54 32:26
 check c 38.5 15 16 1 .81
 mark first-observatory-walk
 pad 270 lu
@@ -33,7 +33,7 @@ mark upper-midway
 falls 0
 pad 35 l
 mark observatory-around
-press 128:18 1:15 512:27 32:15 256:27 64:16 0:25
+press 128:12 1:15 512:27 32:15 256:27 64:16 0:25
 check y 0 17 0 -1 1
 mark astronomer-floor
 falls 0
@@ -61,7 +61,7 @@ mark upper-traverse
 falls 0
 pad 65 r
 mark second-traverse-end
-press 128:36 1:15 256:27 16:15 256:27 32:3
+press 128:32 1:15 256:27 16:15 256:27 32:3
 check y 0 27 0 -1 1
 mark observatory-center
 falls 0
@@ -71,7 +71,7 @@ mark telescope-wind-three
 falls 0
 pad 75
 mark telescope-stair-three
-press 16:72 96:17
+press 16:72 96:41
 check c 33.5 26.4 12.5 2 1.33
 mark last-observatory-start
 pad 33 u
@@ -84,13 +84,13 @@ mark fourth-vine-top
 falls 0
 pad 91 r
 mark last-observatory-leap
-press 512:27 65:25 256:27
+press 512:27 65:26 256:27
 check c 17.5 33 12.5 2 .8
 mark last-grab
 pad 73 u
 mark observatory-crown
 falls 0
-press 17:20 64:22 0:19
+press 64:22 17:20 64:22 17:20 64:22 0:19
 check y 0 39 0 -1 1
 mark observatory-landing
 falls 0

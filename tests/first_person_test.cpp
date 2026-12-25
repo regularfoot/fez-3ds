@@ -1,5 +1,6 @@
 #include "world_fixture.hpp"
 #include "packed.hpp"
+#include "glasses_view.hpp"
 #include <vector>
 
 namespace {
@@ -8,6 +9,33 @@ void near(float a,float b,float tolerance=.001f) {
         std::fprintf(stderr,"%s: %.6f != %.6f, player %.4f, %.4f, %.4f\n",
                      sceneFiles[g.location],a,b,g.player.pos.x,g.player.pos.y,g.player.pos.z);
     assert(fabsf(a-b)<tolerance);
+}
+
+void optics() {
+    using namespace glasses_view;
+    for (float sign:{-1.f,1.f}) {
+        auto middle=Disparity::make(sign,1,.5f,.5f);
+        near(middle.nearPixels,sign*4);
+        near(middle.farPixels,sign*3);
+        auto front=Disparity::make(sign,1,1,0);
+        auto back=Disparity::make(sign,1,0,1);
+        near(front.farPixels,0); near(front.nearPixels,sign*8);
+        near(back.nearPixels,0); near(back.farPixels,sign*6);
+    }
+    near(Disparity::make(0,1,1,1).nearPixels,0);
+    near(Disparity::make(1,0,1,1).farPixels,0);
+    constexpr float f=120.f/0.767326988f;
+    // The same direction in the sky must sample the same texel when
+    // viewed from the centre or off axis. Check both axes together.
+    for (float yaw:{-.6f,.6f}) for (float pitch:{-.4f,.4f}) {
+        auto sky=glasses_view::Sky(yaw,pitch,1);
+        auto centre=sky.sample(0,0);
+        assert(fabsf(centre.u)>90 && fabsf(centre.v)>60);
+        auto fixed=sky.sample(f*tanf(yaw)/cosf(pitch),-f*tanf(pitch));
+        near(fixed.u,0); near(fixed.v,0);
+        auto wrap=glasses_view::Sky(yaw+float(2*M_PI),pitch,1).sample(0,0);
+        near(wrap.u+1024,centre.u); near(wrap.v,centre.v);
+    }
 }
 
 void enter(unsigned level) {
@@ -180,6 +208,7 @@ void walls(const char* root) {
 int main(int argc,char** argv) {
     assert(argc==2);
     load(argv[1]);
+    optics();
     touchView();
     rooms();
     walls(argv[1]);

@@ -1,7 +1,7 @@
 #pragma once
 // Host-only search for short input sequences. The public executable has
 // no search state, teleport command, path files or level selector.
-#include "pad.hpp"
+#include "approach.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstring>
@@ -47,10 +47,7 @@ struct Target {
                    fabsf(m.velocity.x)+fabsf(m.velocity.z)<.02f;
         }
         if (kind=='r') return p.grounded && !g.turning() && g.standingOn()==int(index);
-        if (kind=='i') return g.taken(index);
-        if (kind=='d') return p.door(r)==int(index) && !g.cinematic() && !g.turning() &&
-                             !r.pivotObstructs(r.doors[index]) &&
-                             (!r.doors[index].passage() || g.nearPassage(index));
+        if (kind=='i' || kind=='d') return reached(g,kind,index);
         if (kind=='k') return p.cryptDoor(r)==int(index) && !g.cinematic() && !g.turning();
         if (requiredSide>=0 && r.side!=unsigned(requiredSide)) return false;
         if (kind=='c') return p.climbing>=0 && p.pos.y>=point.y &&

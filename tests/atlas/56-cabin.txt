@@ -12,14 +12,14 @@ pad 1
 pad 25 u
 falls 0
 mark grave-roots-vines
-press 256:27 65:25 64:6 17:20 256:27 16:13 80:13
+press 256:27 65:25 64:6 17:20 256:27 16:13 80:29
 check c 17.5 42 16.5 1 .71
 mark grave-roots-new-grip
 pad 40 u
 falls 0
 pad 21 u
 mark grave-roots-over
-press 256:27 128:18 256:27 32:96 128:18 1:15 0:60 32:41 16:32
+press 256:27 128:18 256:27 32:96 128:18 1:15 0:60 32:41 16:33
 check d2
 door tree
 falls 0
@@ -47,7 +47,7 @@ press 16:10 17:20 64:22 32:6
 check p 27 58 13.5 -1 1.8
 mark cabin-branch
 falls 0
-press 16:103 256:27 16:10 256:27 1:15 64:22 32:39 16:27
+press 16:103 256:27 16:10 256:27 1:15 64:24 32:39 16:27
 check d1
 door cabin_interior_b
 falls 0
@@ -63,7 +63,7 @@ check i0
 idle
 falls 0
 mark grave-piece
-press 17:20 128:18 64:22 16:13 512:27 96:19 512:27 16:13 17:20 16:11 64:44 33:20 32:12 17:20 64:22 0:34 33:6
+press 17:20 128:41 64:50 16:13 512:27 96:19 512:27 16:13 17:20 16:11 64:99 33:20 32:12 17:20 64:50 0:34 33:6
 check i1
 idle
 falls 0

@@ -74,8 +74,19 @@ struct Tunnel {
 struct PipeRide {
     enum Phase { Off, Intake, FadeOut, FadeIn, Exit } phase=Off;
     float time=0,black=0;
+    float lip=0;
     bool descending=false,pressed=false,landing=false,arrived=false;
     unsigned target=LocationCount;
+    // The floor trigger begins at the rim. The ceiling trigger straddles it.
+    bool above() const { return descending==(phase==Intake || phase==FadeOut); }
+    void setLip(const Tunnel& t) { lip=above() ? t.low.y : t.center().y; }
+    bool crop(float base,float height,float& top,float& bottom) const {
+        if (phase==Off) return true;
+        const float row=bounded((base+height-lip)/height);
+        if (above()) bottom=row;
+        else top=row;
+        return top<bottom;
+    }
 };
 enum Object : unsigned { Static, Windmill=17, LesserGate, Hexahedron=19, PaperMap, Moving,
                          GoldMesh=40, AntiMesh, KeyMesh, HatMesh, CubeMesh, Lid, Recess=64, HeartMesh=96, Dynamic=128 };
@@ -145,6 +156,11 @@ struct AnimatedPlane {
 };
 
 struct Cascade {
+    // The lip and the first strip share a plane. Separate them by half
+    // a trixel along the authored normal, independent of the camera.
+    static Vec3 streamOrigin(Vec3 center,Vec3 normal) {
+        return {center.x+normal.x/32,center.y,center.z+normal.z/32};
+    }
     static constexpr unsigned Frames=288,Bytes=768;
     uint32_t colors[4]{};
     uint8_t cels[Frames][Bytes];
@@ -400,8 +416,11 @@ struct Room {
     float waterline() const { return water-(toxic() ? .25f : .5f); }
     bool cmy() const { return info.location==AreaCmy || info.location==AreaCmyB || info.location==AreaCmyFork; }
     bool rotatable() const { return !(info.flags&2); }
-    bool pan() const { return info.location!=AreaMineWrap && (info.flags&4); }
-    bool fixed() const { return info.flags&16; }
+    // Keep the authored panorama flag for chest depth checks. At handheld
+    // zoom only interiors fit a fixed centre or a constrained pan.
+    bool panorama() const { return info.location!=AreaMineWrap && info.location!=AreaBigOwl && (info.flags&4); }
+    bool pan() const { return !outside() && panorama(); }
+    bool fixed() const { return !outside() && (info.flags&16); }
     bool hasFlyover() const { return info.flags&64; }
     bool hiddenDot() const { return info.flags&128; }
     bool hasGate() const { return info.flags&4096; }
@@ -429,9 +448,8 @@ struct Room {
     unsigned zoom() const { return info.flags&8 ? previousZoom : (info.flags>>8)&15; }
     // 1x = 16 LCD pixels per block. Keep indoor and scripted framing.
     float fieldZoom(unsigned scale=Store::DefaultScale) const {
-        // Leave the scripted camera scale intact for the finale.
-        if (!outside()) return interiorPixels ? interiorPixels*3.f/16 : float(zoom());
-        return !fixed() && !pan() ? .75f*scale : float(zoom());
+        if (outside()) return .75f*scale;
+        return interiorPixels ? interiorPixels*3.f/16 : float(zoom());
     }
     unsigned front() const { return info.front; }
     Supports supports(unsigned view) const {
@@ -563,6 +581,9 @@ struct Player {
     float lipReach=0;
     unsigned gripSide=0, motion=0, surface=0;
     float regrab=0, grace=0, jumpQueue=0, departure=0;
+    // A vertical jump can meet a projecting wall above its launch floor.
+    int takeoffView=-1;
+    float takeoffDepth=0;
     float gravity=1, groundDelta=0, releaseDelta=0;
     float windup=0, sinceJump=1, runTime=0, airLimit=3.39575f;
     bool freeFall=false,descending=false,landing=false,ignoreFall=false;
@@ -580,7 +601,7 @@ struct Player {
     bool atDoor(const Room& room) const;
     int door(const Room& room) const;
     int cryptDoor(const Room& room) const;
-    int nearbyClimb(const Room& room, float direction) const;
+    int nearbyClimb(const Room& room, float direction, float move=0) const;
     bool climbStep(const Room& room, Input input, float dt);
     bool ledgeStep(const Room& room, Input input, float dt);
     void hold(const Room& room, const Platform& tile, float x, int edge);
@@ -970,6 +991,11 @@ struct BodyPose {
     float raftRadius=0;
     int floor=-1;
     float fuse=-1,blast=-1,rebuild=-1,glitch=-1;
+    void rotateArt(const Body& b,float dt) {
+        time+=dt;
+        angle={b.params[0]*time*float(2*M_PI),b.params[1]*time*float(2*M_PI),
+               b.params[2]*time*float(2*M_PI)};
+    }
     Vec3 center(const Body& body) const {
         return {body.pos.x+displacement.x,body.pos.y+displacement.y,body.pos.z+displacement.z};
     }
@@ -1061,6 +1087,12 @@ struct Finale {
     struct Ray { float age=0,angle=0,yaw=0,speed=0,width=0,length=0,light=0; };
     Ray beam[150]{};
     bool controls() const { return stage>=Capture; }
+    // The village panorama starts from black after the door transition.
+    float villageFade() const {
+        if (stage!=LastVillage || film!=Wait || time>=.9375f) return 0;
+        float t=time/.9375f;
+        return 1-t*t*t;
+    }
     bool rebuild() const { return stage>=Zoom && stage<=Shine; }
     void start(Stage next) { stage=next; time=last=angle=0; }
 };
@@ -1116,6 +1148,7 @@ struct Game {
     } passage;
     void passageStep(float dt);
     bool nearPassage(unsigned i) const;
+    bool sealedDoor(unsigned i) const;
     bool enabled(unsigned i) const;
     LesserWarp warp{};
     struct Heart {
@@ -1159,7 +1192,7 @@ struct Game {
     float fieldBlend=1;
     float framingFrom=0, framingTime=0;
     bool filmCamera() const;
-    bool levelLocksZoom() const { return location==AreaStargate || location==AreaPyramid; }
+    bool levelLocksZoom() const { return location==AreaStargate; }
     void tickScene(Input input,float dt);
     float waterfall=-1,inscription=-1;
     struct Patrol {

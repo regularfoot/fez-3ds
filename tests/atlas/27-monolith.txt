@@ -56,7 +56,7 @@ pad 48
 monolith gone
 mark ritual-gone
 falls 0
-press 32:24 17:20 32:15 0:263
+press 32:24 17:20 32:15 0:269
 check i0
 idle
 monolith taken

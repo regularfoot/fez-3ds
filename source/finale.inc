@@ -330,7 +330,7 @@ void Game::finalVillage(float dt) {
         switch (e.film) {
             case F::ZoomOut: {
                 float u=bounded(t/35);
-                e.zoom/=(1+.05f*u*u);
+                e.zoom/=(1+.0086f*u*u);
                 camera=mix(e.camera,{r.info.width*.5f,r.info.height*.5f,r.info.depth*.5f},sineEase(t/15));
                 if (t>33) { e.cut(F::Space); e.radius=1.25f; }
                 break;

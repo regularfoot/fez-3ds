@@ -1,4 +1,5 @@
 #include "packed.hpp"
+#include "atlas_cache.hpp"
 #include "vistas.hpp"
 #include "startup.hpp"
 #include "look_mesh.hpp"
@@ -215,6 +216,7 @@ static void verifyQuantum(quantum::Field& q) {
     unsigned restored=0,changed=0,peak=0;
     for (unsigned seed=1;seed<=12;++seed) {
         q.reset(seed);
+        assert(!q.selected && !q.streamValid);
         bool inPool[1024]{};
         for (auto k:q.pool) {
             assert(k<q.modelCount && !inPool[k]);
@@ -240,11 +242,17 @@ static void verifyQuantum(quantum::Field& q) {
             };
             for (unsigned t=0;t<24;++t) {
                 bool turning=t>=20;
-                q.update(pos,side,turning,lo,hi,visible);
+                quantum::ViewKey view{lo,hi,15,pos.x,pos.y,pos.z,float(side&1),float(!(side&1)),14,{}};
+                q.select(view,visible);
+                assert(q.streamValid==(t!=0));
+                q.update(pos,side,turning);
+                assert(!q.changed || !q.streamValid);
+                unsigned selected=0;
                 q.generated=0;
                 for (unsigned i=lo;i<hi;++i) {
                     const auto& c=q.cells[i];
                     if (!visible(c.at)) continue;
+                    assert(selected<q.visibleCount && q.visibleCells[selected++]==i);
                     bool x=(c.at.x*.5f-pos.x)*(c.at.x*.5f-pos.x)+
                            (c.at.y*.5f-pos.y)*(c.at.y*.5f-pos.y)<=30;
                     bool z=(c.at.z*.5f-pos.z)*(c.at.z*.5f-pos.z)+
@@ -256,6 +264,8 @@ static void verifyQuantum(quantum::Field& q) {
                     assert(c.drawing<q.count && (c.model==Missing || c.model<q.modelCount));
                     q.emit(i,15,vertices.data(),vertices.size());
                 }
+                assert(selected==q.visibleCount);
+                q.streamValid=true;
                 assert(!q.clipped && q.generated && !(q.generated%4));
                 for (unsigned j=0;j<q.generated;++j) {
                     const auto& v=vertices[j];
@@ -264,6 +274,54 @@ static void verifyQuantum(quantum::Field& q) {
                 if (q.generated>peak) peak=q.generated;
             }
         }
+    }
+    // An unchanged camera can reuse the pages while the field is frozen.
+    // Turning the head in first person or changing the stereo mask cannot.
+    auto view=q.projection;
+    auto all=[](Point) { return true; };
+    view.matrix[3]=.25f;
+    q.select(view,all);
+    assert(!q.streamValid && q.visibleCount==view.end-view.begin);
+    q.streamValid=true;
+    q.select(view,[](Point) { assert(false); return false; });
+    assert(q.streamValid);
+    view.mask^=1;
+    q.select(view,all);
+    assert(!q.streamValid);
+
+    // Check the packed four-word vertex stores against scalar coordinates,
+    // including signed offsets and a capacity that ends inside a quad.
+    for (unsigned turn=0;turn<4;++turn) {
+        auto& cell=q.cells[0];
+        cell.drawing=0;
+        cell.at.q=turn;
+        cell.model=q.pool[turn];
+        const auto* span=q.models[cell.model].begin;
+        q.generated=0;
+        q.clipped=false;
+        q.emit(0,15,vertices.data(),vertices.size());
+        unsigned n=0;
+        for (unsigned s=0;s<4;++s) {
+            unsigned side=(s+turn)&3;
+            constexpr int dx[]={4,0,-4,0},dz[]={0,-4,0,4};
+            for (unsigned j=span[s];j<span[s+1];++j) {
+                const auto& f=q.faces[j];
+                for (unsigned corner=0;corner<4;++corner) {
+                    const auto& v=vertices[n++];
+                    bool right=corner==1 || corner==2,top=corner>=2;
+                    int a=right ? f.c : f.a;
+                    assert(v.x==(cell.at.x+1)*32+dx[side]*a-dz[side]*f.z);
+                    assert(v.y==(cell.at.y+1)*32+4*(top ? f.d : f.b));
+                    assert(v.z==(cell.at.z+1)*32+dz[side]*a+dx[side]*f.z && v.w==64);
+                    assert(v.u==(right ? f.u1 : f.u0) && v.v==(top ? f.v0 : f.v1));
+                }
+            }
+        }
+        assert(!q.clipped && q.generated==n && n>=4);
+        q.generated=0;
+        vertices[n-4].w=0;
+        q.emit(0,15,vertices.data(),n-1);
+        assert(q.clipped && q.generated==n-4 && vertices[n-4].w==0);
     }
     assert(restored>100 && changed>100 && peak);
     std::fprintf(stderr,"OK: QUANTUM %u models, %u authored cells, 12 pools, %u real contacts, %u shuffled positions, peak %u vertices\n",
@@ -313,8 +371,27 @@ static void checkVistas(const std::string& root) {
     assert(levels==36 && images==63 && seas==2);
 }
 
+static void checkAtlasCache() {
+    static_assert(AtlasCache::capacity(29*AtlasCache::MiB)==0);
+    static_assert(AtlasCache::capacity(84*AtlasCache::MiB)==8);
+    AtlasCache cache;
+    cache.reserve(43*AtlasCache::MiB);
+    assert(cache.limit==2);
+    std::vector<uint8_t> pixels(AtlasCache::Size);
+    for (unsigned id=0;id<3;++id) {
+        std::fill(pixels.begin(),pixels.end(),id);
+        cache.store(id,pixels.data());
+    }
+    assert(!cache.restore(0,pixels.data()));
+    assert(cache.restore(1,pixels.data()) && cache.hits==1);
+    assert(std::all_of(pixels.begin(),pixels.end(),[](uint8_t value){ return value==1; }));
+    cache.release();
+    assert(!cache.restore(1,pixels.data()));
+}
+
 int main(int argc,char** argv) {
     assert(argc==2);
+    checkAtlasCache();
     checkCopies();
     static packed::SceneReader reader;
     static quantum::Field quantumField;
@@ -390,6 +467,25 @@ int main(int argc,char** argv) {
         std::vector<uint16_t> indices(h.indices+h.walls*6);
         assert(packed::mesh(f,r,vertices.data(),indices.data()));
         std::fclose(f);
+        if (i==AreaLighthouseHouseA) {
+            assert(h.portals==2 && r.doors[0].target==Lighthouse && r.doors[0].side==0);
+            assert(r.doors[1].target==AreaLighthouseSpin && r.doors[1].side==2 && r.doors[1].hinged());
+            unsigned panel=0;
+            for (unsigned j=0;j<h.batches;++j) {
+                const auto& b=r.batches[j];
+                for (unsigned k=b.start;k<b.start+b.count;k+=3) {
+                    bool inside=true;
+                    for (unsigned n=0;n<3;++n) {
+                        const auto& v=vertices.at(b.page*PageSize+indices.at(k+n));
+                        inside &= v.x>=7*64 && v.x<=8*64 && v.y>=64 && v.y<=3*64 &&
+                                  v.z>=12*64-8 && v.z<=12*64;
+                    }
+                    assert(inside==(b.object==2));
+                    panel+=inside;
+                }
+            }
+            assert(panel==60);
+        }
         {
             f=reader.open((root+name+".bin").c_str());
             std::vector<Vertex> another(vertices.size());

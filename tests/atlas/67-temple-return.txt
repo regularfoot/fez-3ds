@@ -3,7 +3,7 @@ pad 110
 mark gold-map
 pad 1 B
 pad 91
-press 256:27 16:120 512:27 16:48 64:16 128:108 64:22 16:39 32:29
+press 256:27 16:120 512:27 16:48 128:18 256:27 64:16 512:27 32:24 128:90 0:15 32:48 16:41
 check d9
 door tower
 falls 0
@@ -59,7 +59,7 @@ face 0
 jump 10
 jump
 face 3
-pad 95
+pad 170
 pad 16 l
 jump 27.5
 at tower 3 63
@@ -118,7 +118,7 @@ mark last-pink-vine
 pad 150 u
 falls 0
 mark last-pink-above
-press 33:20 96:17 33:20 96:17 128:18 1:15 64:18
+press 33:20 96:17 33:20 96:17 128:45 1:15 64:45
 check y 0 18 0 -1 1
 mark last-heart-floor
 press 256:27 16:78 32:7 1:15 64:22 32:14

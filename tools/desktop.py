@@ -13,8 +13,8 @@ from fez_content import installed
 from data_pack import DESTINATION
 
 FILES = {
-    "3ds/fez/fez.3dsx": "83426d1cece9d0309fdecb3437ab2a0477d912e2d66cc1f734a1e8e70c79caee",
-    "cias/FEZ-Mini.cia": "dc63824048955fcf4cfe089b70c2d7d0cf206ddb9186ca4014718813abf1fb92",
+    "3ds/fez/fez.3dsx": "23a34b1631c0d0e14c3b9be81f1ce9a8ff38897212dfc2e14d2ee513b41e2b22",
+    "cias/FEZ-Mini.cia": "f1c2be484175be7e39cd289391b49253f9e0067b6dd723037eb69edadef406c8",
 }
 
 

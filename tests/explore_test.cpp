@@ -18,24 +18,17 @@ std::string runs(const Buttons& tape) {
     return line.str();
 }
 void prepare(unsigned l,unsigned entry) {
-    // Reordering independent fixtures must not change watcher reactions.
-    g.machines.seed=Mechanisms{}.seed;
-    g.newGame();
-    begin(l,entry);
-    g.progress.visit(l);
-    // These are repeat visits. The atlas route reads the encounters
-    // and checks the controls during and after each speech.
-    g.progress.hints|=(1u<<BlackHoleHelp)|(1u<<FirstBit)|(1u<<Door32Help)|
-                       (1u<<Door64Help)|(1u<<FractalHelp)|(1u<<ArchHelp);
+    arrival(g,l,entry);
 }
-bool replay(Buttons& tape,Target target,unsigned l) {
+bool replay(Buttons& tape,Target target,unsigned l,const std::vector<unsigned>& rooms={}) {
+    RouteProgress route{l,rooms.data(),unsigned(rooms.size())};
     unsigned held=0;
     for (auto v:tape) {
         g.tick(decode(v,held));
         held=v;
-        if (g.location!=l || g.falls || g.phase!=Playing || g.player.sinking) return false;
+        if (!route.advance(g)) return false;
     }
-    return target.done(g);
+    return route.complete(g,l) && target.done(g);
 }
 bool search(unsigned l,unsigned entry,Target target,unsigned max,bool fine) {
     prepare(l,entry);
@@ -71,7 +64,20 @@ int verify(const std::string& file) {
         unsigned l=0,entry;
         if (!(parser>>name)) continue;
         while (l<LocationCount && name!=sceneFiles[l]) ++l;
-        assert(l<LocationCount && parser>>entry>>label);
+        std::string start;
+        assert(l<LocationCount && parser>>start>>label);
+        std::istringstream route(start);
+        assert(route>>entry);
+        std::vector<unsigned> via;
+        std::string scene;
+        if (!route.eof()) assert(route.get()=='>' && start.back()!='>');
+        while (std::getline(route,scene,'>')) {
+            unsigned id=0;
+            while (id<LocationCount && scene!=sceneFiles[id]) ++id;
+            assert(id<LocationCount);
+            via.push_back(id);
+        }
+        assert(route.eof() && (via.empty() || via.back()==l));
         const auto& r=g.levels[l];
         assert(entry<r.info.portals && label.size()>=2);
         Target target{label[0],unsigned(stoul(label.substr(1)))};
@@ -94,7 +100,7 @@ int verify(const std::string& file) {
         }
         assert(!tape.empty() && parser.eof());
         prepare(l,entry);
-        if (target.done(g) || !replay(tape,target,l)) {
+        if (target.done(g) || !replay(tape,target,l,via)) {
             std::cerr<<"diverged "<<name<<' '<<label<<" from "<<entry<<" at "<<g.player.pos.x
                      <<','<<g.player.pos.y<<','<<g.player.pos.z<<" side "<<g.room().side<<'\n';
             ++bad;

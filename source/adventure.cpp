@@ -177,13 +177,18 @@ bool Game::unlocked(unsigned index) const {
     return (progress.unlocked[location]&(1u<<index))!=0;
 }
 
-bool Game::enabled(unsigned index) const {
+bool Game::sealedDoor(unsigned index) const {
     const auto& d=room().doors[index];
-    if ((machines.disabled&(1u<<index)) || room().pivotObstructs(d)) return false;
     // A portal is projected even while its destructible cover is intact.
     // Sample both rows at the doorway, independent of the player's depth.
     for (int row=0;row<2;++row)
-        if (room().sealed(d.side,d.center(),d.bottom+.5f+row,d.depth-.5f)) return false;
+        if (room().sealed(d.side,d.center(),d.bottom+.5f+row,d.depth-.5f)) return true;
+    return false;
+}
+
+bool Game::enabled(unsigned index) const {
+    const auto& d=room().doors[index];
+    if ((machines.disabled&(1u<<index)) || room().pivotObstructs(d) || sealedDoor(index)) return false;
     if (d.motion() && !d.passage()) {
         const auto& wall=room().motions[d.motion()-1];
         if (fabsf(room().offsets[d.motion()]-wall.steps[wall.count-1].lift)>.001f) return false;
@@ -456,7 +461,7 @@ int Game::chest() const {
         Vec3 p=item.pos;
         if (fabsf(r.across(p)-r.across(player.pos))<1 &&
             fabsf(p.y-.46875f-player.pos.y)<1 &&
-            (!r.pan() || fabsf(r.depth(p)-r.depth(player.pos))<4.f)) return int(i);
+            (!r.panorama() || fabsf(r.depth(p)-r.depth(player.pos))<4.f)) return int(i);
     }
     return -1;
 }

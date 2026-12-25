@@ -15,6 +15,23 @@
 namespace {
 using namespace fez;
 bool reachable[LocationCount]{};
+void facadeContacts() {
+    const auto plane=g.levels[AreaSewerStart].supports(0);
+    for (int y=31;y<=43;++y) {
+        const auto* wall=plane.nearest(13.5f,y-.01f);
+        assert(wall && wall->depth==36.5f && !wall->solid());
+        assert(!plane.floorAt(13.5f,y-.01f,36.5f,float(y)));
+    }
+    assert(plane.floorAt(13.5f,44.99f,36.5f,45));
+    const auto tower=g.levels[AreaPyramid].supports(3);
+    for (float x:{20.01f,21.99f}) for (int y:{92,104,108,111}) {
+        const auto* seam=tower.nearest(x,y-.01f);
+        assert(seam && !seam->solid());
+        assert(!tower.floorAt(x,y-.01f,-20.5f,float(y)));
+    }
+    for (float x:{24.5f,25.5f}) assert(tower.floorAt(x,90.99f,-24.5f,91));
+    std::puts("OK: sewer and pyramid wall seams mask depth without catching feet, roofs retained");
+}
 void walkRunTiming() {
     begin(Village);
     auto& room=g.room();
@@ -178,6 +195,17 @@ void doors() {
             g.progress.visit(d.target);
             if (l==AreaStargate) g.history.flags[l]|=Finale::GateFlag;
             begin(l,j);
+            // Repeat visits assume destructible door covers are gone.
+            // mine_checks exercises the closed and freshly opened states.
+            if (r.sealed(d.side,d.center(),d.bottom+.5f,d.depth-.5f) ||
+                r.sealed(d.side,d.center(),d.bottom+1.5f,d.depth-.5f)) {
+                assert(!g.enabled(j));
+                for (unsigned k=0;k<r.bodyCount;++k) {
+                    unsigned actor=r.bodies[k].actor;
+                    if (actor==Breakable || actor==TntWall || actor==PermanentWall) g.clearWall(k);
+                }
+                g.syncBodies();
+            }
             if (d.inactive() && !d.gate()) g.machines.activated|=1u<<j;
             if (l==AreaCrypt && d.id==14) g.crypt.steps=3;
             if (l==AreaOwl && d.target==AreaBigOwl) g.progress.solved[l]|=1u<<30;
@@ -522,6 +550,7 @@ int main(int argc,char** argv) {
     std::setbuf(stdout,nullptr);
     load(argv[1]);
     graph();
+    facadeContacts();
     doors();
     passages();
     crypt();

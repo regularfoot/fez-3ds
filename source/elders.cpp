@@ -248,7 +248,7 @@ void Ceremony::addSpin(int direction) {
 
 float Game::zoom() const {
     float target=targetZoom();
-    if (framingTime<=0 || ending.controls() || location==Elders) return target;
+    if (framingTime<=0 || (ending.controls() && ending.stage!=Finale::Capture) || location==Elders) return target;
     return target+(framingFrom-target)*smooth(framingTime);
 }
 
@@ -257,7 +257,6 @@ float Game::targetZoom() const {
         return 2;
     if (ending.rebuild() || ending.stage==Finale::LastVillage) return fmaxf(.0001f,ending.zoom);
     // The stargate's rings must stay above the two exits in the same shot.
-    // The low-gravity pyramid frames the full height of the next jump.
     if (levelLocksZoom()) return float(room().zoom());
     // The LCD preference only frames exploration. Preserve the authored
     // starting scale for camera paths and their subsequent zoom keyframes.
@@ -310,6 +309,13 @@ Vec3 Game::gem() const {
 
 Vec3 Game::hero() const {
     Vec3 p=player.pos;
+    if (player.clip==Hoist || player.clip==PullFront) {
+        // The rise is already drawn into these sheets. Keep the final
+        // soles on the lip while the collision body moves up behind them.
+        float padding=player.clip==Hoist ? 9.f : 8.f;
+        p.y=player.hoistTo.y-padding/16.f;
+        return p;
+    }
     if (player.clip==Corner || player.clip==PullCorner) {
         // The corner sheets contain the whole climb. Their origin stays at
         // the block lip while the collision body moves onto the platform.

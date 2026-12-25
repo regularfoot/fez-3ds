@@ -8,12 +8,29 @@ void skyClouds(const Game& g,const View& v,u32 fade,Vec3 fog) {
     const float uv=16384.f/r.info.atlas;
     const float ambient=fmaxf(.1f,(fog.x+fog.y+fog.z)/3);
     const float peak=255*ambient*(field.legacy ? .75f : 1.f);
+    // The sky draws in LCD space. Rotate world-space cloud centres into
+    // the same yaw and pitch as the perspective camera before projecting.
+    float yaw=g.drawAngle()*float(M_PI/2)+g.sight.yaw;
+    float nx=sinf(yaw),nz=cosf(yaw),sp=sinf(g.sight.pitch),cp=cosf(g.sight.pitch);
+    Vec3 origin=g.sight.active ? g.sightPoint() : v.center;
+    float focal=120.f/(v.pixels*tanf(float(75*M_PI/360)));
     bool started=false;
     for (const auto& p:field.items) {
         if (!p.visibility) continue;
         const auto& f=r.frame(r.sprites[field.first+p.mask].idle,0);
         float dx=v.right({p.x,p.y,p.z}),dy=p.y-v.center.y;
         float w=f.w/32.f,h=f.h/32.f;
+        if (g.sight.active) {
+            float x=p.x-origin.x,z=p.z-origin.z,y=p.y-origin.y;
+            float forward=-(x*nx+z*nz);
+            float distance=forward*cp-y*sp;
+            if (distance<=.25f) continue;
+            float scale=focal/distance,blend=g.sight.blend;
+            dx+=((x*nz-z*nx)*scale-dx)*blend;
+            dy+=((y*cp+forward*sp)*scale-dy)*blend;
+            float size=1+(scale-1)*blend;
+            w*=size; h*=size;
+        }
         if (fabsf(dx)>v.halfWidth+w+1 || fabsf(dy)>v.halfHeight+h) continue;
         float opacity=p.layer==0 ? 1.f : p.layer==1 ? .6f : .3f;
         float alpha=peak*opacity*p.visibility*p.visibility;
@@ -45,6 +62,38 @@ void skyClouds(const Game& g,const View& v,u32 fade,Vec3 fog) {
     }
 }
 
+// Shared row samples avoid cracks and keep trigonometry out of the inner
+// vertex submission loop. The texture sampler wraps unbounded coordinates.
+void starPanorama(const View& v,float yaw,float pitch,float blend,float dx,float dy) {
+    constexpr int cols=16,rows=10;
+    // Yaw is a uniform longitude shift. Reuse the curved grid for
+    // both eyes and throughout a horizontal pan.
+    static glasses_view::Sky::Sample grid[rows+1][cols+1];
+    static float cachedPitch=10,cachedBlend=-1;
+    if (pitch!=cachedPitch || blend!=cachedBlend) {
+        glasses_view::Sky sky(0,pitch,blend);
+        for (int j=0;j<=rows;++j)
+            for (int i=0;i<=cols;++i)
+                grid[j][i]=sky.sample(406.f*i/cols-203,24.f*j-120);
+        cachedPitch=pitch;
+        cachedBlend=blend;
+    }
+    dx+=glasses_view::Sky::shift(yaw,blend);
+    for (int j=1;j<=rows;++j) {
+        float y=24.f*j-120;
+        C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
+        for (int i=0;i<=cols;++i) {
+            float x=406.f*i/cols-203;
+            for (int k=0;k<2;++k) {
+                const auto& uv=grid[j-k][i];
+                vertex(v.point(x/v.pixels,(24.f*k-y)/v.pixels,-36),
+                       (uv.u+256+dx)/512,(uv.v+128-dy)/256);
+            }
+        }
+        C3D_ImmDrawEnd();
+    }
+}
+
 // ResizeLayers uses the original texture size in triles for both the
 // view scale and camera parallax. Atlas coordinates can be a different size.
 void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
@@ -68,8 +117,20 @@ void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
             (sky.windDistance+sky.windParallax*layer)*g.skyWind;
     float t=sky.baseHeight+sky.spacing*row-(sky.scrollY+sky.stepY*row)*y/s.pos.y;
     float w=fmaxf(s.pos.x,f.w/16.f), h=fmaxf(s.pos.y,f.h/16.f);
+    // A full head turn must wrap an integral number of textures.
+    if (g.sight.active) {
+        float focal=120.f/(v.pixels*tanf(float(75*M_PI/360)));
+        u-=g.sight.yaw*float(2/M_PI)*w/s.pos.x;
+        t+=tanf(g.sight.pitch)*focal/s.pos.y;
+    }
     u*=s.pos.x/w;
     t*=s.pos.y/h;
+    // Snap the shared layer origin before cutting it into strips. Keep
+    // the fractional parallax in the simulation for slow scrolling.
+    if (!v.perspective && !g.filmCamera() && !g.turning() && v.pixels==roundf(v.pixels)) {
+        u=v.snap(u*w)/w;
+        t=v.snap(t*h)/h;
+    }
     u-=floorf(u);
     if (sky.tiled()) t-=floorf(t);
     // Each sky layer has its own cloud tint / fog mix, independent of

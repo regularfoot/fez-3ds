@@ -64,6 +64,8 @@ def script_actions(level, regions):
                     x=(1 if a.args[0]=="True" else -1)*int(a.args[1])
                 elif op in (3,8):
                     x,y=map(float,a.args[:2])
+                    if op==3:
+                        z=script.timeout or 0.
                 elif op==6:
                     if a.entity[0]!="Volume":
                         continue

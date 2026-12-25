@@ -24,7 +24,7 @@ jump
 face 0
 at world 0 30
 walk 32.5
-pad 108 u
+pad 240 u
 mark vine
 face 2
 mark grip-back
@@ -228,7 +228,7 @@ drop
 drop
 at world 2 22
 pad 17 r
-pad 146 d
+pad 510 d
 mark descent
 idle
 at world 2 11

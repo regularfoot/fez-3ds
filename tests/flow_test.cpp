@@ -1,5 +1,6 @@
 #include "room.hpp"
 #include "panel.hpp"
+#include "anaglyph.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -215,7 +216,54 @@ void menus(const char* path) {
     tap(A); screen(S::Controls); tap(B);
     tap(down); tap(A); screen(S::Settings);
     tap(A); assert(!f.store.stereo);
-    assert(f.store.worldScale==Store::DefaultScale && f.rows()==2);
+    assert(f.store.worldScale==Store::DefaultScale && f.rows()==4);
+    // The title reads the selected save. Before a checkpoint the pause
+    // menu must already see a newly acquired second pair of glasses.
+    f.store.slots[0].history.global|=WorldHistory::Stereo;
+    step();
+    assert(f.rows()==4);
+    f.slot=0;
+    step();
+    assert(f.rows()==5);
+    tap(up);
+    assert(f.choice==4);
+    tap({1});
+    screen(S::Settings);
+    assert(f.store.anaglyph && !f.store.stereo);
+    f.slot=1;
+    f.choice=0;
+    step();
+    assert(f.rows()==4 && f.store.anaglyph);
+    f.paused=true;
+    g.history.global|=WorldHistory::Stereo;
+    step();
+    assert(f.rows()==5);
+    tap(A);
+    assert(f.store.stereo && !f.store.anaglyph);
+    tap(up); tap(A);
+    assert(f.store.anaglyph && f.store.stereo);
+    tap({-1});
+    assert(!f.store.anaglyph && f.store.stereo);
+    tap(down); tap(A);
+    f.paused=false;
+    g.history.global&=~WorldHistory::Stereo;
+    f.store.slots[0].history.global&=~WorldHistory::Stereo;
+    step();
+    assert(f.rows()==4 && !f.choice && !f.store.stereo);
+    tap(down); tap(down);
+    assert(f.choice==2 && f.store.frontDepth==5 && f.store.backDepth==5);
+    for (unsigned i=0;i<6;++i) tap({-1});
+    assert(!f.store.frontDepth && f.store.backDepth==5);
+    tap(down);
+    for (unsigned i=0;i<6;++i) tap({1});
+    assert(!f.store.frontDepth && f.store.backDepth==10);
+    for (unsigned i=0;i<6;++i) tap({-1});
+    assert(!f.store.frontDepth && f.store.backDepth==4);
+    tap(A);
+    tap(up);
+    for (unsigned i=0;i<5;++i) tap({1});
+    assert(f.store.frontDepth==5 && f.store.backDepth==5 && !f.store.stereo);
+    tap(up); tap(up);
     tap(down);
     for (unsigned i=0;i<4;++i) tap({-1});
     for (unsigned scale=4;scale<=8;++scale) {
@@ -295,11 +343,36 @@ void files(const char* path) {
     Store legacy{};
     legacy.load(path);
     assert(!legacy.stereo && legacy.sound==9 && legacy.music==8 && legacy.worldScale==6);
+    assert(legacy.frontDepth==5 && legacy.backDepth==5);
     legacy.worldScale=8;
     assert(legacy.settings());
     Store chosen{};
     chosen.load(path);
     assert(chosen.worldScale==8 && chosen.stereo==legacy.stereo);
+    for (bool native:{false,true}) {
+        chosen.anaglyph=true;
+        chosen.stereo=native;
+        assert(chosen.settings());
+        Store restored{};
+        restored.load(path);
+        assert(restored.anaglyph && restored.stereo==native && restored.worldScale==8);
+        restored.anaglyph=false;
+        assert(restored.settings());
+        restored.load(path);
+        assert(!restored.anaglyph && restored.stereo==native);
+    }
+    for (bool color:{false,true}) {
+        chosen.anaglyph=color;
+        chosen.frontDepth=0;
+        chosen.backDepth=7;
+        assert(chosen.settings());
+        Store split{};
+        split.load(path);
+        assert(split.frontDepth==0 && split.backDepth==7 && split.anaglyph==color);
+        assert(split.worldScale==8 && split.stereo==chosen.stereo);
+        split.frontDepth=11;
+        assert(!split.settings());
+    }
     auto settings=root+"/settings.v1";
     std::fstream(settings,std::ios::binary|std::ios::in|std::ios::out).seekp(16).put(7);
     Store damaged{};
@@ -682,7 +755,7 @@ void camera() {
         }
         g.camera=start;
         for (const auto& r:g.levels) {
-            if (r.outside() && !r.fixed() && !r.pan()) assert(r.fieldZoom(scale)==.75f*scale);
+            if (r.outside()) assert(r.fieldZoom(scale)==.75f*scale && !r.fixed() && !r.pan());
             else assert(r.fieldZoom(scale)==r.fieldZoom());
         }
     }
@@ -690,7 +763,7 @@ void camera() {
     assert(g.zoom()*16/3==24 && g.levels[Village].fieldZoom()==4.5f && g.levels[House].fieldZoom()==6);
     for (const auto& r:g.levels) {
         if (r.outside()) {
-            assert(r.fieldZoom()==(!r.fixed() && !r.pan() ? 4.5f : float(r.zoom())));
+            assert(r.fieldZoom()==4.5f);
             continue;
         }
         if (!r.info.portals) {
@@ -806,6 +879,12 @@ int main(int argc,char** argv) {
     char path[]="/tmp/fez-test-XXXXXX";
     assert(mkdtemp(path));
     load(argv[1]);
+    uint32_t left[6]{},right[6]{};
+    auto* rgb=reinterpret_cast<unsigned char*>(left);
+    auto* cyan=reinterpret_cast<unsigned char*>(right);
+    for (unsigned i=0;i<sizeof(left);++i) { rgb[i]=i; cyan[i]=255-i; }
+    combineEyes(left,right,2);
+    for (unsigned i=0;i<sizeof(left);++i) assert(rgb[i]==(i%3==2 ? i : 255-i));
     splashes();
     lower(argv[1]);
     menus(path);

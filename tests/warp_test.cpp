@@ -156,8 +156,19 @@ void pipesTest() {
             }
             unsigned ticks=1;
             bool fading=false,black=false,exit=false;
+            bool clipped[2]{},hidden=false;
             while (g.pipe.phase!=P::Off && ticks<260) {
                 assert(g.cinematic() && !g.canRotate());
+                const bool floor=g.location==AreaWell2;
+                assert(g.pipe.above()==floor);
+                assert(g.pipe.lip==(floor ? 41.5f : 28.f));
+                float top=0,bottom=1;
+                const float h=g.room().frame(p.clip,p.frameIndex).h/16.f;
+                if (g.pipe.crop(p.pos.y,h,top,bottom)) {
+                    if (floor) assert(p.pos.y+(1-bottom)*h>=41.5f-.0001f && top==0);
+                    else assert(p.pos.y+(1-top)*h<=28.f+.0001f && bottom==1);
+                    if (bottom-top<1) clipped[floor]=true;
+                } else hidden=true;
                 if (g.pipe.phase==P::FadeOut) fading|=g.pipe.black>0 && g.pipe.black<1;
                 if (g.pipe.phase==P::FadeIn) black|=g.pipe.black==1 && g.location==dest;
                 exit|=g.pipe.phase==P::Exit;
@@ -165,6 +176,7 @@ void pipesTest() {
                 ++ticks;
             }
             assert(fading && black && exit && ticks>=196 && ticks<=245 && !g.pipe.black);
+            assert(clipped[0] && clipped[1] && hidden);
             bool enter=false,out=false;
             for (unsigned k=start;k<g.soundSequence;++k) {
                 auto id=g.sounds[k%Game::CueCapacity].id;

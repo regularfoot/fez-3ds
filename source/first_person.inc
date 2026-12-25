@@ -17,14 +17,13 @@ static View throughGlasses(View v,const Game& g,float strength) {
     // Rectilinear view into the actual eye target. Keep the two optical
     // axes parallel throughout the transition to the first-person view.
     Mtx_PerspTilt(&projection,fov,400.f/240,near,far,false);
-    // Off-axis frusta. At full travel, zero disparity is 1.1 blocks
-    // ahead, the horizon is 0.55 pixels per eye and the nearest visible
-    // point is 1.87. Apply this in clip space before clipping. Unlike a
-    // per-vertex limit it keeps T-junctions closed on the ground, even
-    // when an edge crosses behind the eye.
-    const float baseline=.55f*s.blend*strength*v.horizontal;
-    projection.r[1].z-=baseline*projection.r[3].z;
-    projection.r[1].w+=baseline*1.1f;
+    // Signed LCD pixels per eye at infinity and at the near plane.
+    // Interpolate in inverse distance so each triangle stays projective.
+    const auto offset=glasses_view::Disparity::make(strength,s.blend,v.frontGain,v.backGain);
+    const float horizon=offset.farPixels*v.horizontal;
+    const float foreground=offset.nearPixels*v.horizontal;
+    projection.r[1].z-=horizon*projection.r[3].z;
+    projection.r[1].w+=(foreground+horizon)*near;
     auto c=v.center;
     float radius=cosf(s.pitch)*d;
     auto& eye=v.eyePosition;

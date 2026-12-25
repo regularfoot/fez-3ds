@@ -16,7 +16,7 @@ door village
 idle
 falls 0
 mark classic-village
-press 16:24 17:38 64:22 32:24 33:20 64:22 17:38 16:11
+press 16:24 17:38 64:22 32:34 33:20 32:15 17:38 16:11
 check d3
 door parlor2d
 falls 0
@@ -24,7 +24,7 @@ mark classic-parlor
 check d0
 door village
 falls 0
-press 17:20 64:44 17:38 64:22 0:34 16:92
+press 17:20 64:110 17:38 64:55 0:34 16:92
 check d4
 door geezer2d
 falls 0
@@ -32,7 +32,7 @@ mark classic-geezer
 check d0
 door village
 falls 0
-press 32:96 33:38 64:22 33:20 64:16 32:24 129:10 32:46
+press 32:96 33:38 64:55 33:20 64:40 32:24 129:10 32:46
 check d1
 door school2d
 falls 0

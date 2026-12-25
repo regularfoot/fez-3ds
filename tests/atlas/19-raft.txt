@@ -1,24 +1,24 @@
-press 17:20 512:27 32:28
+press 256:27 32:8
 check r3
 falls 0
 mark hot-left
-press 256:27 17:20 32:15 17:20 64:22
+press 33:20 32:9 64:22 0:19
 check r5
 falls 0
 mark hot-center
-press 33:20 16:15 64:22 17:38 64:22 0:19
+press 32:13 33:20 32:16 256:27 80:19 256:27 80:19 16:13 17:20 16:9 256:27 512:27 32:9 256:27 33:20 256:27 16:7 64:16 1:15 0:35
 check r7
 falls 0
 mark hot-right
-press 33:20 32:15 33:20 16:9
+press 16:13 17:38 512:27 33:20 256:27 16:7 64:16 1:15 0:27
 check r9
 falls 0
 mark hot-top
-press 512:27 32:10 33:20 0:35
+press 256:27 32:13 33:8 0:33
 check p 23 133 27 3 1.15
 falls 0
 mark magma-shore
-press 32:10 33:20 0:35
+press 32:16 33:20 0:35
 check p 47.5 134 22 3 1.3
 falls 0
 mark hot-path
@@ -26,10 +26,11 @@ press 32:24 128:18 1:15 0:36
 check r0
 falls 0
 mark lava-raft
-pad 3280
+# Sample the stationary raft before lift-off and twice during the rise.
+pad 1585
 check r0
 mark eruption
-pad 315
+pad 903
 mark raft-lift
 falls 0
 check r0
@@ -37,24 +38,25 @@ pad 2400
 mark second-rise
 falls 0
 check r0
-pad 1260
+pad 2367
 mark summit-lava
 check r0
 falls 0
 water 190
-press 16:34 17:20 0:60 16:17
+press 80:19 16:26 17:8 0:60 16:13 80:17
 check d1
 falls 0
 mark last-lava
 door lava_skull
 falls 0
 mark skull-rock
-press 17:20 32:30 17:38 256:27 80:17 33:38 256:27 80:17 512:27 32:10 256:27 32:10 33:38 96:17 32:24 17:20 32:26 1:15 0:264
+press 256:27 16:34 256:27 33:38 256:27 32:15 256:27 16:10 33:20 16:15 64:16 0:34 16:10 17:38 16:39 17:20 32:47 1:15 0:265
 check i0
 idle
 bag 135 1 13 5
 falls 0
 mark skull-reward
+face 0
 pad 44
 pad 1 u
 pad 62
