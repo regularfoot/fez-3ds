@@ -4,6 +4,7 @@
 .fvec starScale
 .bool vertexEffect
 .bool orthoEye
+.bool splitGain
 .bool dolly
 .bool litShards
 .fvec faceLight[6]
@@ -24,29 +25,36 @@
     dp4 r0.y, transform[1], r3
     dp4 r0.z, transform[2], r3
     dp4 r0.w, transform[3], r3
-    ; At the eye point disparity is already in the off-axis projection.
-    ; Only the transition still carries orthographic parallax.
-    ifu dolly
-        add r2.x, eye.x, -r0.w
-        mul r2.x, eye.y, r2.x
-        mul r2.y, eye.z, r0.w
-        min r2.x, r2.y, r2.x
-        max r2.x, -r2.y, r2.x
-        mul r2.x, eye.w, r2.x
-        add r0.y, r0.y, r2.x
-    .end
     ifu orthoEye
         add r2.x, -eye.x, r0.z
         mul r2.x, eye.y, r2.x
         min r2.x, eye.z, r2.x
         max r2.x, -eye.z, r2.x
-        ; Split at zero disparity after clamping. The CPU swaps the
-        ; positive and negative scales for the opposite eye.
-        min r2.y, eyeScale.z, r2.x
-        max r2.x, eyeScale.z, r2.x
-        mul r2.xy, eyeScale.xy, r2.xy
-        add r2.x, r2.x, r2.y
+        ; Equal front and back settings have one common scale. Keep
+        ; the original clamp and multiplication order for either eye.
+        ifu splitGain
+            ; Split at zero disparity after clamping. The CPU swaps the
+            ; positive and negative scales for the opposite eye.
+            min r2.y, eyeScale.z, r2.x
+            max r2.x, eyeScale.z, r2.x
+            mul r2.xy, eyeScale.xy, r2.xy
+            add r2.x, r2.x, r2.y
+        .else
+            mul r2.x, eyeScale.x, r2.x
+        .end
         add r0.y, r0.y, r2.x
+    .else
+        ; At the eye point disparity is already in the off-axis projection.
+        ; Only the transition still carries orthographic parallax.
+        ifu dolly
+            add r2.x, eye.x, -r0.w
+            mul r2.x, eye.y, r2.x
+            mul r2.y, eye.z, r0.w
+            min r2.x, r2.y, r2.x
+            max r2.x, -r2.y, r2.x
+            mul r2.x, eye.w, r2.x
+            add r0.y, r0.y, r2.x
+        .end
     .end
     mov positionOut, r0
     ; Keep the common terrain path free of additional branches.

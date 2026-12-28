@@ -48,7 +48,10 @@ def covered(content, name, hits):
             continue
         cover = static_cube(level.triles, tiles, grouped, above)
         # A nonempty None face still covers the top. Immaterial does not.
-        if cover is not None and cover.faces[face] != 3:
+        if cover is None:
+            continue
+        top_face = normal(side, trile_rotation(level.triles[above].phi), rotate)
+        if cover.faces[top_face] != 3:
             yield side, x, y, z, base.name, cover.name
 
 

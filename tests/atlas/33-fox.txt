@@ -73,7 +73,7 @@ pad 1 B
 pad 32
 pad 1 B
 pad 46
-press 16:48 80:17 16:15 129:10 32:41
+press 16:48 80:17 16:28 129:10 0:8 128:18 96:17 16:3
 check d0
 door waterfall
 falls 0

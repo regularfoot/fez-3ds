@@ -1,6 +1,11 @@
 name: Offline desktop importers
 on:
   workflow_dispatch:
+    inputs:
+      local_arm64:
+        description: Apple Silicon importer already built and tested locally
+        type: boolean
+        default: false
   push:
     branches: [desktop-importers]
 permissions:
@@ -10,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel, windows-2022]
+        os: ${{ fromJSON(inputs.local_arm64 && '["macos-15-intel","windows-2022"]' || '["macos-15","macos-15-intel","windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -26,7 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          gh release download v1.0.2 -p 'fez-3ds-v1.0.2.zip' -p FEZ-Mini.cia -D assets
+          gh release download v1.0.3 -p 'fez-3ds-v1.0.3.zip' -p FEZ-Mini.cia -D assets
           curl --retry 3 -fsSLo ffmpeg-7.1.3.tar.xz https://ffmpeg.org/releases/ffmpeg-7.1.3.tar.xz
           python -c "import hashlib,pathlib; assert hashlib.sha256(pathlib.Path('ffmpeg-7.1.3.tar.xz').read_bytes()).hexdigest() == 'f0bf043299db9e3caacb435a712fc541fbb07df613c4b893e8b77e67baf3adbe'"
           tar xf ffmpeg-7.1.3.tar.xz

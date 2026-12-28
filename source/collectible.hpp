@@ -3,6 +3,16 @@
 
 namespace fez {
 
+// Pack the pickup effect relative to the camera. One extra fractional
+// bit preserves roundf's ties away from zero without three libm calls
+// per coordinate on ARM11. Clamp before the conversion to int.
+inline int16_t shardCoordinate(float x) {
+    if (!(x<127.f)) return 127*256;
+    if (x<=-127.f) return -127*256;
+    int halfSteps=int(x*512.f);
+    return int16_t((halfSteps+(halfSteps<0 ? -1 : 1))/2);
+}
+
 // The trile's local animation is independent of the slow vertical bob.
 // Its phase runs in seconds. One eighth of each 4*pi cycle rolls the
 // mesh through a quarter turn on two axes. The highlight keeps moving

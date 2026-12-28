@@ -67,7 +67,7 @@ void Game::rainStep(float dt) {
         w.distant-=dt;
     }
     auto thunder=[&](Fx sound,float pan,float gain) {
-        sounds[soundSequence++%CueCapacity]={sound,pan,gain};
+        sounds[soundSequence++%CueCapacity]={sound,0,pan,gain};
     };
     if (w.distant<=0) {
         w.distant=3+3*w.unit();

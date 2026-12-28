@@ -5,6 +5,8 @@ visibility problem. Work on the actual 1/16-unit grid, before atlas packing.
 """
 from collections import defaultdict
 
+import glasses_mesh
+import glasses_rows
 from fez_content import Record, check
 from village import GRID, NORMALS, Surface, front_faces, add_materials, neon
 
@@ -171,6 +173,21 @@ def compile_mesh(content, level, tileset, rotate, trile_rotation, data, atlas):
         return Surface(q.material,q.x0,q.y0,q.x1,q.y1,q.z,q.uv0,q.uv1,64+match[0])
     visible = [(recess(q,i), i, mask | (0x200 if q.material.rpartition(':')[0] in no_silhouette else 0))
                for i in range(4) for q, mask in zip(groups[i], masks[i]) if mask]
+    step, rows = glasses_rows.lookup(level.name)
+    if level.name in glasses_mesh.ROOMS or rows:
+        if rows:
+            extra = glasses_mesh.strips(groups, masks, rows, step)
+            dense = False
+        else:
+            air = glasses_mesh.exterior(level, tileset, data)
+            extra = list(glasses_mesh.walls(groups, masks, air))
+            dense = len(extra) > glasses_mesh.DENSE_WALLS
+        for q, side in extra:
+            mask = (glasses_mesh.wall_mask(data._glass_empty, q, side)
+                    if dense else glasses_mesh.PERSPECTIVE)
+            if q.material.rpartition(':')[0] in no_silhouette:
+                mask |= 0x200
+            visible.append((q, side, mask))
     add_materials(atlas, (q for q, _, _ in visible), materials)
     # Alpha-tested detail planes must not mask out any geometry behind them.
     for plane in level.planes.values():
@@ -212,14 +229,74 @@ def compile_mesh(content, level, tileset, rotate, trile_rotation, data, atlas):
 PAGE = 65532
 
 
-def batches(scene, visible):
+def spatial_groups(groups):
+    """Keep contiguous runs local even when a large part of the room is empty."""
+    def spread(n):
+        # Interleave the three cell coordinates (Morton order).
+        n = (n | n << 16) & 0x30000ff
+        n = (n | n << 8) & 0x300f00f
+        n = (n | n << 4) & 0x30c30c3
+        return (n | n << 2) & 0x9249249
+
+    # Start at a four-block resolution. Scale the merge budget with
+    # density so that empty space in sparse towers stays cheap to clip.
+    sizes = [len(v) for (door, mask, _), v in groups.items() if not door and not mask & 0x100]
+    limit = min(176, max(32, 2*sum(sizes)//max(1, len(sizes))))
+    boxes = defaultdict(list)
+    for (door, mask, cell), group in sorted(groups.items()):
+        if door or mask & 0x100:
+            boxes[door, mask, cell] = group
+            continue
+        for q, side in group:
+            x, y, z = project(-side, (q.x0+q.x1, q.y0+q.y1, 2*q.z))
+            a, b, c = (spread(v//(8*GRID)+512) for v in (x, y, z))
+            boxes[door, mask, 4*b+2*a+c].append((q, side))
+
+    pending = []
+    last = None
+    for (door, mask, _), group in sorted(boxes.items()):
+        key = (door, mask)
+        if pending and (last != key or len(pending)+len(group) > limit):
+            yield last[0], last[1], pending
+            pending = []
+        last = key
+        if door or mask & 0x100 or len(group) > limit:
+            yield door, mask, group
+            continue
+        # Coalesce only neighbours whose joint bounds stay compact.
+        bounds = list(zip(*(project(-side, (x, y, q.z)) for q, side in group
+                            for x, y in ((q.x0, q.y0), (q.x1, q.y1)))))
+        box = [(min(axis), max(axis)) for axis in bounds]
+        if pending:
+            merged = [(min(a, c), max(b, d)) for (a, b), (c, d) in zip(current, box)]
+            if any(b-a > 8*GRID for a, b in merged):
+                yield door, mask, pending
+                pending = []
+            else:
+                box = merged
+        current = box
+        pending.extend(group)
+    if pending:
+        yield last[0], last[1], pending
+
+
+def batches(scene, visible, spatial=False):
+    dense = any(mask & glasses_mesh.PERSPECTIVE and mask & 0xf000 for _, _, mask in visible)
     groups = defaultdict(list)
     for q, side, mask in visible:
         x, y, z = project(-side, (q.x0, q.y0, q.z))
         cell = (y//96, x//128, z//128) if not q.door else (0, 0, 0)
+        # Small boxes for the perspective frustum only. Keep the wide
+        # side-view runs together for the ordinary camera and world turns.
+        if dense and mask & glasses_mesh.PERSPECTIVE:
+            cell = (y//64, x//48, z//48)
         groups[q.door, mask, cell].append((q, side))
     parts = []
-    for (door, mask, _), group in sorted(groups.items()):
+    if spatial:
+        ordered = spatial_groups(groups)
+    else:
+        ordered = ((door, mask, group) for (door, mask, _), group in sorted(groups.items()))
+    for door, mask, group in ordered:
         offset = 0
         while offset < len(group):
             page, local = divmod(len(scene.vertices), PAGE)

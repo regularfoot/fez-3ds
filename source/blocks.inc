@@ -15,12 +15,53 @@ Vec3 puzzleCenter(unsigned l) {
 int blockAt(const Room& r,const Platform& p) {
     return p.shape() ? int(r.shapes[p.shape()-1].body) : -1;
 }
-bool fitsBlock(const Room& r,Vec3 pos,int ignored,bool spatial) {
-    float x=r.across(pos);
-    for (const auto& p:r.supports().contacts(x-.495f,x+.495f))
-        if (p.active() && !p.kind && (!spatial || fabsf(p.depth-r.depth(pos))<p.halfDepth()+.495f) &&
-            blockAt(r,p)!=ignored && p.hi>x-.495f &&
-            p.y>pos.y-.495f && p.bottom()<pos.y+.495f) return false;
+// Only solid faces stop the hands. In the block puzzles the target
+// must share a depth row with the obstacle, even during a correction.
+bool clearForItem(const Room& r,float lo,float hi,float low,float high,float depth,
+                  int ignored,bool spatial) {
+    for (const auto& p:r.supports().window(lo,hi,low,high))
+        if (p.active() && !p.kind && p.hi>lo && p.lo<hi && p.y>low && p.bottom()<high &&
+            (!spatial || fabsf(p.depth-depth)<p.halfDepth()+.495f) &&
+            blockAt(r,p)!=ignored) return false;
+    return true;
+}
+
+// Clamp the front edge before enabling the collider. Otherwise moveBlock
+// starts inside the wall and cannot detect the first crossing.
+float itemReach(const Room& r,float x,float y,float depth,int dir,float reach,
+                int ignored,bool spatial) {
+    float edge=x+dir*(reach+.5f);
+    for (const auto& p:r.supports().window(fminf(x,edge),fmaxf(x,edge),y-.495f,y+.495f)) {
+        if (!p.active() || p.kind || p.y<=y-.495f || p.bottom()>=y+.495f ||
+            (spatial && fabsf(p.depth-depth)>=p.halfDepth()+.495f) || blockAt(r,p)==ignored) continue;
+        float gap=dir>0 ? p.lo-x : x-p.hi;
+        if (gap>=0) reach=fminf(reach,gap-.5f);
+    }
+    return reach;
+}
+
+bool makeDropRoom(const Room& r,Player& player,int held,bool spatial) {
+    float x=r.across(player.pos),y=player.pos.y,z=r.depth(player.pos);
+    int dir=player.left ? -1 : 1;
+    constexpr float reach=Player::Radius+.5f;
+    float dx=itemReach(r,x,y+.5f,z,dir,reach,held,spatial);
+    float target=x+dir*dx;
+    if (!clearForItem(r,target-.495f,target+.495f,y+.005f,y+.995f,z,held,spatial)) return false;
+    if (dx==reach) return true;
+    // Back up only by the overlap, with room for Gomez behind the object.
+    float back=target-dir*reach;
+    if (reach-dx>1.001f || !clearForItem(r,fminf(x,back)-Player::Radius+.005f,
+        fmaxf(x,back)+Player::Radius-.005f,y+.005f,y+Player::Height-.005f,z,held,spatial)) return false;
+    if (player.grounded) {
+        bool supported=false;
+        constexpr float feet[]={0,Player::Radius-.001f,-Player::Radius+.001f};
+        for (float offset:feet) {
+            auto* floor=r.supports().floorAt(back+offset,y-.001f,z,y);
+            if (floor && fabsf(floor->y-y)<.035f) supported=true;
+        }
+        if (!supported) return false;
+    }
+    player.pos=r.point(back,y,z);
     return true;
 }
 }
@@ -110,6 +151,7 @@ void Game::moveBlock(unsigned i,float dt,int support) {
         y+=v.y*dt;
     }
     float next=x+vx*dt;
+    bool wasGrounded=m.grounded;
     m.floor=-1;
     m.grounded=false;
     float best=-1e6f,dist=1e6f;
@@ -151,6 +193,15 @@ void Game::moveBlock(unsigned i,float dt,int support) {
             m.hidden=true;
             m.enable(false);
             return;
+        }
+        // PickupsHost compares the incoming displacement per tick. The
+        // small dust impact doubles the gain for a gently dropped heavy box.
+        float impact=-v.y*Tick;
+        if (!wasGrounded && !raft && impact>.05f) {
+            float strength=bounded(impact/.2f);
+            if (!lightBody(b.actor) && strength<=.5f) strength*=2;
+            strength=fmaxf(.4f,strength);
+            playAt(Fx::FloorHit,r.point(next,ground->y+.5f,z),strength,.3f-.6f*strength);
         }
         // The projected floor may be on the far side of a wall. It can
         // support the kitchen vase without pulling it through the facade.
@@ -273,12 +324,9 @@ void Game::releaseBlock(bool toss) {
         auto& m=machines.poses[h.index];
         m.enable(true);
         m.grounded=false;
-        float speed=toss ? .08f/Tick : 0;
-        m.velocity=room().point(player.speed*.5f+(player.left ? -speed : speed),
-                                player.vertical*.5f+speed,0);
-        bool light=lightBody(room().bodies[h.index].actor);
-        playAt(toss ? (light ? Fx::ThrowLightPickup : Fx::ThrowHeavyPickup) :
-                      (light ? Fx::DropLightPickup : Fx::DropHeavyPickup),player.pos);
+        float speed=.08f/Tick;
+        m.velocity=toss ? room().point(player.speed*.5f+(player.left ? -speed : speed),
+                                       player.vertical*.5f+speed,0) : Vec3{};
         h.released=true;
     }
     player.carrying=0;
@@ -291,15 +339,25 @@ void Game::carryStep(float dt) {
     const auto& r=room();
     const auto& b=r.bodies[h.index];
     bool light=lightBody(b.actor);
-    bool jump=!player.grounded || player.windup>0;
-    bool walk=!jump && fabsf(player.speed)>.12f;
-    Clip clip=light ? (jump ? CarryJump : walk ? CarryWalk : Carry) :
-                      (jump ? CarryHeavyJump : walk ? CarryHeavyWalk : CarryHeavy);
+    Clip leap=light ? CarryJump : CarryHeavyJump;
+    bool flight=!player.grounded || player.windup>0;
+    bool jump=flight || (player.clip==leap && player.timer<r.length(leap));
+    bool walk=!jump && (enteringTunnel || fabsf(player.speed)>.12f);
+    Clip clip=jump ? leap : light ? (walk ? CarryWalk : Carry) : (walk ? CarryHeavyWalk : CarryHeavy);
     player.pose(clip);
-    player.timer+=dt;
-    unsigned frame=r.atTime(clip,jump ? fminf(r.length(clip)-.001f,player.timer) : player.timer);
-    if (jump && player.vertical<0) frame=light ? 5 : 6;
-    player.frameIndex=frame;
+    player.timer+=dt*(jump ? 1.f : 1.2f);
+    float t=player.timer;
+    if (jump) {
+        // Both carry jumps use eight equal cels. Hold the rise until the
+        // apex and reserve the last two light cels (one heavy) for landing.
+        float length=r.length(clip),land=length*(light ? .75f : .875f);
+        if (!flight) t=fmaxf(t,land);
+        else if (player.vertical<0) t=fminf(land-.001f,fmaxf(length*.5f,t));
+        else t=fminf(t,length*.499f);
+        player.timer=t;
+        t=fminf(t,length-.001f);
+    }
+    unsigned frame=player.frameIndex=r.atTime(clip,t);
     // The animation's trixel offsets belong to the object, not Gomez.
     constexpr int walkY[][8]={{0,2,3,2,-1,2,3,2},{-1,-3,-2,0,-1,-3,-2,0}};
     constexpr int jumpX[][8]={{1,0,1,1,1,1,1,1},{-1,0,0,0,0,0,-1,-1}};
@@ -334,19 +392,41 @@ bool Game::blockStep(Input input,float dt,int support) {
     if (h.phase==Handling::Holding) {
         // Puzzle blocks may overlap on screen while occupying separate rows.
         bool spatial=(gridRoom(location) || location==AreaZu4Side) && player.grounded;
-        if (!input.interact || (player.background && !spatial)) return false;
-        int dir=player.left ? -1 : 1;
-        if (input.climb<-.5f || fabsf(input.move)<.25f) {
-            Vec3 place=r.point(r.across(player.pos)+dir*(Player::Radius+.5f),
-                               player.pos.y+.5f,r.depth(player.pos));
-            if (!fitsBlock(r,place,h.index,spatial)) return false;
+        if (!input.interact || player.windup>0 || (player.background && !spatial)) return false;
+        bool light=lightBody(r.bodies[h.index].actor);
+        // The original updates facing before Throw/DropTrile. A weak
+        // horizontal tilt between the two action thresholds does neither.
+        if (fabsf(input.move)>.1f) player.left=input.move<0;
+        bool down=input.climb<-.5f;
+        bool toss=!down && (fabsf(input.move)>.5f || input.climb>.5f);
+        if (!toss && (down || fabsf(input.move)<.25f)) {
+            if (!makeDropRoom(r,player,h.index,spatial)) return false;
+            player.speed=0;
             h.phase=Handling::Placing;
-        } else if (!player.background) h.phase=Handling::Tossing;
-        else return false;
+            playAt(light ? Fx::DropLightPickup : Fx::DropHeavyPickup,player.pos);
+        } else if (toss && !player.background) {
+            if (!light) player.speed=0;
+            h.phase=Handling::Tossing;
+            playAt(light ? Fx::ThrowLightPickup : Fx::ThrowHeavyPickup,player.pos);
+        } else return false;
         h.time=0;
+        if (h.phase==Handling::Tossing && player.clip==CarryHeavyJump && !light) {
+            // PlayerAction.SyncAnimation starts ThrowHeavy from CarryHeavyJump
+            // at EndStep * 3 / EndFrame. Convert that fractional frame to
+            // seconds using the clip's actual (unequal) frame durations.
+            unsigned count=r.count(ThrowHeavy);
+            if (count>4) {
+                for (unsigned j=0;j<3;++j) h.time+=r.frame(ThrowHeavy,j).seconds;
+                h.time+=r.frame(ThrowHeavy,3).seconds*3.f/(count-1);
+            }
+        }
     }
     if (h.phase==Handling::None || h.phase==Handling::Pushing) {
-        if (player.background || !player.grounded || (!input.interact && fabsf(input.move)<.25f)) {
+        // Pushing is automatic when walking into a box. Let A interrupt it,
+        // including the grounded ticks before the jump impulse.
+        bool gripping=player.clip==Grab;
+        if (player.background || !player.grounded || input.jump || player.windup>0 ||
+            (!input.interact && !gripping && fabsf(input.move)<.25f)) {
             h={};
             return false;
         }
@@ -360,7 +440,8 @@ bool Game::blockStep(Input input,float dt,int support) {
             auto p=m.center(b);
             float dx=r.across(p)-r.across(player.pos);
             if (fabsf(dx)<.3f || fabsf(dx)>=distance || fabsf(p.y-player.pos.y-.5f)>.525f) continue;
-            if (!input.interact && (dx*input.move<0 || fabsf(dx)>Player::Radius+.56f)) continue;
+            if (!input.interact && (dx*input.move<0 || fabsf(dx)>Player::Radius+.56f ||
+                (gripping && (dx<0)!=player.left))) continue;
             if (fabsf(r.depth(player.pos)-r.depth(p))>.85f &&
                 r.frontAt(r.across(p),p.y)>r.depth(p)+.51f) continue;
             distance=fabsf(dx);
@@ -375,6 +456,16 @@ bool Game::blockStep(Input input,float dt,int support) {
         bool stacked=false;
         for (unsigned j=0;j<r.bodyCount;++j) stacked|=a.poses[j].floor==closest;
         if (input.interact && !stacked) {
+            float x=r.across(p),from=r.across(player.pos);
+            bool spatial=gridRoom(location) || location==AreaZu4Side;
+            // Check the approach and the upward sweep before disabling
+            // the object. A refused lift must leave the pickup untouched.
+            if (!clearForItem(r,x-.496f,x+.496f,p.y+.496f,p.y+1.496f,r.depth(p),closest,spatial) ||
+                !clearForItem(r,fminf(x,from),fmaxf(x,from),player.pos.y+.005f,
+                              player.pos.y+Player::Height-.005f,r.depth(p),closest,spatial)) {
+                h={};
+                return false;
+            }
             h={};
             h.phase=Handling::Lifting;
             playAt(lightBody(b.actor) ? Fx::LiftLightPickup : Fx::LiftHeavyPickup,p);
@@ -383,22 +474,34 @@ bool Game::blockStep(Input input,float dt,int support) {
             m.floor=-1;
             m.grounded=false;
             m.velocity={};
-            if (b.actor==Bomb || b.actor==BigBomb) m.fuse=0;
-            player.pos=r.point(r.across(p)-dir*.6875f,player.pos.y,r.depth(p));
+            if ((b.actor==Bomb || b.actor==BigBomb) && m.fuse<0) m.fuse=0;
+            // Lift moves the pickup onto the player's row. Snapping the
+            // player to the pickup can put the lift behind the facade.
+            player.pos=r.point(r.across(p)-dir*.6875f,player.pos.y,r.depth(player.pos));
             player.carrying=lightBody(b.actor) ? 1 : 2;
             player.speed=0;
         } else {
-            if (h.index!=closest) { h.time=0; playAt(Fx::GrabPickup,p); }
+            // A resting grip must not reserve the block in blockPuzzle.
+            if (gripping && h.phase==Handling::None && !input.interact && fabsf(input.move)<.25f) {
+                player.timer=fminf(player.timer+dt,r.length(Grab)-.001f);
+                player.frameIndex=r.atTime(Grab,player.timer);
+                return true;
+            }
+            if (h.index!=closest) {
+                h.time=gripping ? player.timer : 0;
+                if (!gripping) playAt(Fx::GrabPickup,p);
+            }
             h.phase=Handling::Pushing;
             h.index=closest;
             h.time+=dt;
             float thrust=2.35f*input.move*(stacked ? .5f : 1);
-            if (h.time>r.length(Grab))
+            bool pushing=h.time>=r.length(Grab) && fabsf(input.move)>=.25f;
+            if (pushing)
                 m.velocity=r.point((r.across(m.velocity)+.15f*thrust)*.85f,0,0);
             player.speed=0;
             player.pos=r.point(r.across(p)-dir*(Player::Radius+.5f),player.pos.y,r.depth(p));
-            player.pose(h.time<r.length(Grab) ? Grab : Push);
-            player.timer+=dt;
+            player.pose(pushing ? Push : Grab);
+            player.timer=pushing ? player.timer+dt : fminf(h.time,r.length(Grab)-.001f);
             player.frameIndex=r.atTime(player.clip,player.timer);
             return true;
         }
@@ -408,6 +511,22 @@ bool Game::blockStep(Input input,float dt,int support) {
     bool light=lightBody(b.actor),throwing=h.phase==Handling::Tossing,placing=h.phase==Handling::Placing;
     Clip clip=throwing ? (light ? Throw : ThrowHeavy) : placing ? (light ? DropTrile : DropHeavy) :
               light ? Lift : LiftHeavy;
+    // Handling consumes the normal movement tick. Keep the existing jump
+    // and collisions running under the throw/drop animation, even after
+    // the object has left the hands. Do not start a second action here.
+    if (((throwing || placing) && !player.grounded) || (throwing && light && player.speed!=0)) {
+        Input air{};
+        air.jumpHeld=input.jumpHeld;
+        player.tick(r,air,dt);
+        if (r.loops()) wrapHeight();
+        if (player.swimming() || player.sinking || player.freeFall) {
+            if (player.sinking) drowned=submergedLanding();
+            if (player.freeFall) player.pose(AirPanic);
+            if (!h.released) releaseBlock(false);
+            h={};
+            return true;
+        }
+    }
     h.time+=dt;
     player.pose(clip);
     player.timer=fminf(r.length(clip)-.001f,h.time);
@@ -418,17 +537,24 @@ bool Game::blockStep(Input input,float dt,int support) {
         constexpr int liftLight[][2]={{0,0},{0,0},{1,2},{4,9},{8,14},{9,14},{10,10},{10,11}};
         constexpr int liftHeavy[][2]={{0,0},{0,0},{0,0},{1,1},{2,3},{4,7},{7,12},{8,13},{10,9},{11,10}};
         unsigned last=light ? 7 : 9;
-        unsigned index=frame<last ? frame : last;
-        if (placing) index=last-index;
+        // Drop reverses the first five light or eight heavy frames. Using
+        // the entire lift leaves a vase nine trixels up and breaks it.
+        unsigned index=placing ? r.count(clip)-1-frame : frame;
+        if (index>last) index=last;
         auto& offset=light ? liftLight[index] : liftHeavy[index];
         float x=r.across(player.pos)+dir*((placing ? .8125f : .6875f)-offset[0]/16.f);
         m.place(b,r.point(x,player.pos.y+.5f+offset[1]/16.f,r.depth(player.pos)));
-    } else if (frame<(light ? 2u : 4u)) {
+    } else if (!h.released) {
         constexpr int offsets[][4][2]={{{-1,-1},{1,2}},{{1,1},{1,0},{2,0},{7,4}}};
-        auto& offset=offsets[light ? 0 : 1][frame];
-        m.place(b,r.point(r.across(player.pos)+dir*(offset[0]+(light ? 0 : 1))/16.f,
-                          player.pos.y+1.0625f+offset[1]/16.f,r.depth(player.pos)));
-    } else releaseBlock(true);
+        unsigned last=light ? 1u : 3u;
+        auto& offset=offsets[light ? 0 : 1][frame<last ? frame : last];
+        float x=r.across(player.pos),z=r.depth(player.pos);
+        float y=player.pos.y+((light ? 19 : 17)+offset[1])/16.f;
+        float reach=((light ? 1 : 0)+offset[0])/16.f;
+        reach=itemReach(r,x,y,z,dir,reach,h.index,false);
+        m.place(b,r.point(x+dir*reach,y,z));
+        if (frame>last) releaseBlock(true);
+    }
     if (h.time>=r.length(clip)) {
         if (h.phase==Handling::Lifting) {
             h.phase=Handling::Holding;
@@ -436,7 +562,10 @@ bool Game::blockStep(Input input,float dt,int support) {
         } else {
             releaseBlock(throwing);
             h={};
-            player.pose(Idle);
+            // After setting a heavy object down Gomez still grips it.
+            // Release the hand here so gravity and puzzle sockets resume.
+            if (player.grounded) player.pose(placing && !light ? Grab : Idle);
+            else player.animate(r,{},0,false,false);
         }
     }
     return true;

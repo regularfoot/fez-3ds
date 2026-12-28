@@ -7,7 +7,7 @@ import struct
 import statistics
 
 from check_biomes import NAMES, read as read_biomes
-from check_views import stats
+from check_views import SCALE_CHOICES, SCALE_FRAMES, SCALE_ZOOMS, scale_pixels, stats
 
 HEAD=struct.Struct("<4sHHHBBI")
 SIZE=40*24*3
@@ -74,13 +74,13 @@ def schedule(path,mode):
         return
     with (path/'fez-scales.csv').open() as f:
         rows=list(csv.DictReader(f))
-    steps=[(n,s,k) for n in (2,3,19,22,38,95) for s in range(4,9) for k in (14,52,94,113,141)]
+    steps=[(n,s,k) for n in SCALE_ZOOMS for s in SCALE_CHOICES for k in (14,52,94,113,141)]
     if [(int(r['level']),int(r['scale']),int(r['frame'])) for r in rows]!=steps:
         raise ValueError("Missing or reordered steps in scale capture")
     for (n,s,k),r in zip(steps,rows):
         label=f"scale-{n:03}-{s}-{k:03}"
         px,x,y=float(r['pixels']),float(r['heroX']),float(r['heroY'])
-        if (px!=(32 if n==2 else 4*s) or int(r['look'])!=int(n!=2 and k==52) or
+        if (not abs(px-scale_pixels(n,s))<.0001 or int(r['look'])!=int(n!=2 and k==52) or
                 int(r['turn'])!=int(n!=2 and k==113)):
             raise ValueError(f"{label}: incorrect zoom, look or turn")
         yield n,s,k,label,(x,y,px) if n in (38,95) and k!=52 else None
@@ -92,7 +92,7 @@ def audit(path,mode,reference=None):
     mono=mode.endswith('-mono')
     biome=mode=='biomes-mono'
     info=stats(path,mono)
-    if info['frames']!=(156*60 if biome else 6*5*144):
+    if info['frames']!=(156*60 if biome else SCALE_FRAMES):
         raise ValueError("Incomplete render")
     samples=[]
     stereo=masks=0

@@ -72,10 +72,10 @@ section{margin-top:24px;padding-top:20px;border-top:1px solid var(--line)}
 </main>
 <script>
 'use strict'
-const {ui,pics}=/*IMAGES*/, $=s=>document.getElementById(s)
-const tag=k=>String(k/4).replace('.',',')+'×'
-let second=6
-for(let k=4;k<=8;k++){
+const {ui,pics,zooms}=/*IMAGES*/, $=s=>document.getElementById(s)
+const tag=k=>k===3?'Оригинальный':String(k/4).replace('.',',')+'×'
+let second=4
+for(let k=3;k<=8;k++){
  const b=document.createElement('button')
  b.textContent=tag(k)
  b.onclick=()=>{second=k;draw()}
@@ -90,8 +90,9 @@ function draw(){
  const first=Number($('first').value),eye=$('eye').value
  $('phase').disabled=home
  if(home)$('phase').value='14'
- Array.from($('scale').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(second===4+i)))
- const pixels=k=>phase==='52'?'от первого лица':phase==='113'?'в повороте':(home?32:4*k)+' пикс. на блок'
+ Array.from($('scale').children).forEach((b,i)=>b.setAttribute('aria-pressed',String(second===3+i)))
+ const pixels=k=>phase==='52'?'от первого лица':phase==='113'?'в повороте':
+   (k===3?zooms[scene]*16/3:home?32:4*k).toLocaleString('ru-RU',{maximumFractionDigits:2})+' пикс. на блок'
  $('lp').textContent=pixels(first)
  $('rp').textContent=pixels(second)
  $('zoom').textContent='Выбрано '+tag(second)
@@ -100,12 +101,12 @@ function draw(){
  $('right').src=pics[[scene,second,phase].join('-')][eye]
  $('menu').src=ui['scale-'+second]
  $('boot').src=ui['boot-'+parseInt($('progress').value,10)]
- $('caption').textContent=home?'В комнате кадрирование сохраняется при всех значениях масштаба.':
+ $('caption').textContent=home?'В доме Гомеса оригинальная камера показывает больше комнаты. При числовых значениях размер комнаты сохраняется.':
    phase==='52'?'В очках включается отдельная камера. Выйдите из очков, чтобы снова увидеть выбранный масштаб.':
    first===second?'Оба кадра показаны в одном масштабе.':
    (scene==='38'||scene==='95')?'Посмотрите, как меняется размер светового пятна вокруг Гомеса по отношению к блокам.':
    phase==='113'?'Обе камеры находятся в одной и той же фазе поворота.':
-   'При 1× и 2× на один пиксель текстуры приходится целое число пикселей экрана. По умолчанию выбран масштаб 1,5×.'
+   'При 1× и 2× на один пиксель текстуры приходится целое число пикселей экрана. По умолчанию выбран масштаб 1×.'
 }
 for(const s of document.querySelectorAll('select'))s.addEventListener('change',draw)
 draw()

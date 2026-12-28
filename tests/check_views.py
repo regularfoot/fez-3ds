@@ -285,22 +285,34 @@ def view_return(path,measure):
           ("stereo" if stereo else "mono",samples[156],samples[238],samples[266],peaks[1],peaks[0]))
 
 
+# The original camera uses the authored pixels per trixel at 720 lines.
+SCALE_ZOOMS={2:5,3:3,19:2,22:2,38:4,95:2}
+SCALE_CHOICES=range(3,9)
+SCALE_FRAMES=len(SCALE_ZOOMS)*len(SCALE_CHOICES)*144
+
+
+def scale_pixels(scene,step):
+    if step==3:
+        return SCALE_ZOOMS[scene]*16/3
+    return 32 if scene==2 else step*4
+
+
 def scale_check(path):
     mono=not (path/"fez-scale-002-4-014-right.raw").exists()
     summary=stats(path,mono)
-    assert summary["frames"]==6*5*144
+    assert summary["frames"]==SCALE_FRAMES
     with (path/"fez-scales.csv").open() as f:
         rows=list(csv.DictReader(f))
     steps=(14,52,94,113,141)
-    requests=[(scene,scale,k) for scene in (2,3,19,22,38,95)
-              for scale in range(4,9) for k in steps]
+    requests=[(scene,scale,k) for scene in SCALE_ZOOMS
+              for scale in SCALE_CHOICES for k in steps]
     assert [(int(r["level"]),int(r["scale"]),int(r["frame"])) for r in rows]==requests
     differences=0
     lights=0
     for (scene,scale,k),r in zip(requests,rows):
         label=f"scale-{scene:03}-{scale}-{k:03}"
         px,hx,hy=map(float,(r["pixels"],r["heroX"],r["heroY"]))
-        assert px==(32 if scene==2 else scale*4), (label,px)
+        assert abs(px-scale_pixels(scene,scale))<.0001, (label,px)
         assert bool(int(r["look"]))==(scene!=2 and k==52),label
         assert bool(int(r["turn"]))==(scene!=2 and k==113),label
         eyes=[read(path,label)]
@@ -331,7 +343,7 @@ def scale_check(path):
             assert inner>px*px and edge>.7*px*px and outside<px*px/8,(label,inner,edge,outside)
             lights+=1
     assert mono or differences>=100,differences
-    print(f"OK: 5 scales in 6 scenes, 16..32 px, indoor framing, glasses, turns and {lights} LCD light masks")
+    print(f"OK: original camera and 5 fixed scales in 6 scenes, indoor framing, glasses, turns and {lights} LCD light masks")
 
 
 def verify(path):

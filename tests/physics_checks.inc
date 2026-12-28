@@ -2,6 +2,12 @@
 #include "approach.hpp"
 #include "mine_checks.inc"
 #include "footing.hpp"
+#include "handling_checks.inc"
+#include "grip_checks.inc"
+#include "motion_checks.inc"
+#include "lower_checks.inc"
+#include "item_checks.inc"
+#include "landing_checks.inc"
 
 // The straight pull frames already contain the rise. Use the actual bottom
 // opaque row of the last cel to check contact independently of the anchor.
@@ -401,6 +407,12 @@ static int physicsChecks(Game& g,FILE* log) {
     fprintf(log,"routes=%u ticks=%u diverged=%u\n",count,ticks,errors);
     failed+=errors;
 #endif
+    failed+=handlingChecks(g,log);
+    failed+=gripChecks(g,log);
+    failed+=motionChecks(g,log);
+    failed+=lowerChecks(g,log);
+    failed+=itemChecks(g,log);
+    failed+=landingChecks(g,log);
     fprintf(log,"physics failed=%d\n",failed);
     return failed;
 }

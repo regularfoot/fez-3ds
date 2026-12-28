@@ -18,8 +18,8 @@ bool referenceFrames=false,forceMono=false;
 bool biomes=false,lateBiomes=false,scaleCheck=false,haloTest=false;
 constexpr unsigned ScaleAreas[]={House3D,World,Nature,IndustrialCity,AreaCmy,AreaSewerHub};
 constexpr unsigned ScaleSpan=144;
-constexpr unsigned ScaleFrames=ScaleSpan*(sizeof(ScaleAreas)/sizeof(ScaleAreas[0]))*
-                               (Store::MaxScale-Store::MinScale+1);
+constexpr unsigned ScaleSteps=Store::MaxScale-Store::OriginalScale+1;
+constexpr unsigned ScaleFrames=ScaleSpan*(sizeof(ScaleAreas)/sizeof(ScaleAreas[0]))*ScaleSteps;
 InputTape path;
 unsigned steps=0, reward=0;
 FILE* pageLog;
@@ -330,6 +330,7 @@ static void storyInput(unsigned frame, const Game& game, u32& down, u32& held) {
         if (t==580) down=KEY_A;
         if ((t>=620 && t<662) || (t>=820 && t<919 && game.player.pos.z<37.65f)) held=KEY_DLEFT;
         if (t==722 || t==765) { down=KEY_A; held=KEY_DDOWN; }
+        if ((t==724 || t==767) && game.player.clip==Lower) down=held=KEY_DDOWN;
         if (t>=965 && t<1003 && game.player.pos.x<30.30f) held=KEY_DRIGHT;
         if (t>=1020 && t<1035) held=KEY_DUP;
     } else if (game.location==House3D && game.phase==Playing && !returnStart) {
@@ -629,13 +630,11 @@ void keys(unsigned frame, Mode mode, Game& game, u32& down, u32& held) {
     if (mode==Rooms) {
         if (scaleCheck) {
             unsigned k=frame%ScaleSpan,j=frame/ScaleSpan;
-            constexpr unsigned steps=Store::MaxScale-Store::MinScale+1;
             if (!k) {
                 game.newGame();
                 game.flow.show(Screen::Play);
-                game.flow.store.worldScale=Store::MinScale+j%steps;
-                game.location=haloTest ? (j%2 ? AreaSewerHub : AreaCmy) : ScaleAreas[j/steps];
-                if (haloTest) game.flow.store.worldScale=Store::MinScale+2*(j/2);
+                game.flow.store.worldScale=haloTest ? Store::MinScale+2*(j/2) : Store::OriginalScale+j%ScaleSteps;
+                game.location=haloTest ? (j%2 ? AreaSewerHub : AreaCmy) : ScaleAreas[j/ScaleSteps];
                 game.entry=0;
                 game.fez=game.dotDone=game.metElder=game.mailRead=true;
                 game.reset();
@@ -728,6 +727,7 @@ void keys(unsigned frame, Mode mode, Game& game, u32& down, u32& held) {
     if (frame==490) { down=KEY_R; held=KEY_Y; }
     if (frame==523) down=KEY_B;
     if (frame==533) { down=KEY_A; held=KEY_CPAD_DOWN; }
+    if (frame==535 && game.player.clip==Lower) down=held=KEY_CPAD_DOWN;
     if (mode==Capture) return;
     if (frame>=593 && frame<621) held=KEY_DRIGHT;
     if (frame>=648 && frame<796) held=KEY_DUP;
@@ -752,7 +752,10 @@ void keys(unsigned frame, Mode mode, Game& game, u32& down, u32& held) {
         static constexpr unsigned drops[]={1570,1608,1690,1750,1828,1885,1924};
         for (auto h:holds) if (t>=h.start && t<h.end) held=h.key;
         for (auto jump:jumps) if (t==jump) down=KEY_A;
-        for (auto drop:drops) if (t==drop) { down=KEY_A; held=KEY_DDOWN; }
+        for (auto drop:drops) {
+            if (t==drop) { down=KEY_A; held=KEY_DDOWN; }
+            if (t==drop+2 && game.player.clip==Lower) down=held=KEY_DDOWN;
+        }
         if (t==1565) down=KEY_B;
         return;
     }
@@ -1195,7 +1198,8 @@ void trackBuffer(const Game& game) {
     front=gfxGetFramebuffer(GFX_TOP,GFX_LEFT,nullptr,nullptr);
     rightEye=gfxIs3D() ? gfxGetFramebuffer(GFX_TOP,GFX_RIGHT,nullptr,nullptr) : nullptr;
     const auto& p=game.player;
-    shown={game.camera,game.hero(),unsigned(p.clip),p.frameIndex,p.left,game.page,game.drawAngle(),game.pixelsPerUnit()};
+    auto anim=p.animation(game.room());
+    shown={game.camera,game.hero(),unsigned(anim.clip),anim.frame,p.left,game.page,game.drawAngle(),game.pixelsPerUnit()};
 }
 
 bool done(unsigned frame, Mode mode) {

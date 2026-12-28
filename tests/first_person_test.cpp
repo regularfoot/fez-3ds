@@ -24,7 +24,10 @@ void optics() {
     }
     near(Disparity::make(0,1,1,1).nearPixels,0);
     near(Disparity::make(1,0,1,1).farPixels,0);
-    constexpr float f=120.f/0.767326988f;
+    const float f=120.f/tanf(float(36*M_PI/180));
+    near(focalPixels(),f);
+    const float zoom=f/(120.f/tanf(float(37.5*M_PI/180)));
+    assert(zoom>1.055f && zoom<1.057f);
     // The same direction in the sky must sample the same texel when
     // viewed from the centre or off axis. Check both axes together.
     for (float yaw:{-.6f,.6f}) for (float pitch:{-.4f,.4f}) {
@@ -45,7 +48,7 @@ void enter(unsigned level) {
     g.progress.hints|=1u<<MapHelp;
 }
 
-void look(unsigned side,bool behind,float height) {
+void look(unsigned side,bool behind,float height,float doorOffset=0) {
     const auto& p=g.player;
     Vec3 before=p.pos;
     const auto& r=g.room();
@@ -64,8 +67,8 @@ void look(unsigned side,bool behind,float height) {
         if (i>=30 && i<175) {
             assert(g.sight.active && g.sight.blend==1);
             Vec3 head=g.sightPoint();
-            near(head.x,p.pos.x);
-            near(head.z,p.pos.z);
+            near(r.across(head),r.across(p.pos));
+            near(r.depth(head),r.depth(p.pos)+doorOffset);
             near(head.y,height);
         }
     }
@@ -149,6 +152,11 @@ void touchView() {
 }
 
 void rooms() {
+    enter(AreaQuantum);
+    for (unsigned i=0;i<30;++i) g.tick({});
+    near(g.player.pos.y,17.f);
+    look(3,false,17.89625f,1.f);
+
     enter(Parlor);
     walk(38);
     look(1,false,1.82125f);
@@ -166,7 +174,7 @@ void rooms() {
     g.tick(turn);
     for (unsigned i=0;i<60;++i) g.tick({});
     look(2,true,7.80625f);
-    std::puts("OK: fireplace contact, lighthouse depth and boiler rear layer through pan, exit and reload");
+    std::puts("OK: QUANTUM door, fireplace contact, lighthouse depth and boiler rear layer through pan, exit and reload");
 }
 
 void walls(const char* root) {

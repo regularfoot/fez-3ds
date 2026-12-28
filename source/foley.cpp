@@ -3,13 +3,30 @@
 
 namespace fez::audio {
 
-void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,float dt) {
+static unsigned roomPlan(const Game& g,unsigned room) {
+    return room*2+1+unsigned(!g.known(room));
+}
+
+unsigned transitionPlan(const Game& g) {
+    unsigned to=LocationCount;
+    if (g.phase==Leaving && g.crypt.from<0 && g.portal<g.room().info.portals)
+        to=g.room().doors[g.portal].target;
+    else if (g.pipe.phase==PipeRide::Intake || g.pipe.phase==PipeRide::FadeOut)
+        to=g.pipe.target;
+    else if (g.warp.travelling && g.warp.phase<=LesserWarp::Whiteout)
+        to=g.warp.major ? g.warp.destination : g.room().warpTarget;
+    return to<LocationCount && to!=g.location ? roomPlan(g,to) : 0;
+}
+
+void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,float dt,bool intermediate) {
     using S=Sound;
     const auto& p=g.player;
     bool outside=g.room().outside();
-    if (location!=unsigned(g.location)) {
+    bool sameRoom=location==unsigned(g.location);
+    if (!sameRoom) {
+        waterFade=0;
         location=g.location;
-        plan=location*2+1+unsigned(!g.known(g.location));
+        plan=roomPlan(g,location);
     }
     float duck=g.overlay!=Overlay::None ? .43f : g.cinematic() ? .64f : 1;
     auto stem=[&](S s,float level) { msg.stems[unsigned(s)-Effects]=level; };
@@ -46,10 +63,11 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
         if (next!=Screen::Play || ui.paused) continue;
         unsigned i=0;
         while (i<msg.count && msg.events[i].sound!=cue.id) ++i;
-        if (i==msg.count) msg.cue(cue.id,cue.gain,cue.pan);
+        if (i==msg.count) msg.cue(cue.id,cue.gain,cue.pan,0,0,cue.pitch);
         else if (msg.events[i].level<cue.gain) {
             msg.events[i].level=cue.gain;
             msg.events[i].pan=cue.pan;
+            msg.events[i].pitch=cue.pitch;
         }
     }
     if (next!=Screen::Play && !ui.paused) {
@@ -82,6 +100,30 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
     if (!ui.paused) {
         const auto& r=g.room();
         const auto& a=g.machines;
+        // The level motor stops with the liquid, even while the handle
+        // is still held. Only WATER_WHEEL uses it outside the sewers.
+        if (a.waterSpeed>0 && (r.info.liquid==Sewer || g.location==AreaWaterWheel))
+            stem(S::SewageLevel,duck);
+        float line=r.water-.5f;
+        if (r.info.liquid==Sewer) stem(S::SewageBubbling,duck*attenuation(0,line-g.camera.y));
+        if (r.info.liquid!=Dry && r.planeCount) {
+            waterFade=bounded(waterFade+(g.phase==Leaving || p.clip==EnterDoor ? -.5f : .5f)*dt);
+            // Share the nearest audible stream instead of mixing many
+            // copies of the same loop. A submerged outlet makes no noise.
+            float strongest=0;
+            if (!intermediate) for (unsigned i=0;i<r.info.sprites;++i) {
+                const auto& s=r.sprites[i];
+                if (s.type!=Decoration) continue;
+                unsigned actor=r.planes[s.id>>24].actor();
+                if (actor!=46 && actor!=47) continue;
+                float top=s.pos.y+r.offsets[(s.id>>16)&255]+s.dz*.5f;
+                float height=top-line;
+                if (height<=0 || height>s.dz) continue;
+                float x=r.across(s.pos)-r.across(g.camera);
+                strongest=fmaxf(strongest,bounded(height*.5f)*attenuation(x,line-g.camera.y));
+            }
+            stem(S::SewageFall,duck*strongest*waterFade);
+        }
         if (g.atWaterfall()) {
             float blend=bounded(g.waterfall/6);
             float dx=r.across(p.pos)-r.across({16,14,10});
@@ -116,7 +158,7 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
             if (a.hand.index>=0 && fabsf(r.across(a.poses[a.hand.index].velocity))>.05f)
                 stem(S::PushPickup,.8f*duck);
         }
-        for (unsigned i=0;i<r.bodyCount;++i) {
+        if (!intermediate) for (unsigned i=0;i<r.bodyCount;++i) {
             const auto& b=r.bodies[i];
             const auto& m=a.poses[i];
             if (m.hidden) continue;
@@ -203,7 +245,7 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
     if (p.sinking && clip!=Flail)
         msg.cue(g.room().info.liquid==Lava ? S::Burn : S::Drown);
     if (p.swimming() && clip!=Tread && clip!=Swim) msg.cue(S::Splash);
-    if (p.clip==Swim && p.stroke==.5f) msg.cue(S::SwimStroke);
+    if (p.clip==Swim && p.stroke>0 && (!sameRoom || p.stroke>stroke)) msg.cue(S::SwimStroke);
     // DotHost measures movement in the view plane. During the spiral the
     // sample is relative to the camera. The dialogue pans use the target
     // in the level, then let the loop fade out over two seconds.
@@ -277,7 +319,8 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
         tail=true;
         msg.cue(S::Chest,.8f);
     }
-    if (g.effect==Reward::OpeningDoor && p.frameIndex==7 && cel!=7)
+    if (g.effect==Reward::OpeningDoor && p.clip==UnlockDoor && p.frameIndex>=7 &&
+        (clip!=UnlockDoor || cel<7))
         msg.cue(g.room().doors[g.portal].key() ? S::Unlock : S::OpenDoor);
     if (gateLights!=g.gateLights) msg.cue(S::Light);
     if (gateFades!=g.gateFades) msg.cue(S::Open);
@@ -371,12 +414,34 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
         if (ink!=letterInk) msg.cue(S::Letter,.85f);
         letterInk=ink;
     } else letterInk=0;
-    if (!g.cinematic() && g.phase==Playing && !g.turning() && !inspect && active &&
+    if (!g.cinematic() && g.phase==Playing && !g.turning() && !inspect && active && sameRoom &&
         phase==Playing && !direction && falls==g.falls) {
-        if (p.clip==Jump && p.vertical>0 && (ground || clip!=Jump)) msg.cue(S::Jump,1.32f);
-        if (p.clip==Jump && clip!=Jump && p.vertical<0) msg.cue(S::Drop,.7f);
+        // Fall.Update uses the velocity per physics step and cubic ease-in.
+        if (!p.grounded && p.vertical<0 && (p.clip==Jump || p.clip==AirPanic ||
+            p.clip==CarryJump || p.clip==CarryHeavyJump)) {
+            float v=bounded(-p.vertical*Tick/.4f);
+            msg.fall=uint16_t(1024*v*v*v);
+        }
+        auto surfaceHit=[&](unsigned surface) {
+            S material=surface==0 ? S::Grass1 : surface==1 ? S::Metal1 :
+                       surface==3 ? S::Wood1 : S::Stone1;
+            msg.cue(S(unsigned(material)+contacts%(material==S::Metal1 ? 6 : 3)),2.45f);
+            ++contacts;
+        };
+        if (p.vertical>0 && ((p.clip==Jump && (ground || clip!=Jump)) ||
+            (ground && (p.clip==CarryJump || p.clip==CarryHeavyJump)))) msg.cue(S::Jump,1.32f);
+        // Walking off a platform is not a ledge release. The strip index
+        // is already cleared by detach, so use the last attached material.
+        if (p.clip==Jump && clip!=Jump && p.vertical<0) {
+            if (climbing>=0) msg.cue(onVine ? S::DropVine : S::DropLadder);
+            else if (hanging>=0) msg.cue(S::Drop,.7f);
+        }
+        bool pulled=clip==Hoist || clip==PullFront || clip==PullCorner || clip==OverLadder;
         if (p.clip==Die && clip!=Die) msg.cue(S::HardLand,.84f);
-        else if (!ground && p.grounded && p.climbing<0) msg.cue(S::Land,1.66f);
+        else if (!ground && p.grounded && p.climbing<0 && !pulled && climbing<0) {
+            msg.cue(S::Land,1.66f);
+            surfaceHit(p.surface);
+        }
         if (clip!=p.clip || cel!=p.frameIndex) {
             unsigned i=p.frameIndex;
             switch (p.clip) {
@@ -415,31 +480,62 @@ void Listener::update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,fl
                 default: break;
             }
         }
-        if (p.pulling() && clip!=p.clip) msg.cue(S::Hoist);
-        if (p.hanging>=0 && hanging<0) msg.cue(S::Grab);
-        if ((p.clip==ShimmyBack || p.clip==ShimmyFront) && p.frameIndex==2 && (clip!=p.clip || cel!=2))
-            msg.cue(S::Shimmy);
+        // A rendered frame can cover several physics ticks. Fire once
+        // when crossing the contact cel, including wrap and ladder descent.
+        auto contact=[&](unsigned frame,bool reverse=false) {
+            unsigned now=p.frameIndex;
+            if (clip!=p.clip) return now==frame;
+            if (reverse) return cel>=now ? now<=frame && frame<cel : now<=frame || frame<cel;
+            return cel<=now ? cel<frame && frame<=now : frame>cel || frame<=now;
+        };
+        auto reached=[&](float time) {
+            return p.timer>=time && (clip!=p.clip || poseTime<time);
+        };
+        if (p.pulling()) {
+            if (clip!=p.clip) msg.cue(p.clip==OverLadder ? S::ClimbOverLadder :
+                                      p.clip==PullCorner ? S::ClimbCorner : S::Hoist);
+            if (p.clip==PullCorner && contact(5)) surfaceHit(gripSurface);
+            if (p.clip==OverLadder ? contact(5) : reached(p.clip==PullCorner ? .58f : .5f))
+                msg.cue(S::LedgeLand);
+        }
+        if (p.clip==Lower || p.clip==LowerCorner) {
+            if (clip!=p.clip) msg.cue(S::LowerLedge);
+            // LowerCorner advances 1.25 seconds of animation per second.
+            if (reached(p.clip==Lower ? .3f : .58f*1.25f)) msg.cue(S::Grab);
+        } else if (p.clip==FrontToCorner || p.clip==BackToCorner || p.clip==CornerToBack) {
+            if (clip!=p.clip) msg.cue(S::LedgeCorner);
+        } else if ((p.clip==HangFront || p.clip==HangBack || p.clip==Corner) &&
+                   p.hanging>=0 && reached(.1f) && (clip==p.clip || hanging<0)) {
+            msg.cue(S::Grab);
+        }
+        if ((p.clip==ShimmyBack || p.clip==ShimmyFront) && contact(2)) msg.cue(S::Shimmy);
         if (p.climbing>=0) {
             bool vine=g.room().climbs[p.climbing].vine();
-            if (climbing<0) { msg.cue(vine ? S::GrabVine : S::GrabLadder); climb=0; }
-            climb+=fabsf(p.pos.y-lastY)+fabsf(p.pos.x-lastX)+fabsf(p.pos.z-lastZ);
-            if (climb>=.85f) { msg.cue(vine ? S::Vine : S::Ladder,1.05f); climb=0; }
+            bool across=p.clip==AcrossFront || p.clip==AcrossBack;
+            bool reverse=!vine && p.pos.y<lastY;
+            if (climbing<0) msg.cue(vine ? S::GrabVine : S::GrabLadder);
+            else if (across ? contact(0) : (contact(1,reverse) || contact(4,reverse)))
+                msg.cue(vine ? S::Vine : S::Ladder,1.05f);
         }
-        if (p.clip==Walk || p.clip==Run) {
-            path+=fabsf(p.speed)*dt;
-            if (path>.9f) {
-                path-=.9f;
-                msg.cue(footsteps&1 ? S::WalkRight : S::WalkLeft,1.36f);
-                S material=p.surface==3 ? S::Wood1 : p.surface ? S::Stone1 : S::Grass1;
-                msg.cue(S(unsigned(material)+footsteps%3),2.45f);
-                ++footsteps;
-            }
-        } else path=.51f;
+        if (p.grounded && ((p.clip==Walk && (contact(1) || contact(4))) ||
+                           (p.clip==Run && (contact(0) || contact(3))) ||
+                           (p.clip==CarryWalk && (contact(3) || contact(7))) ||
+                           (p.clip==CarryHeavyWalk && (contact(0) || contact(4))))) {
+            // Surface hits on landing must not advance the walking foot.
+            msg.cue(leftStep ? S::WalkLeft : S::WalkRight,1.36f);
+            leftStep=!leftStep;
+            surfaceHit(p.surface);
+        }
         if (p.clip==AirPanic && clip!=AirPanic) msg.cue(S::Air,.47f);
     }
+    if (!p.grounded || (p.clip!=Walk && p.clip!=Run && p.clip!=CarryWalk && p.clip!=CarryHeavyWalk))
+        leftStep=false;
     page=g.page; climbing=p.climbing; direction=g.turnDir; act=unsigned(g.act);
     clip=unsigned(p.clip); cel=p.frameIndex; phase=unsigned(g.phase); falls=g.falls;
-    lastX=p.pos.x; lastY=p.pos.y; lastZ=p.pos.z; hanging=p.hanging;
+    poseTime=p.timer; stroke=p.stroke;
+    if (unsigned(p.hanging)<g.room().info.platforms) gripSurface=g.room().platforms[p.hanging].surface&127;
+    onVine=unsigned(p.climbing)<g.room().info.climbs && g.room().climbs[p.climbing].vine();
+    lastY=p.pos.y; hanging=p.hanging;
     ground=p.grounded; fez=g.fez; left=p.left; active=true; orbit=inspect;
 }
 } // namespace fez::audio

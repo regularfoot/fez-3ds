@@ -11,7 +11,7 @@ const char* path;
 u32 context=0,frameNumber=0;
 constexpr const char* names[]={
     "idle","input","update","audio","checkpoint","bottom","wait-gpu","prepare","left","right","submit",
-    "trace","film","geometry","lighting","resolve-left","resolve-right","combine","swap"
+    "trace","film","geometry","lighting","resolve-left","resolve-right","combine","swap","wait-lcd"
 };
 static_assert(sizeof(names)/sizeof(*names)==StageCount && StageCount<=32);
 static_assert(LocationCount<=256 && unsigned(Screen::Flight)<32 && unsigned(Act::DotPan)<32);

@@ -24,7 +24,40 @@ struct DistantViews {
         return BufInfo_Add(&buffers,vertices,sizeof(Vertex),3,0x210)>=0;
     }
 
+    // Keep just one room mesh and one FV01 page resident. On each end
+    // of the flight dissolve the last completed stereo pair over the live
+    // scene, continuing the zoom even during a slow room load.
+    bool flying=false;
+    float previous=0,captured=0;
+    void transition(const Faraway& f) {
+        if (!f.active()) {
+            previous=captured=0;
+            flying=false;
+            return;
+        }
+        if (flying!=f.landscape()) {
+            flying=f.landscape();
+            captured=previous;
+            if (captured>0) sceneImage.save(false);
+        }
+        previous=f.zoom()*(f.time>=Faraway::Reveal ? 4 : 1);
+    }
+    void dissolve(const View& v,unsigned eye,const Faraway& f) const {
+        if (!captured) return;
+        float age=f.time-(flying ? 0 : Faraway::Reveal);
+        if (age<0 || age>=Faraway::Blend) return;
+        UnlitPass pass;
+        v.apply();
+        v.stereo(false);
+        normalBlend();
+        C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+        // A skipped last tick of the pullback may leave a slightly
+        // tighter shot. Never sample outside the captured LCD area.
+        sceneImage.blend(v,eye,false,1-smooth(age/Faraway::Blend),fmaxf(1,previous/captured));
+    }
+
     bool prepare(const Game& g,C3D_Tex& noise) {
+        transition(g.faraway);
         unsigned location=g.displayRoom().info.location;
         if (g.ending.stage==Finale::LastVillage) {
             if (resident!=LocationCount) {
@@ -48,13 +81,13 @@ struct DistantViews {
         return true;
     }
 
-    static void water(const View& v,unsigned side,Vec3 center,Vec3 fog,Vec3 sun,float fade) {
+    static void water(const View& v,unsigned side,Vec3 center,Vec3 fog,Vec3 sun,float fade,float haze) {
         // A dry area may still look out over a wet destination. This
         // reflection belongs to the sky, never to the local player volume.
         auto band=[&](float h,unsigned color) {
             Vec3 ink{sun.x*(color&255)/255,sun.y*((color>>8)&255)/255,
                      sun.z*((color>>16)&255)/255};
-            solid(rgb(mix({0,0,0},mix(ink,fog,.875f),fade)));
+            solid(rgb(mix({0,0,0},mix(ink,fog,haze),fade)));
             C3D_ImmDrawBegin(GPU_TRIANGLE_STRIP);
             for (int i=0;i<4;++i) {
                 Vec3 p=Room::unproject(side,(i&1 ? 1.f : -1.f)*v.halfWidth,(i&2) ? -h : 0,0);
@@ -75,17 +108,25 @@ struct DistantViews {
         }
         UnlitPass pass;
         auto* e=C3D_GetTexEnv(0);
-        C3D_TexEnvSrc(e,C3D_RGB,GPU_TEXTURE0,GPU_CONSTANT,GPU_PRIMARY_COLOR);
-        C3D_TexEnvColor(e,rgb(sky.fog));
+        float approach=flying ? smooth(g.faraway.time/Faraway::Reveal) : 0;
+        float haze=.875f-.75f*approach;
+        if (flying) {
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_TEXTURE0,GPU_CONSTANT,GPU_CONSTANT);
+            C3D_TexEnvOpRgb(e,GPU_TEVOP_RGB_SRC_COLOR,GPU_TEVOP_RGB_SRC_COLOR,GPU_TEVOP_RGB_SRC_ALPHA);
+            C3D_TexEnvColor(e,(rgb(sky.fog)&0xffffff)|(unsigned(255*(1-haze)+.5f)<<24));
+        } else {
+            C3D_TexEnvSrc(e,C3D_RGB,GPU_TEXTURE0,GPU_CONSTANT,GPU_PRIMARY_COLOR);
+            C3D_TexEnvColor(e,rgb(sky.fog));
+        }
         C3D_TexEnvFunc(e,C3D_RGB,GPU_INTERPOLATE);
         e=C3D_GetTexEnv(1);
-        C3D_TexEnvColor(e,fade);
+        C3D_TexEnvColor(e,flying ? rgb(mix({1,1,1},sky.fog,.4f*sky.night*approach)) : fade);
         C3D_TexEnvSrc(e,C3D_RGB,GPU_PREVIOUS,GPU_CONSTANT);
         C3D_TexEnvFunc(e,C3D_RGB,GPU_MODULATE);
         C3D_AlphaTest(true,GPU_GREATER,0);
         C3D_TexBind(0,&atlas);
         C3D_SetBufInfo(&buffers);
-        v.stereo(true);
+        v.parallax(1-approach);
         // Only the two sky planes facing the camera can contribute. A
         // shared world position gives correct parallax in both stereo eyes.
         unsigned begin=0;
@@ -100,9 +141,9 @@ struct DistantViews {
             begin=plane.end;
             Vec3 n=Room::unproject(plane.side,0,0,1);
             float facing=n.x*v.nx+n.z*v.nz;
-            if (facing<=.0001f) continue;
+            if (facing<=.0001f || (flying && plane.side!=g.room().doors[g.portal].side)) continue;
             Vec3 p=plane.center(ui.center,zoom,tide,distance);
-            if (plane.ocean()) { sea=&plane; center=p; }
+            if (plane.ocean() || (flying && plane.waterLocked())) { sea=&plane; center=p; }
             if (!v.perspective && (fabsf(v.right(p))>v.halfWidth+plane.halfWidth*facing+1 ||
                                   fabsf(v.center.y-p.y)>v.halfHeight+plane.halfHeight+1)) continue;
             C3D_Mtx placed=v.matrix;
@@ -111,6 +152,7 @@ struct DistantViews {
             C3D_DrawArrays(GPU_TRIANGLES,first,plane.end-first);
         }
         v.apply();
+        if (flying) C3D_TexEnvInit(C3D_GetTexEnv(0));
         if (sea) {
             auto n=Room::unproject(sea->side,0,0,1);
             center.x=ui.center.x-distance*n.x;
@@ -118,7 +160,7 @@ struct DistantViews {
             center.y+=(sea->water+tide)/4;
             C3D_TexEnvInit(C3D_GetTexEnv(1));
             Vec3 sun=mix({1,1,1},sky.fog,.4f*sky.night);
-            water(v,sea->side,center,sky.fog,sun,1-g.fade);
+            water(v,sea->side,center,sky.fog,sun,1-g.fade,haze);
         }
         if (stencil) {
             C3D_StencilTest(false,GPU_ALWAYS,0,255,255);

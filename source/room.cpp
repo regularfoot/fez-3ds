@@ -103,7 +103,8 @@ static bool wallColumn(Supports plane,const Platform& tile,float lo) {
     return rows==15;
 }
 
-static bool wallInterior(Supports plane,const Platform& tile,bool masonry) {
+#include "solid_caps.inc"
+static bool wallInterior(Supports plane,const Platform& tile,bool masonry,unsigned scene) {
     // A flush stack hides the lower top. Kind 3 is a top already
     // marked in this pass, so traversal order cannot change the result.
     // In sewers the alternating brick courses can include one blocking
@@ -116,7 +117,10 @@ static bool wallInterior(Supports plane,const Platform& tile,bool masonry) {
     };
     for (const auto& upper:column) {
         if (!flush(upper,tile.y)) continue;
-        if ((upper.kind==1 || upper.kind==3) && upper.surface==tile.surface) return true;
+        // A change of footstep sound (e.g. metal over brick) need not
+        // expose a ledge. F3DD also has unit bounds on recessed models.
+        if ((upper.kind==1 || upper.kind==3) &&
+            (upper.surface==tile.surface || closedCap(scene,tile.surface,upper.surface))) return true;
         if (!masonry || upper.kind!=2) continue;
         for (const auto& cap:column)
             if ((cap.kind==1 || cap.kind==3) && cap.surface==tile.surface && flush(cap,upper.y)) return true;
@@ -471,7 +475,7 @@ bool Room::read(FILE* f) {
                     if (p.kind!=1 || p.motion || p.shape() || p.thin() || p.harmful()) continue;
                     if (!mine) {
                         if (p.height==16 && p.thickness==32 && p.hi-p.lo==1 &&
-                            wallInterior(supports(side),p,info.liquid==Sewer)) p.kind=3;
+                            wallInterior(supports(side),p,info.liquid==Sewer,info.location)) p.kind=3;
                         continue;
                     }
                     for (unsigned j=first;j<last;++j) {
@@ -502,6 +506,23 @@ bool Room::read(FILE* f) {
             }
             for (unsigned i=view.first;i<end;++i)
                 if (!platforms[i].shape() && platforms[i].kind==3) platforms[i].kind=2;
+        }
+    }
+    // A flush None face still covers the row below. F3DD can omit it
+    // when a nearer occluder wins the same ray. Resolve the original
+    // exterior joints once, leaving the rear layers and moving props alone.
+    for (unsigned i=firstJoint[info.location];i<firstJoint[info.location+1];++i) {
+        const auto& joint=wallJoints[i];
+        Vec3 at={joint.x+.5f,float(joint.y),joint.z+.5f};
+        for (unsigned view=0;view<4;++view) {
+            if (!(joint.views&(1u<<view))) continue;
+            float x=across(view,at),d=depth(view,at);
+            for (const auto& p:supports(view).contacts(x,x)) {
+                if (p.kind!=1 || p.motion || p.shape() || p.thin() || p.harmful() ||
+                    p.height!=16 || p.thickness!=32 || p.y!=at.y || p.depth!=d ||
+                    p.lo!=x-.5f || p.hi!=x+.5f) continue;
+                platforms[&p-platforms.data].kind=2;
+            }
         }
     }
     bool mobile=false;
@@ -605,7 +626,8 @@ const Platform* Supports::nearest(float x,float y) const {
     return deep ? deep : surface;
 }
 
-const Platform* Supports::floorAt(float x,float y,float depth,float previousY) const {
+const Platform* Supports::floorAt(float x,float y,float depth,float previousY,
+                                  const float* previousOffsets) const {
     // CollisionManager.CollidePoint tests ActualInstanceAt first for a
     // background entity. Only a missed landing uses the opposite ray.
     // In particular a non-solid face behind a roof cannot hide that roof
@@ -613,7 +635,7 @@ const Platform* Supports::floorAt(float x,float y,float depth,float previousY) c
     if (rear) {
         for (const auto& p:window(x,x,y,y)) {
             if (x>=p.hi || !p.solid() || fabsf(p.depth-depth)>p.halfDepth() ||
-                y<p.bottom() || y>=p.y || p.y>previousY+(p.motion ? .035f : .00001f)) continue;
+                y<p.bottom() || y>=p.y || p.previousTop(previousOffsets)>previousY+.00001f) continue;
             return &p;
         }
     }
@@ -778,7 +800,8 @@ float Motion::duration() const {
     return end==0 ? 2*span : span;
 }
 
-float Motion::sample(float elapsed, unsigned seed) const {
+float Motion::sample(float elapsed, unsigned seed, bool* sticky) const {
+    if (sticky) *sticky=false;
     float t=elapsed-offset;
     if (t<=0) return 0;
     float span=duration();
@@ -791,6 +814,9 @@ float Motion::sample(float elapsed, unsigned seed) const {
         const auto& s=steps[j];
         if (t<s.duration()) {
             float u=bounded((t-s.before)/s.seconds);
+            // The desktop treats the ends of a shaking path as sticky:
+            // jitter there does not count as a vertical sweep.
+            if (sticky) *sticky=s.jitter && (u<.1f || u>.9f);
             if (s.acceleration && s.deceleration)
                 u+=(sineEase(u)-u)*(u<.5f ? s.acceleration : s.deceleration);
             else u+=u*(1-u)*(s.deceleration-s.acceleration);
@@ -810,19 +836,33 @@ float Motion::sample(float elapsed, unsigned seed) const {
 
 void Room::indexMovable(unsigned view) {
     unsigned i=movingRange[view];
+    unsigned end=movingRange[view+1];
     const auto& v=views[view];
-    for (unsigned j=v.first;i<movingRange[view+1] && j<v.first+v.count;++j)
-        if (platforms[j].motion || platforms[j].shape()) movable[i++]=j;
+    for (unsigned j=v.first;i<end && j<v.first+v.count;++j) {
+        const auto& p=platforms[j];
+        // VISITOR has thousands of drum contacts and just two watchers.
+        // Keep scripted lifts (including mixed shapes) in projection order.
+        if (p.motion) movable[i++]=j;
+        else if (p.shape()) {
+            if (bodies[shapes[p.shape()-1].body].actor==RotatingGroup) movable[--end]=j;
+            else movable[i++]=j;
+        }
+    }
+    rotatingStart[view]=end;
 }
 
-void Room::movePlatforms(float elapsed) {
+void Room::movePlatforms(float elapsed,bool advance) {
     if (!info.motions) return;
     for (unsigned i=0;i<info.motions;++i) {
         const auto& m=motions[i];
         float t=m.triggered() ? (started[i]==-2 ? m.duration()+m.offset :
                                  started[i]<0 ? 0 : elapsed-started[i]+seek[i]) : elapsed;
         if (reversing[i]) t=fmaxf(0,m.duration()+2*m.offset-t);
-        offsets[i+1]=m.sample(t,unsigned(elapsed/Tick))+returnLift[i];
+        bool sticky;
+        float offset=m.sample(t,unsigned(elapsed/Tick),&sticky)+returnLift[i];
+        // Loading or seeking a room is not a physics step.
+        previousOffsets[i+1]=advance && !sticky ? offsets[i+1] : offset;
+        offsets[i+1]=offset;
     }
     if (initialClimbs.data) {
         for (unsigned i=0;i<info.climbs;++i) {
@@ -832,10 +872,11 @@ void Room::movePlatforms(float elapsed) {
             c.top=initialClimbs[i].top+offsets[c.motion()];
         }
     }
-    for (unsigned i=0;i<movingRange[4];++i) {
-        auto& p=platforms[movable[i]];
-        if (p.motion) p.y=p.base+offsets[p.motion];
-    }
+    for (unsigned view=0;view<4;++view)
+        for (unsigned i=movingRange[view];i<rotatingStart[view];++i) {
+            auto& p=platforms[movable[i]];
+            if (p.motion) p.y=p.base+offsets[p.motion];
+        }
 }
 
 void Player::reset(const Room& room) {
@@ -849,6 +890,7 @@ void Player::reset(const Room& room) {
 
 void Player::pose(Clip next) {
     if (clip==next) return;
+    climbIntro=Idle;
     clip=next;
     frameIndex=0;
     timer=0;
@@ -956,24 +998,54 @@ int Player::nearbyClimb(const Room& room, float direction, float move) const {
 bool Player::turnAllowed() const {
     // Match the action locks of the camera controller. Grabbing a corner,
     // a ladder or a vine is stable. Moving hand over hand on a ledge is not.
-    return !freeFall && !sinking && !windup && !pulling() && clip!=ShimmyBack && clip!=ShimmyFront &&
+    return !freeFall && !sinking && !windup && !pulling() && !changingGrip() &&
+           clip!=ShimmyBack && clip!=ShimmyFront &&
            clip!=EnterDoor && clip!=ExitDoor && clip!=Wakeup && clip!=UnlockDoor &&
            clip!=OpenChest && clip!=Victory;
 }
 
+static bool verticalClimb(Clip clip) {
+    return clip==Climb || clip==ClimbSide || clip==ClimbFront;
+}
+
 void Player::rotateGrip(const Room& room) {
+    Clip previous=clip;
+    float phase=timer;
     unsigned view=(room.side+4-gripSide)&3;
     if (climbing>=0) {
         if (view&1) left=view==3;
         pose((view&1) ? ClimbSide : view==2 ? ClimbFront : Climb);
+        // All vertical views share the same normalized hand/foot cycle.
+        if (clip!=previous && verticalClimb(previous)) {
+            timer=phase;
+            frameIndex=unsigned(timer*room.count(clip));
+        }
     } else if (hanging>=0) {
-        if ((view&1) || corner) {
-            left=(view&1) ? view==3 : (corner>0)!=(view==2);
+        view=(room.side+4-ledgeFace())&3;
+        if (view&1) {
+            // A straight grip turns onto the exposed side. An original
+            // corner catch may itself have started behind an obstruction.
+            if (previous==HangBack || previous==HangFront ||
+                previous==ShimmyFront || previous==ShimmyBack) background=false;
+            left=view==3;
             // Distance along the facing direction from the collision anchor
             // to the lip. Keep it through the pull after releasing hanging.
-            lipReach=(view&1) ? -room.platforms[hanging].halfDepth() : CornerClearance;
+            lipReach=corner ? CornerClearance : -room.platforms[hanging].halfDepth();
             pose(Corner);
-        } else pose(view==2 ? HangFront : HangBack);
+        } else {
+            background=view==2;
+            pose(background ? HangFront : HangBack);
+        }
+        // Turning changes the view of a single grab. Preserve its progress
+        // and never lock lateral movement again for an already settled grip.
+        if (clip!=previous && (previous==HangBack || previous==HangFront ||
+                              previous==Corner || previous==ShimmyFront || previous==ShimmyBack)) {
+            float end=room.length(clip)-.0001f;
+            float oldEnd=room.length(previous)-.0001f;
+            timer=(previous==ShimmyFront || previous==ShimmyBack || phase>=oldEnd)
+                ? end : phase/oldEnd*end;
+            frameIndex=room.atTime(clip,timer);
+        }
     }
 }
 
@@ -984,28 +1056,37 @@ void Player::launch(float factor) {
     grounded=false;
     grace=jumpQueue=windup=sinceJump=0;
     motion=0;
-    pose(Jump);
-    timer=.06f;
+    // Carry owns the takeoff frame and its clock through the impulse.
+    if (!carrying) {
+        pose(Jump);
+        timer=.06f;
+    }
 }
 
 void Player::moveHorizontal(float move,float dt) {
+    // MovementHelper scales ground thrust more strongly than friction.
+    // Fall retains ordinary air steering but scales the minimum speed cap.
+    const float traction=.25f+.75f*gravity;
+    const float damping=.6f+.4f*gravity;
     if (grounded) {
         runTime=fabsf(move)>.5f ? runTime+dt : 0;
         float thrust=carrying==2 ? 2.35f : carrying ? 4.0869565f : runTime>.2f ? 5.875f : 4.7f;
-        speed=(speed+.15f*thrust*move*dt/Tick)*.85f;
+        speed=(speed+.15f*thrust*move*dt/Tick*traction)*(1.f-.15f*damping);
         if (fabsf(speed)<.01f) speed=0;
-        airLimit=fminf(5.093625f,fmaxf(5.093625f/1.5f,fabsf(speed)));
+        float limit=5.093625f*(carrying==2 ? .7f : 1.f);
+        airLimit=fminf(limit,fmaxf(limit/1.5f*traction,fabsf(speed)));
     } else {
         speed+=.15f*4.7f*.15f*move*dt/Tick;
-        speed=.9975f*fminf(airLimit,fmaxf(-airLimit,speed));
+        speed=(1.f-.0025f*damping)*fminf(airLimit,fmaxf(-airLimit,speed));
     }
 }
 
 float Player::sweep(const Supports& plane,float along,float next) {
-    for (const auto& p:plane.window(next-Radius,next+Radius,pos.y,pos.y+Height)) {
-        if (!p.active() || p.kind || p.y<=pos.y || p.bottom()>=pos.y+Height || !plane.exposed(p,next)) continue;
-        if (along<=p.lo-Radius && next>p.lo-Radius) { next=p.lo-Radius; speed=0; }
-        if (along>=p.hi+Radius && next<p.hi+Radius) { next=p.hi+Radius; speed=0; }
+    float radius=collisionRadius(),height=collisionHeight();
+    for (const auto& p:plane.window(next-radius,next+radius,pos.y,pos.y+height)) {
+        if (!p.active() || p.kind || p.y<=pos.y || p.bottom()>=pos.y+height || !plane.exposed(p,next)) continue;
+        if (along<=p.lo-radius && next>p.lo-radius) { next=p.lo-radius; speed=0; }
+        if (along>=p.hi+radius && next<p.hi+radius) { next=p.hi+radius; speed=0; }
     }
     return next;
 }
@@ -1040,11 +1121,6 @@ static int adjoiningVine(const Room& room,const Climbable& from,int direction,fl
     return -1;
 }
 
-static float alongGrip(unsigned side,Vec3 p) {
-    float x=(side&1) ? -p.z : p.x;
-    return (side&2) ? -x : x;
-}
-
 static float traverseVine(Player& p,const Room& room,Input input,float dt,float& x) {
     unsigned view=(room.side+4-p.gripSide)&3;
     float move=input.move;
@@ -1063,7 +1139,7 @@ static float traverseVine(Player& p,const Room& room,Input input,float dt,float&
             p.climbing=adjacent;
             p.gripSide=room.climbs[adjacent].side();
             view=(room.side+4-p.gripSide)&3;
-            x=alongGrip(p.gripSide,p.pos)+(move>0 ? .1f : -.1f)*(view==2 ? -1 : 1);
+            x=Room::across(p.gripSide,p.pos)+(move>0 ? .1f : -.1f)*(view==2 ? -1 : 1);
             break;
         }
         if (view&1) return 0;
@@ -1122,7 +1198,13 @@ static void advanceGripCycle(Player& p,const Room& room,float elapsed) {
 
 bool Player::climbStep(const Room& room, Input input, float dt) {
     float direction=fabsf(input.climb)>.45f ? input.climb : 0;
-    if (climbing<0 && !input.jump && !regrab &&
+    bool attaching=climbing<0;
+    bool fromGround=grounded;
+    if (climbIntro!=Idle) {
+        climbIntroTime+=dt;
+        if (climbIntroTime>=room.length(climbIntro)) climbIntro=Idle;
+    }
+    if (attaching && !input.jump && !regrab &&
         (direction || (!grounded && fabsf(input.move)>.5f))) {
         climbing=nearbyClimb(room,direction,input.move);
         if (climbing>=0) {
@@ -1147,7 +1229,7 @@ bool Player::climbStep(const Room& room, Input input, float dt) {
     }
     // Move on the wall's original axes, even when the camera is edge-on.
     Clip previous=clip;
-    float x=alongGrip(gripSide,pos),dx=0;
+    float x=Room::across(gripSide,pos),dx=0;
     if (c.vine()) {
         if (fabsf(input.move)>.25f) dx=traverseVine(*this,room,input,dt,x);
     } else if (room.side==gripSide)
@@ -1225,6 +1307,30 @@ bool Player::climbStep(const Room& room, Input input, float dt) {
             return true;
         }
     }
+    // A side-on ladder may end beside a platform rather than underneath
+    // it. Keep the last rung until the player presses towards that platform.
+    // Prefer a continuing ladder (above) and an ordinary walk-off floor.
+    if (!wall.vine() && (approachSide&1) && amount>=0 && pos.y>=wall.top &&
+        !background && !wall.motion() && wall.body()<0) {
+        float dest=room.across(pos)+(left ? -11.f : 11.f)/16;
+        auto plane=room.supports();
+        auto below=plane.nearest(room.across(pos),wall.top-.001f);
+        auto floor=plane.nearest(dest,wall.top-.001f);
+        if ((!below || !below->solid()) && floor && floor->solid() &&
+            !floor->motion && !floor->harmful() && !floor->shape() && !floor->maskOnly() &&
+            fabsf(floor->y-wall.top)<.001f && !plane.nearest(dest,wall.top+.01f) &&
+            !plane.nearest(dest,wall.top+Height)) {
+            pos.y=wall.top;
+            if (intoLadder) {
+                hoistFrom=pos;
+                hoistTo=room.point(dest,wall.top,floor->depth);
+                climbing=-1;
+                motion=0;
+                pose(OverLadder);
+            }
+            return true;
+        }
+    }
     if ((!wall.vine() && pos.y>=wall.top && amount>0) || (pos.y<=wall.bottom && amount<0 && !joinedBelow)) {
         pos.y=amount>0 ? wall.top : wall.bottom;
         departure=pos.y;
@@ -1232,6 +1338,13 @@ bool Player::climbStep(const Room& room, Input input, float dt) {
         regrab=.18f;
         pose(Idle);
         return false;
+    }
+    if (attaching && direction>=0 && verticalClimb(clip)) {
+        climbIntroTime=0;
+        if (fromGround)
+            climbIntro=clip==ClimbSide ? ToSideClimb : clip==ClimbFront ? ToFrontClimb : ToBackClimb;
+        else if (clip!=ClimbFront) // No forward-facing jump-to-climb sheet.
+            climbIntro=clip==ClimbSide ? JumpToSide : JumpToBack;
     }
     return true;
 }
@@ -1249,7 +1362,19 @@ void Player::hold(const Room& r,const Platform& tile,float x,int edge) {
     rotateGrip(r);
 }
 
+static bool openCorner(const Supports& plane,const Platform& tile,int edge) {
+    if (!tile.solid() || tile.harmful() || tile.motion || tile.shape() || tile.maskOnly()) return false;
+    float lip=edge<0 ? tile.lo : tile.hi;
+    float outside=lip+edge*Player::CornerClearance;
+    return plane.exposed(tile,lip-edge*.01f) &&
+           !plane.nearest(outside,tile.y-.01f) && !plane.nearest(outside,tile.y-.92f);
+}
+
 bool Player::ledgeStep(const Room& room, Input input, float dt) {
+    bool down=input.climb<-.45f,up=input.climb>.45f;
+    bool pressed=down && !downHeld,raised=up && !upHeld;
+    downHeld=down;
+    upHeld=up;
     if (pulling()) {
         timer+=dt;
         float t=timer/room.length(clip);
@@ -1264,24 +1389,92 @@ bool Player::ledgeStep(const Room& room, Input input, float dt) {
         }
         return true;
     }
-    if (hanging<0) return false;
-    unsigned view=(room.side+4-gripSide)&3;
-    if (input.drop || input.climb<-.45f || (input.jump && fabsf(input.move)>.25f)) {
+    if (hanging<0) {
+        // Lower over an exposed edge only from the balancing pose. A+Down
+        // still falls through the platform, and ladders take precedence.
+        if (!pressed || clip!=Teeter || !grounded || background || input.jump || input.drop ||
+            fabsf(input.move)>.1f || !room.outside() || nearbyClimb(room,-1)>=0) return false;
+        int edge=left ? -1 : 1;
+        float x=room.across(pos);
+        auto plane=room.supports();
+        // A quarter-block trim can be narrower than the foot probe.
+        // Reach back to the supporting foot only if the hand is over air.
+        auto tile=plane.nearest(x-edge*CornerClearance,pos.y-.001f);
+        if (!tile) tile=plane.nearest(x-edge*(Radius-.001f),pos.y-.001f);
+        if (!tile || fabsf(tile->y-pos.y)>.001f ||
+            fabsf(x-(edge<0 ? tile->lo : tile->hi))>Radius || !openCorner(plane,*tile,edge))
+            return false;
+        hold(room,*tile,x,edge);
+        left=edge<0;
+        pose(LowerCorner);
+        return true;
+    }
+    unsigned view=(room.side+4-ledgeFace())&3;
+    // DropDown requires a neutral horizontal axis even during a descent.
+    bool release=(pressed || input.drop) && fabsf(input.move)<.0001f;
+    if (changingGrip() && !(clip==Lower && release)) {
+        timer+=dt*(clip==LowerCorner ? 1.25f : 1.f);
+        if (timer<room.length(clip)) {
+            frameIndex=room.atTime(clip,timer);
+            return true;
+        }
+        if (clip==CornerToBack) {
+            const auto& tile=room.platforms[hanging];
+            float x=corner<0 ? tile.lo+.12f : tile.hi-.12f;
+            hold(room,tile,x,0);
+        } else rotateGrip(room);
+        // Finish on the settled grab without replaying the catch.
+        timer=room.length(clip)-.0001f;
+        frameIndex=room.count(clip)-1;
+        return true;
+    }
+    // Only a side-on grip can launch away from the wall. A on a
+    // straight grab or during a shimmy pulls up even with a direction.
+    bool jump=input.jump && !input.drop && !down;
+    bool away=clip==Corner && (left ? input.move>.25f : input.move<-.25f);
+    if (release || (jump && away)) {
         ignoreHeight=hoistTo.y;
-        detach(input,input.jump && !input.drop);
+        detach(input,jump);
         return false;
     }
-    if (input.climb>.45f || input.jump) {
+    // A held Up completes the grab first. During a shimmy only a fresh
+    // press should interrupt the hand-over-hand cycle.
+    bool sliding=clip==ShimmyFront || clip==ShimmyBack;
+    if (jump || raised || (up && !sliding && timer>=room.length(clip)-.0001f)) {
         hoistFrom=pos;
         hanging=-1;
         pose(clip==Corner ? PullCorner : view==2 ? PullFront : Hoist);
         corner=0;
         return true;
     }
+    if (corner && clip==Corner && room.side==gripSide && input.move*corner<-.25f &&
+        timer>=room.length(Corner)-.0001f) {
+        const auto& tile=room.platforms[hanging];
+        if (tile.kind==1 && openCorner(room.supports(),tile,corner)) {
+            pose(CornerToBack);
+            return true;
+        }
+    }
     bool catching=(clip==HangBack || clip==HangFront) && timer<room.length(clip)-.0001f;
     if (!(view&1) && !catching && fabsf(input.move)>.25f) {
         float sign=background ? -1.f : 1.f;
         auto plane=room.collision(background);
+        const Platform* current=&room.platforms[hanging];
+        if (corner) {
+            // Keep the original anchor for a turn back. Only the first
+            // lateral step needs the same block in the new projection.
+            float here=sign*room.across(pos);
+            float lip=sign*room.depth(pos)-CornerClearance;
+            current=nullptr;
+            for (const auto& face:plane.window(here,here,hoistTo.y-.01f,hoistTo.y+.01f)) {
+                if (!face.active() || face.kind!=1 || face.motion!=motion ||
+                    here<face.lo || here>=face.hi || fabsf(face.y-hoistTo.y)>.001f ||
+                    fabsf(face.front()-lip)>.001f) continue;
+                current=&face;
+                break;
+            }
+            if (!current) return true;
+        }
         Clip shimmy=view==2 ? ShimmyFront : ShimmyBack;
         float phase=clip==shimmy ? timer : 0.f;
         float stroke=1.f+2.f*bounded(fabsf(3.f/fmaxf(1.f,room.count(shimmy)-1.f)-phase));
@@ -1289,13 +1482,28 @@ bool Player::ledgeStep(const Room& room, Input input, float dt) {
         const Platform* best=nullptr;
         for (const auto& ledge:plane.window(next,next,hoistTo.y-.05f,hoistTo.y+.05f)) {
             if (!ledge.active() || ledge.kind!=1 || fabsf(ledge.y-hoistTo.y)>.04f ||
-                next<ledge.lo || next>=ledge.hi || fabsf(ledge.depth-sign*room.depth(hoistTo))>.6f) continue;
-            if (!plane.supportsFeet(ledge,next,sign*room.depth(hoistTo))) continue;
+                next<ledge.lo || next>=ledge.hi || fabsf(ledge.depth-current->depth)>.6f) continue;
+            // Half-block rows can overlap in projection. Follow the lip
+            // under the hands even if a parallel row comes first in the map.
+            float gap=fabsf(ledge.front()-current->front());
+            if (best && gap>=fabsf(best->front()-current->front())) continue;
+            if (!plane.supportsFeet(ledge,next,current->depth)) continue;
+            // A same-height row can continue inside a protruding wall.
+            // Stop at that seam, but preserve grips already behind cover
+            // (including a lift moving past another row).
+            if (!background && &ledge!=current) {
+                const auto* face=plane.nearest(next,ledge.y-.001f);
+                if (face && face->front()>ledge.front()+.001f &&
+                    plane.nearest(room.across(pos),hoistTo.y-.001f)==current) continue;
+            }
             best=&ledge;
-            break;
+            if (gap<.001f) break;
         }
         if (best) {
             hanging=int(best-room.platforms.data);
+            // The new lip drives both hands and the pull-up destination.
+            motion=best->motion;
+            gripSide=ledgeFace();
             pos=room.point(sign*next,best->y-.93f,sign*best->depth);
             hoistTo=room.point(sign*next,best->y,sign*best->depth);
             corner=0;
@@ -1304,13 +1512,23 @@ bool Player::ledgeStep(const Room& room, Input input, float dt) {
             advanceGripCycle(*this,room,fabsf(input.move)*dt);
             return true;
         }
+        // Only round the end of the held face. A depth discontinuity or
+        // a wall blocking the next handhold is not a free corner.
+        int edge=input.move*sign<0 ? -1 : 1;
+        const auto& tile=*current;
+        float lip=edge<0 ? tile.lo : tile.hi;
+        if (tile.kind==1 && (next-lip)*edge>=0 && fabsf(next-lip)<.1f &&
+            openCorner(plane,tile,edge)) {
+            hold(room,tile,lip,edge);
+            pose(view==2 ? FrontToCorner : BackToCorner);
+            return true;
+        }
     }
-    bool stopped=clip==ShimmyFront || clip==ShimmyBack;
     rotateGrip(room);
     // The grab is a one-shot animation. Rest on its final frame when
     // shimmying stops, without replaying the catch on every release.
     float end=room.length(clip)-.0001f;
-    timer=stopped ? end : fminf(end,timer+dt);
+    timer=sliding ? end : fminf(end,timer+dt);
     frameIndex=room.atTime(clip,timer);
     return true;
 }
@@ -1412,6 +1630,18 @@ bool Player::swimStep(const Room& room,Input input,float dt) {
     return true;
 }
 
+// LowerToStraightLedge probes one unit down from just inside the
+// supporting trile. A stacked floor means a direct drop instead of a grab.
+static bool freeBelowLip(const Supports& plane,const Platform& tile) {
+    float x=(tile.lo+tile.hi)*.5f,y=tile.y-.002f*(tile.height/16.f)-1;
+    constexpr float samples[]={-Player::Radius,Player::Radius,0};
+    for (float dx:samples) {
+        auto below=plane.nearest(x+dx,y);
+        if (below && below->solid()) return false;
+    }
+    return true;
+}
+
 void Player::tick(const Room& room, Input input, float dt) {
     ceiling=false;
     if (grounded || hanging>=0 || climbing>=0 || pulling() || swimming() || sinking)
@@ -1425,6 +1655,8 @@ void Player::tick(const Room& room, Input input, float dt) {
     // The first sample is Pressed. Subsequent Down samples add thrust
     // to velocity, while gravity, ceilings and the normal landing test
     // still apply. The last powered position is the origin of the fall.
+    // A throwing follow-through still owns the hands after release.
+    const bool handsFree=!carrying && clip!=Throw && clip!=ThrowHeavy;
     bool powered=jetpack && input.jumpHeld && !input.jump;
     if (powered) {
         if (grounded || climbing>=0 || hanging>=0 || pulling() || windup) {
@@ -1440,7 +1672,7 @@ void Player::tick(const Room& room, Input input, float dt) {
         sinceJump=1;
         departure=pos.y;
         vertical+=.15f*1.025f*.075f/Tick;
-    } else if (!carrying && !windup && (ledgeStep(room,input,dt) || climbStep(room,input,dt))) return;
+    } else if (handsFree && !windup && (ledgeStep(room,input,dt) || climbStep(room,input,dt))) return;
     if (grounded) {
         grace=.1f;
         departure=pos.y;
@@ -1454,7 +1686,7 @@ void Player::tick(const Room& room, Input input, float dt) {
     // WalkRun selects the animation before MovementHelper updates its timer.
     const bool wasRunning=runTime>.2f;
     if (ready) {
-        constexpr float radius=Radius, height=Height;
+        const float radius=collisionRadius(),height=collisionHeight();
         // LevelManager traces from the opposite end of the same column
         // in the background. Reflect both horizontal axes, leaving HID,
         // render orientation and world coordinates unchanged.
@@ -1471,13 +1703,38 @@ void Player::tick(const Room& room, Input input, float dt) {
         }
         if (clip!=RunTurn && fabsf(input.move)>.1f) left=input.move<0;
         if (grounded && input.jump && input.drop) {
-            bool drop=false;
+            const Platform* drop=nullptr;
+            bool solid=false;
             const float offsets[]={0,-radius+.001f,radius-.001f};
             for (float dx:offsets) {
-                auto p=plane.floorAt(along+dx,pos.y-.001f,depth,pos.y);
-                if (p && p->kind==1 && fabsf(p->y-pos.y)<.001f) { drop=true; break; }
+                // Feet keep their row while walking across a broad floor.
+                // Lowering needs the exposed lip so both hands and the
+                // pull-up destination stay on the camera side of the slab.
+                auto p=handsFree && !background ? plane.nearest(along+dx,pos.y-.001f) :
+                       plane.floorAt(along+dx,pos.y-.001f,depth,pos.y);
+                if (!p || !p->solid() || fabsf(p->y-pos.y)>=.001f) continue;
+                if (p->kind==1) { drop=p; break; }
+                solid=true;
             }
-            if (drop && room.info.location==Village && pos.y<=room.info.spawn.y) drop=false;
+            // Down only reserves the jump button on a top-only face.
+            // A blocked descent there must not turn into a jump either.
+            if (!drop && solid && !windup) jumpQueue=.11f;
+            if (room.info.location==Village && pos.y<=room.info.spawn.y) drop=nullptr;
+            // With a load Carry handles the drop directly. Empty hands
+            // require a stationary input on the foreground face.
+            if (handsFree && (background || fabsf(input.move)>.0001f)) drop=nullptr;
+            if (drop && handsFree && !drop->harmful() &&
+                (clip==Idle || clip==Walk || clip==Run || glancing() || landing) &&
+                freeBelowLip(plane,*drop)) {
+                int ladder=nearbyClimb(room,-1);
+                if (ladder<0 || room.climbs[ladder].vine()) {
+                    hold(room,*drop,along,0);
+                    pose(Lower);
+                    return;
+                }
+                // A ladder on the visible surface owns the descent.
+                drop=nullptr;
+            }
             if (drop) {
                 ignoreHeight=pos.y;
                 regrab=.15f;
@@ -1489,7 +1746,7 @@ void Player::tick(const Room& room, Input input, float dt) {
             }
         }
         if (grace>0 && jumpQueue>0 && !windup) {
-            windup=.06f;
+            windup=carrying ? room.frame(carrying==1 ? CarryJump : CarryHeavyJump,0).seconds : .06f;
             jumpQueue=0;
             pose(Jump);
             descending=landing=false;
@@ -1506,11 +1763,16 @@ void Player::tick(const Room& room, Input input, float dt) {
         float next=sweep(plane,along,along+sign*speed*dt);
         if (next!=along || takeoffView!=int(room.side)+(background ? 4 : 0) || powered)
             takeoffView=-1;
-        // Jump.Act still sees the ground on the launch tick. Held
-        // thrust starts one tick later, inside the same 250 ms window.
+        // Both impulses start on the ground. Carry.JumpAftertouch runs
+        // through the flight cels, even on the way down.
         if (sinceJump!=0) vertical=fmaxf(-Terminal,vertical-Gravity*gravity*dt);
-        if (!grounded && (!wasGrounded || sinceJump>0) && sinceJump<.25f && input.jumpHeld && vertical>0)
-            vertical+=(carrying ? .885f*.25f/Tick : JumpThrust*(.6f+.4f*gravity))*dt;
+        if (!grounded && (!wasGrounded || sinceJump>0) && input.jumpHeld) {
+            if (carrying && (clip==CarryJump || clip==CarryHeavyJump) &&
+                frameIndex>0 && frameIndex<(carrying==1 ? 6u : 7u))
+                vertical+=.885f*.25f/Tick*dt;
+            else if (!carrying && sinceJump<.25f && vertical>0)
+                vertical+=JumpThrust*(.6f+.4f*gravity)*dt;
+        }
         // Inherit the last upward movement of a stopped or detached
         // support. Apply the player's vertical limit after the impulse.
         if (releaseDelta>0) {
@@ -1556,11 +1818,14 @@ void Player::tick(const Room& room, Input input, float dt) {
             }
             takeoffView=-1;
         }
+        // Match SolidCollision: test the old feet against the old top,
+        // then the new feet against the new top. Riders already moved.
+        const float* oldLifts=walking ? nullptr : room.previousOffsets;
         for (float x:samples) {
             if (vertical<=0) {
                 auto p=walking ? plane.rider(motion,x,pos.y,depth) : nullptr;
-                if (!p) p=plane.floorAt(x,y-.0001f,depth,pos.y);
-                if (p && pos.y+(p->motion ? .035f : .00001f)>=p->y && y<=p->y &&
+                if (!p) p=plane.floorAt(x,y-.0001f,depth,pos.y,oldLifts);
+                if (p && pos.y+.00001f>=p->previousTop(oldLifts) && y<=p->y &&
                     p->y!=ignoreHeight && ((background && (walking || (room.info.location==AreaMineWrap && fabsf(p->y-departure)<.001f)) &&
                     fabsf(p->depth-depth)<=p->halfDepth()) ||
                     !covered(*p,x)) && (!support || p->y>support->y ||
@@ -1590,12 +1855,14 @@ void Player::tick(const Room& room, Input input, float dt) {
         // forbid a straight grab. The near foot has to meet the exposed
         // corner while the upper corner and the approach cell are clear.
         // On a solid face the horizontal sweep has already zeroed speed.
-        if (!walking && !support && !carrying && !freeFall && !regrab && room.outside()) {
+        if (!walking && !support && handsFree && !freeFall && !regrab) {
             float toward=(left!=background) ? -1.f : 1.f;
             if (sign*toward*input.move>.1f || sign*toward*speed*dt>.025f) {
                 float foot=next+toward*(radius+.001f);
                 const auto* low=plane.nearest(foot,y+.001f);
-                if (low && low->active() && (low->kind==0 || low->kind==4) &&
+                // TopNoStraightLedge permits a corner grab even on indoor
+                // shelves. Keep the solid room shell out of this check.
+                if (low && low->active() && (low->kind==4 || (room.outside() && low->kind==0)) &&
                     low->y!=ignoreHeight && (vertical<=0 || low->y-departure>=1.25f)) {
                     float lip=toward>0 ? low->lo : low->hi;
                     float dx=next-lip,dy=y+.5f*height-low->y;
@@ -1611,7 +1878,7 @@ void Player::tick(const Room& room, Input input, float dt) {
                 }
             }
         }
-        if (!support && !carrying && !regrab && !freeFall && input.climb>.45f) {
+        if (!support && handsFree && !regrab && !freeFall && input.climb>.45f) {
             auto p=plane.nearest(next,y+.001f);
             auto top=plane.nearest(next,y+height-.001f);
             if (p && p->kind==1 && !covered(*p,next) && (!top || top->kind) && p->y>y && p->y!=ignoreHeight &&
@@ -1631,17 +1898,22 @@ void Player::tick(const Room& room, Input input, float dt) {
         } else if (ledge) {
             hold(room,*ledge,next,0);
             return;
-        } else if (!carrying && !regrab && !freeFall && room.outside() && vertical<=0) {
+        } else if (handsFree && !regrab && !freeFall && room.outside() && vertical<=0) {
             // Catch an exposed edge with the hands. A deliberate drop must
             // pass through the original floor without grabbing it again.
             int edge=sign*speed>0 ? -1 : 1;
             for (const auto& p:plane.window(next-radius-.2f,next+radius+.2f,pos.y,pos.y+1)) {
                 // The pyramid stacks hundreds of ledges in the same column.
                 // Reject distant lips before casting a second depth ray.
-                if (p.kind!=1 || p.y==ignoreHeight || covered(p,next)) continue;
+                if (p.kind!=1 || !p.active() || p.y==ignoreHeight || covered(p,next)) continue;
                 if (walking && input.climb<-.45f && p.y==pos.y && fabsf(p.depth-depth)<.6f &&
                     along>=p.lo-radius && along<=p.hi+radius && plane.supportsFeet(p,next,depth)) {
-                    hold(room,p,next,sign*speed<0 ? -1 : 1);
+                    int end=sign*speed<0 ? -1 : 1;
+                    float u=end<0 ? p.lo+.001f : p.hi-.001f;
+                    auto* face=background ? &p : plane.nearest(u,p.y-.001f);
+                    if (!face || face->kind!=1 || face->y!=p.y || face->motion!=p.motion ||
+                        (end<0 ? face->lo!=p.lo : face->hi!=p.hi) || covered(*face,u)) continue;
+                    hold(room,*face,next,end);
                     return;
                 }
                 float lip=edge<0 ? p.lo : p.hi;
@@ -1649,17 +1921,9 @@ void Player::tick(const Room& room, Input input, float dt) {
                     vertical< -5.f || p.y<=pos.y+.08f || p.y>pos.y+.91f ||
                     (next-lip)*edge<-.05f || (next-lip)*edge>.26f ||
                     !plane.supportsFeet(p,next,depth)) continue;
-                // A projected lip may have another copy behind the wall
-                // beside it. Keep the hands on the camera side of that
-                // wall when approaching it from the front.
-                if (!background) {
-                    const auto* wall=plane.nearest(lip+edge*.001f,p.y-.001f);
-                    if (wall && !wall->solid() && !wall->thin() && !wall->maskOnly() &&
-                        wall->front()>p.front() && depth>=wall->front()) {
-                        const auto* front=plane.nearest(lip-edge*.001f,p.y-.001f);
-                        if (front && front->front()>wall->front()) continue;
-                    }
-                }
+                // Several triles can share a projected corner. Reject
+                // hidden copies regardless of what is next to the lip.
+                if (!background && plane.nearest(lip-edge*.001f,p.y-.001f)!=&p) continue;
                 bool exposed=true;
                 for (const auto& q:plane.window(lip,lip,p.y,p.y))
                     if (q.solid() && q.y==p.y && (edge<0 ? q.hi==lip : q.lo==lip) &&
@@ -1685,6 +1949,9 @@ void Player::rest(const Room& room,const Input& input,float dt) {
     else if (glancing() && (input.lookX || input.lookY)) request=clip;
     if (glancing() || request!=Idle) {
         if (!glancing()) pose(request);
+        // Re-engaging the same direction during the return must restore
+        // the held pose instead of freezing a half-turned head.
+        if (request==clip && frameIndex>4) timer=room.length(clip)*.50f;
         // LookAround holds the middle cel until the stick is released,
         // then advances the return at 1.25x before another look can begin.
         if (frameIndex<4 || (frameIndex==4 && timer<room.length(clip)*.50f)) timer+=dt;
@@ -1781,7 +2048,7 @@ void Player::animate(const Room& room,const Input& input,float dt,bool wasGround
         landing=descending=false;
     }
     if (clip==RunTurn) {
-        timer=fminf(timer+dt,room.length(clip));
+        timer=fminf(timer+dt*(1.f+gravity)*.5f,room.length(clip));
         frameIndex=room.atTime(clip,fminf(timer,room.length(clip)-.001f));
         return;
     }
@@ -1791,7 +2058,7 @@ void Player::animate(const Room& room,const Input& input,float dt,bool wasGround
         pose(next);
         if (startRun) timer=room.frame(Run,0).seconds;
         float u=1-bounded(fabsf(input.move)*2);
-        timer=fmodf(timer+dt*(clip==Run ? 1.25f : 1-u*u*u),room.length(clip));
+        timer=fmodf(timer+dt*(clip==Run ? 1.25f : 1-u*u*u)*(1.f+gravity)*.5f,room.length(clip));
         frameIndex=room.atTime(clip,timer);
         return;
     }

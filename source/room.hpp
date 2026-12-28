@@ -77,9 +77,12 @@ struct PipeRide {
     float lip=0;
     bool descending=false,pressed=false,landing=false,arrived=false;
     unsigned target=LocationCount;
-    // The floor trigger begins at the rim. The ceiling trigger straddles it.
     bool above() const { return descending==(phase==Intake || phase==FadeOut); }
-    void setLip(const Tunnel& t) { lip=above() ? t.low.y : t.center().y; }
+    void setLip(const Tunnel& t) {
+        // WELLAO ends at the floor trigger. SEWER_OUTAO hangs eight
+        // trixels below the top of the trigger, above the collision plane.
+        lip=above() ? t.low.y : t.high.y-8.f/16;
+    }
     bool crop(float base,float height,float& top,float& bottom) const {
         if (phase==Off) return true;
         const float row=bounded((base+height-lip)/height);
@@ -95,6 +98,25 @@ enum ItemKind : unsigned { GoldBit=4, Chest=22, WholeCube=23, SmallKey=25,
                            TreasureMap=66, HeartPiece=84 };
 enum RewardSource : unsigned { Loose, FromCode, FromFork, FromBell, FromBlocks,
                                FromClock, FromQR, FromRitual };
+// ChangeToFarAwayLevel: the volume's landscape is a quarter-scale view
+// of the receiving room. Keep one clock across the change of coordinates.
+struct Faraway {
+    static constexpr float Enter=1.25f,Duration=6,Blend=.75f,Reveal=Duration-2*Blend;
+    float start=0,wide=0,end=0,time=-Enter;
+    bool active() const { return start>0; }
+    bool landscape() const { return active() && time>=0 && time<Reveal; }
+    float pan() const { return smooth(1+time/Enter); }
+    float progress() const { return smooth(time/Duration); }
+    // Interpolate the width of the orthographic frustum. The very same
+    // shot is expressed in destination blocks once the real room appears.
+    float zoom() const {
+        if (time<0) return start+(wide-start)*pan();
+        float t=progress();
+        float z=1/((1-t)/wide+t/(4*end));
+        return time<Reveal ? z : z*.25f;
+    }
+};
+
 struct Door {
     uint32_t id, side, target, targetDoor, lock, flags;
     float left,right,bottom,top,depth;
@@ -132,7 +154,7 @@ struct Motion {
     bool piston() const { return flags&8; }
     bool persistent() const { return flags&2; }
     float duration() const;
-    float sample(float elapsed, unsigned seed) const;
+    float sample(float elapsed, unsigned seed, bool* sticky=nullptr) const;
 };
 struct LightBeam {
     uint32_t clip;
@@ -226,6 +248,7 @@ struct Platform {
     float base;
     uint16_t thickness,flags;
     unsigned shape() const { return (flags>>3)&4095; }
+    void setDisabled(bool off) { flags=(flags&32767)|(off ? 32768 : 0); }
     bool active() const { return !(flags&32768) && kind!=3; }
     bool solid() const { return active() && kind!=2; }
     bool harmful() const { return surface&128; }
@@ -234,6 +257,9 @@ struct Platform {
     float halfDepth() const { return thickness/64.f; }
     float front() const { return depth+halfDepth(); }
     float bottom() const { return y-height/16.f; }
+    float previousTop(const float* offsets) const {
+        return motion && offsets ? base+offsets[motion] : y;
+    }
 };
 #include "contact_bands.inc"
 struct Supports {
@@ -248,7 +274,8 @@ struct Supports {
     ContactBands::Range window(float lo,float hi,float low,float high) const;
     const Platform* nearest(float x,float y) const;
     const Platform* rider(unsigned motion,float x,float y,float depth) const;
-    const Platform* floorAt(float x,float y,float depth,float previousY) const;
+    const Platform* floorAt(float x,float y,float depth,float previousY,
+                            const float* previousOffsets=nullptr) const;
     bool exposed(const Platform& tile,float x) const;
     bool supportsFeet(const Platform& tile,float x,float depth) const;
     struct WallHit { float depth; bool behind, any; };
@@ -363,6 +390,8 @@ struct Room {
     Table<Platform,98304> platforms;
     Table<uint32_t,98304> movable;
     unsigned movingRange[5]{};
+    // Each projection ends with the contacts that only change on a turn.
+    unsigned rotatingStart[4]{};
     ContactBands* bands=nullptr;
     void indexMovable(unsigned view);
     Table<Sequence,128> clips;
@@ -395,7 +424,7 @@ struct Room {
     Table<Secret,4> secrets;
     Table<Tunnel,16> tunnels;
     float duration[128]{};
-    float offsets[9]{};
+    float offsets[9]{}, previousOffsets[9]{};
     Vec3 flyover{};
     Vec3 gateOrigin{};
     Horizon sky{};
@@ -448,6 +477,7 @@ struct Room {
     unsigned zoom() const { return info.flags&8 ? previousZoom : (info.flags>>8)&15; }
     // 1x = 16 LCD pixels per block. Keep indoor and scripted framing.
     float fieldZoom(unsigned scale=Store::DefaultScale) const {
+        if (scale==Store::OriginalScale) return float(zoom());
         if (outside()) return .75f*scale;
         return interiorPixels ? interiorPixels*3.f/16 : float(zoom());
     }
@@ -464,14 +494,16 @@ struct Room {
     bool sealed(unsigned view,float x,float y,float depth) const;
     float frontAt(float x,float y) const;
     bool pivotObstructs(const Door& door) const;
-    float across(Vec3 pos) const {
-        float a=(side&1) ? -pos.z : pos.x;
-        return (side&2) ? -a : a;
+    static float across(unsigned view,Vec3 pos) {
+        float a=(view&1) ? -pos.z : pos.x;
+        return (view&2) ? -a : a;
     }
-    float depth(Vec3 pos) const {
-        float d=(side&1) ? pos.x : pos.z;
-        return (side&2) ? -d : d;
+    static float depth(unsigned view,Vec3 pos) {
+        float d=(view&1) ? pos.x : pos.z;
+        return (view&2) ? -d : d;
     }
+    float across(Vec3 pos) const { return across(side,pos); }
+    float depth(Vec3 pos) const { return depth(side,pos); }
     static Vec3 unproject(unsigned view,float along, float height, float layer) {
         if (view&2) { along=-along; layer=-layer; }
         return (view&1) ? Vec3{layer, height, -along} : Vec3{along, height, layer};
@@ -498,7 +530,7 @@ struct Room {
     Vec3 doorway(unsigned index=0) const { return doorway(doors[index]); }
     Vec3 doorway(const Door& d) const;
     Vec3 itemPos(unsigned i) const;
-    void movePlatforms(float elapsed);
+    void movePlatforms(float elapsed,bool advance=false);
 };
 
 struct Input {
@@ -578,6 +610,16 @@ struct Player {
     Clip clip = Wakeup;
     unsigned frameIndex = 0;
     int climbing=-1, hanging=-1, corner=0;
+    // The short grab plays over the first strokes. Physics and input keep
+    // using the live climb cycle, including during a jump off the wall.
+    Clip climbIntro=Idle;
+    float climbIntroTime=0;
+    struct Animation { Clip clip; unsigned frame; };
+    Animation animation(const Room& room) const {
+        if (climbing>=0 && climbIntro!=Idle)
+            return {climbIntro,room.atTime(climbIntro,climbIntroTime)};
+        return {clip,frameIndex};
+    }
     float lipReach=0;
     unsigned gripSide=0, motion=0, surface=0;
     float regrab=0, grace=0, jumpQueue=0, departure=0;
@@ -590,6 +632,8 @@ struct Player {
     bool jetpack=false;
     bool sinking=false, leavingWater=false;
     unsigned carrying=0;
+    float collisionRadius() const { return carrying ? .375f : Radius; }
+    float collisionHeight() const { return carrying==1 ? 1.9375f : carrying ? 1.75f : Height; }
     float stroke=0, splashAge=1, immersion=0, splashSpeed=0;
     Vec3 splashPos{};
     bool swimming() const { return clip==Tread || clip==Swim; }
@@ -606,10 +650,32 @@ struct Player {
     bool ledgeStep(const Room& room, Input input, float dt);
     void hold(const Room& room, const Platform& tile, float x, int edge);
     void rotateGrip(const Room& room);
-    bool pulling() const { return clip==Hoist || clip==PullFront || clip==PullCorner; }
+    // A corner is the end of the recorded row. Its outward normal is
+    // perpendicular to the view in which the player caught it.
+    unsigned ledgeFace() const { return (gripSide+4+corner)&3; }
+    bool pulling() const {
+        return clip==Hoist || clip==PullFront || clip==PullCorner || clip==OverLadder;
+    }
+    bool changingGrip() const {
+        return clip==Lower || clip==LowerCorner || clip==FrontToCorner || clip==BackToCorner || clip==CornerToBack;
+    }
+    bool downHeld=false,upHeld=false;
     float spriteAnchor(const Room& room,const Frame& frame) const {
         if (clip==Wakeup) return 6.5f;
         if (clip>=DrumsIdle && clip<=DrumsTwirl) return frame.w*.5f-8.f;
+        // ActionType.GetOffset X, in trixels. The quad mirrors the anchor
+        // with the sprite. Its Y origin is already at the soles.
+        float mid=frame.w*.5f;
+        switch (clip) {
+            case IdlePlay: case CrushX: return mid+.5f;
+            case IdleLook: case Teeter: case CarryHeavyJump: return mid+1;
+            case IdleSleep: case Lift: case DropTrile: case Carry: case CarryWalk:
+            case CarryJump: case Victory: case UnlockDoor: case ExitDoor:
+            case CarryExit: case CarryHeavyEnter: return mid-1;
+            case Push: case Throw: return mid-2;
+            case ThrowHeavy: case Die: return mid-3;
+            default: break;
+        }
         // SideClimbingVine uses the ladder sheet three trixels closer
         // to the wall. The billboard mirrors this origin with the sprite.
         bool vine=clip==ClimbSide && climbing>=0 && room.climbs[climbing].vine();
@@ -1096,15 +1162,15 @@ struct Finale {
     bool rebuild() const { return stage>=Zoom && stage<=Shine; }
     void start(Stage next) { stage=next; time=last=angle=0; }
 };
-namespace audio { enum class Sound : unsigned; }
+namespace audio { enum class Sound : uint16_t; }
 struct Game {
     // Events can occur between two audio updates when the display skips
     // a frame. Keep the last twelve with their position at emission.
-    struct WorldCue { audio::Sound id; float pan,gain; };
+    struct WorldCue { audio::Sound id; int16_t pitch; float pan,gain; };
     static constexpr unsigned CueCapacity=12;
     WorldCue sounds[CueCapacity]{};
     unsigned soundSequence=0;
-    void playAt(audio::Sound id,Vec3 at,float gain=1);
+    void playAt(audio::Sound id,Vec3 at,float gain=1,float pitch=0);
     Room levels[LocationCount]{};
     ContactBands bands{};
     Story story{};
@@ -1187,6 +1253,8 @@ struct Game {
     bool useCrypt();
     void emergeCrypt();
     Phase phase = Playing;
+    Faraway faraway{};
+    bool hasLandscapes=true; // Older SD packs predate vistas.bin.
     Act act = Act::Free;
     float phaseTime = 0, elapsed = 0, clock = 0, fade = 0, actTime = 0;
     float fieldBlend=1;

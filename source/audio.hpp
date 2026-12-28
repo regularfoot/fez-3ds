@@ -5,7 +5,7 @@
 
 namespace fez { struct Game; }
 namespace fez::audio {
-enum class Sound : unsigned {
+enum class Sound : uint16_t {
 #define SFX(id, path, length) id,
 #define BGM(id, path, length) id,
 #include "sounds.inc"
@@ -15,6 +15,9 @@ enum class Sound : unsigned {
 };
 constexpr unsigned Rate=24000, BufferFrames=384, Block=512, Effects=unsigned(Sound::Ambience),
                    Total=unsigned(Sound::Count), Tracks=Total-Effects, Voices=10;
+// First FZA3 revision, before metal contacts and the three sewer loops.
+constexpr unsigned LegacyEffects=unsigned(Sound::Metal1),
+                   LegacyTracks=unsigned(Sound::SewageBubbling)-Effects;
 constexpr unsigned Resident=8*1024*1024;
 // Large application profiles can keep the entire effects bank resident.
 // The mixer still checks the actual allocation and falls back to streaming.
@@ -23,7 +26,7 @@ constexpr unsigned effectBudget(unsigned heap) {
     return heap>=40*1024*1024 ? ExtendedResident : Resident;
 }
 static_assert(Resident%Block==0);
-constexpr unsigned MaxSamples=464, MaxPlans=384, MaxParts=32, StreamPages=24;
+constexpr unsigned MaxSamples=473, MaxPlans=384, MaxParts=32, StreamPages=24;
 struct ScoreCue {
     unsigned plan=0;
     float hour=12, elevation=0, music=0, ambience=0;
@@ -50,34 +53,47 @@ struct Sample {
     uint32_t offset, frames, channels;
     float gain;
     unsigned perBlock() const { return Block*2/channels-7; }
+    unsigned bytes() const { return Block*((frames+perBlock()-1)/perBlock()); }
 };
 inline float attenuation(float dx,float dy) {
     float square=dx*dx+dy*dy;
     return square<=100 ? 1.f-.004f*square : 3.f/(sqrtf(square)-5.f);
 }
-struct Event { Sound sound; float level, pan; unsigned length, skip; };
+// FZM used a 32-bit sample number. Its upper half was always zero, so
+// old recordings retain unity pitch. The new field uses Q14 octaves.
+struct Event {
+    Sound sound;
+    int16_t pitch;
+    float level, pan;
+    unsigned length, skip;
+    constexpr Event(Sound id={},float volume=0,float balance=0,unsigned duration=0,
+                    unsigned start=0,int16_t octaves=0)
+        : sound(id),pitch(octaves),level(volume),pan(balance),length(duration),skip(start) {}
+};
+static_assert(sizeof(Event)==20,"FZM event layout");
 struct Mix {
     float stems[Tracks]{};
     ScoreCue score{};
     bool quietVoice=false;
     int8_t forkPan=0; // Discrete left/right motor, in the FZM record's padding.
+    uint16_t fall=0; // Q10 volume in the final two bytes of FZM padding.
     unsigned count=0;
     Event events[12]{};
-    void cue(Sound sound,float level=1,float pan=0,unsigned length=0,unsigned skip=0);
+    void cue(Sound sound,float level=1,float pan=0,unsigned length=0,unsigned skip=0,int16_t pitch=0);
     void volumes(float sound,float music);
     unsigned enqueue(const Mix& frame);
 };
 struct Mixer;
 struct Listener {
-    unsigned letterInk=0;
+    unsigned letterInk=0, gripSurface=0;
     int page=-1, climbing=-1, hanging=-1, direction=0;
-    unsigned act=0, clip=0, cel=~0u, phase=0, falls=0, footsteps=0;
+    unsigned act=0, clip=0, cel=~0u, phase=0, falls=0, contacts=0;
     unsigned reward=0, menu=0, choice=0, mailSegment=0, scroll=0, chime=0;
     bool inserted=false;
     unsigned screen=0,cue=0,logoPulse=0;
     int zoom=2;
-    float screenTime=0,actTime=0;
-    float treasureVolume=1;
+    float screenTime=0,actTime=0,poseTime=0;
+    float treasureVolume=1, waterFade=0;
     float dotX=0,dotY=0,dotZ=0,moveVolume=0,moveTail=0;
     bool dotMoving=false;
     unsigned location=~0u,plan=0;
@@ -85,9 +101,10 @@ struct Listener {
     bool tail=false, preview=false;
     unsigned gateLights=0,gateFades=0;
     unsigned warpPhase=0,worldSequence=0;
-    float path=0, climb=0, lastX=0, lastY=0, lastZ=0, orbit=0;
+    float stroke=0, lastY=0, orbit=0;
+    bool onVine=false, leftStep=false;
     bool ground=true, fez=false, active=false, left=false;
-    void update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,float dt);
+    void update(Mix& msg,const Game& g,const Mixer& mixer,float inspect,float dt,bool intermediate=false);
 };
 struct Decoder {
     uint32_t start=0, end=0;
@@ -102,7 +119,8 @@ struct Lane {
 };
 struct Stream {
     uint8_t bytes[16384];
-    unsigned first=0, end=0, stamp=0;
+    unsigned first=0, end=0, stamp=0, requested=0;
+    bool read(FILE* file);
 };
 // Gain shared by both channels, with up to 1 ms look-ahead inside the
 // existing decoder block. No extra buffering or shift in cue timing.
@@ -147,10 +165,11 @@ struct Mixer {
     FILE* file=nullptr;
     uint8_t* fx=nullptr;
     unsigned fxOffset[Effects]{}, fxBytes=0, fxCount=0;
-    Lane lanes[Voices+MaxSamples-Effects]{};
+    Lane lanes[Voices+MaxSamples-Effects+1]{}; // Last active lane loops FallThroughAir.
     Stream cache[StreamPages]{};
-    unsigned cacheClock=0;
+    unsigned cacheClock=0,pageReads=0;
     unsigned samples=0,plans=0,currentPlan=0,seed=1;
+    ScoreCue lastCue{};
     ScorePlan bank[MaxPlans]{};
     PartState parts[MaxParts]{};
     uint64_t scoreTime=0;
@@ -159,17 +178,24 @@ struct Mixer {
     int desired[MaxSamples]{};
     bool oneShot[MaxSamples]{};
     unsigned started[Effects]{}, errors=0, peak=0, clipped=0;
-    bool loadScore(unsigned bytes);
+    bool loadScore(unsigned bytes,unsigned fileEffects);
     void updateScore(const ScoreCue& cue,unsigned frames);
     unsigned randomValue();
     bool open(const char* path,unsigned budget=Resident);
     void close();
     void play(const Event& e);
+    Stream* cached(unsigned address);
+    Stream* reserve(const Sample& s,unsigned block);
+    Stream* publish(Stream* page,bool loaded);
+    Stream* nextPage(unsigned destination=0);
+    bool prefetch(unsigned destination=0);
     bool fetch(Lane& lane);
     void render(const Mix& msg,int16_t* output,unsigned frames);
 };
+unsigned transitionPlan(const Game& game);
 bool start(bool probe);
 void syncCrystals(Game& game);
-void update(const Game& g,float inspect,float dt);
+void update(const Game& g,float inspect,float dt,bool intermediate=false);
+void report(FILE* out);
 void stop();
 } // namespace fez::audio

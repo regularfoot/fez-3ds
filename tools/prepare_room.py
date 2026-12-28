@@ -7,6 +7,7 @@ import quantum
 from fez_content import Record, check
 import village
 import world
+import glasses_rows
 import dialogue
 import levels
 import packed
@@ -59,26 +60,32 @@ class Atlas:
         # A skyline leaves room for small sprites alongside the large boot
         # image and the cloud masks without allocating another 1024² texture.
         height = [0]*self.size
-        for key in sorted(self.items, key=lambda k: (k not in priority, -self.items[k][5],
-                                                      -self.items[k][4], k)):
+        # Place QUANTUM's gutterless top/bottom islands last so the
+        # padded rectangles still form complete rows in a 1024² page.
+        def order(key):
+            _,kind,_,_,w,h = self.items[key]
+            return key not in priority, kind == "cap", -h, -w, key
+        for key in sorted(self.items, key=order):
             tex, kind, x, y, w, h = self.items[key]
-            if w+2>self.size and self.size==512:
+            pad = 0 if kind == "cap" else 1
+            width, height_px = w+2*pad, h+2*pad
+            if width>self.size and self.size==512:
                 return self.grow(priority)
-            check(w+2 <= self.size, f"oversized texture {key}")
-            top, left = min((max(height[i:i+w+2]), i) for i in range(self.size-w-1)
+            check(width <= self.size, f"oversized texture {key}")
+            top, left = min((max(height[i:i+width]), i) for i in range(self.size-width+1)
                             if not i or height[i] != height[i-1])
-            if top+h+2>self.size and self.size==512:
+            if top+height_px>self.size and self.size==512:
                 return self.grow(priority)
-            check(top+h+2 <= self.size, f"atlas full at {key} ({top}+{h+2})")
-            height[left:left+w+2] = [top+h+2]*(w+2)
-            self.origins[key] = left+1-x, top+1-y
-            for j in range(-1, h+1):
+            check(top+height_px <= self.size, f"atlas full at {key} ({top}+{height_px})")
+            height[left:left+width] = [top+height_px]*width
+            self.origins[key] = left+pad-x, top+pad-y
+            for j in range(-pad, h+pad):
                 sy = y+min(h-1, max(j, 0))
-                for i in range(-1, w+1):
+                for i in range(-pad, w+pad):
                     sx = x+min(w-1, max(i, 0))
                     p = (sy*tex.w+sx)*4
                     r, g, b, a = tex.pixels[p:p+4]
-                    if kind == "mesh":
+                    if kind in ("mesh","cap"):
                         # Mesh alpha stores emission. It is not coverage.
                         a = 255
                     elif kind == "nohat" and r > g+40:
@@ -88,7 +95,7 @@ class Atlas:
                         # CloudsEffect uses coverage. The per-layer opacity and
                         # ambient factor change at runtime, once per frame.
                         r, g, b = 255, 255, 255
-                    dst = ((top+j+1)*self.size + left+i+1)*4
+                    dst = ((top+j+pad)*self.size + left+i+pad)*4
                     self.pixels[dst:dst+4] = bytes((a, b, g, r))
 
     def grow(self, priority=()):
@@ -363,7 +370,7 @@ def save(output, data, scene, animations, projection, focus, spawn,
         tcrc=packed.write(file,atlas.tiled())
         scrc=packed.write(file,animations.sky_atlas.tiled()) if animations.sky_atlas else 0
         if level.quantum:
-            scene.quantum.write(file,scene.lighting)
+            scene.quantum.write(file)
     return dict(level=level.name, trile_set=level.tileset, triles=len(level.triles), props=len(level.arts),
                 planes=len(level.planes), focus=focus, spawn=spawn, platforms=len(platforms),zoom=data.zoom,
                 vertices=len(scene.vertices), triangles=len(scene.indices)//3, frames=len(frames),
@@ -555,7 +562,7 @@ def make_level(content, output, level, tileset, views=None):
             animations.split_sky()
             data.flags|=32
         atlas.pack()
-        parts = world.batches(scene, visible)
+        parts = world.batches(scene, visible, level.name in glasses_rows.ROWS)
         scene.quad_indices=len(scene.indices)
         focus = level.paths[0].segments[-1].destination if opening else data.anchor() or (start[0],start[1]+1.5,start[2])
     else:

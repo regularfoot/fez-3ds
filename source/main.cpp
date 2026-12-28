@@ -7,6 +7,7 @@
 #include "probe.hpp"
 #include "benchmark.hpp"
 #include "frame_budget.hpp"
+#include "frame_gaps.hpp"
 #include "storage.hpp"
 #include "audio.hpp"
 #include "watch.hpp"
@@ -183,12 +184,15 @@ int main() {
     };
     if (test) writeStats();
 #endif
+    static FrameGaps motion;
     aptHookCookie saveHook{};
     if (!test) {
         game.flow.startWriter();
         aptHook(&saveHook,[](APT_HookType event,void*) {
-            if (event==APTHOOK_ONSUSPEND || event==APTHOOK_ONSLEEP || event==APTHOOK_ONEXIT)
+            if (event==APTHOOK_ONSUSPEND || event==APTHOOK_ONSLEEP || event==APTHOOK_ONEXIT) {
+                motion.interrupt();
                 game.flow.pollWrites(true);
+            }
         },nullptr);
     }
     watch::start(test!=probe::Off);
@@ -292,8 +296,13 @@ int main() {
         bool advanced=false;
         watch::mark(watch::Update,game);
         if (updates) audio::syncCrystals(game);
+        // Production can advance six ticks per frame. Diagnostics and
+        // inspection keep their existing capture and camera clocks.
+        bool catchUp=!test && !inspecting && updates>1;
+        float soundDt=catchUp ? dt/updates : dt;
         for (unsigned i=0;i<updates;++i) {
             if (!inspecting) game.tick(input);
+            if (catchUp && i+1<updates) audio::update(game,angle,soundDt,true);
             input.jump=input.drop=false;
             input.interact=input.back=input.start=false;
             input.map=input.inventory=input.clampLook=input.view=false;
@@ -311,7 +320,7 @@ int main() {
         if (test==probe::Expedition && probe::skipDraw(frame)) continue;
         bench::split(bench::Simulation);
         watch::mark(watch::Sound,game);
-        audio::update(game,angle,dt);
+        audio::update(game,angle,soundDt);
         if (test==probe::Survey || test==probe::InteriorViews) probe::survey(frame,game);
         if (test==probe::Pages) game.page=int(frame%(game.story.count+1))-1;
         if (test==probe::LightCheck && frame<240) game.sun.hour=frame*.1;
@@ -319,22 +328,52 @@ int main() {
             watch::mark(watch::Save,game);
             game.flow.checkpoint(game);
         }
+        // Never open a log from the game loop while moving or from a HOME
+        // callback. Wait for the pause menu and any outstanding save.
+        // Audio also runs while the player stands still.
+        if (!test && game.flow.screen==Screen::Play) motion.dirty=true;
+        if (!test && motion.dirty && !game.flow.saving &&
+            (game.flow.screen==Screen::Pause || game.flow.screen==Screen::Main ||
+             game.flow.screen==Screen::Exit)) {
+            motion.dirty=false;
+            if (FILE* f=fopen(FEZ_SAVE_DIRECTORY "/frame-gaps.log","w")) {
+                motion.report(f,SYSCLOCK_ARM11);
+                audio::report(f);
+                fclose(f);
+            }
+        }
         if (game.flow.screen==Screen::Exit && game.flow.time>=.35f) break;
         watch::mark(watch::Lower,game);
+        const auto lowerStart=test ? 0 : svcGetSystemTick();
         refreshLowerScreen();
-        watch::mark(watch::WaitGPU,game);
+        watch::mark(watch::WaitLCD,game);
 #ifdef FEZ_DIAGNOSTICS
         if (test==probe::Speed) bench::wait();
 #endif
-        if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW)) continue;
+        const auto waiting=test ? 0 : svcGetSystemTick();
+        // The CPU-owned map has its own pending check. Only capture tests
+        // need to wait for both pages. Always retire the previous GPU list.
+        auto syncDisplay=[test] {
+            if (test && test!=probe::Speed) C3D_FrameSync();
+            else waitForTopRefresh([]{ return C3D_FrameCounter(0); },
+                                   []{ gspWaitForAnyEvent(); });
+        };
+        syncDisplay();
+        const auto synced=test ? 0 : svcGetSystemTick();
+        watch::mark(watch::WaitGPU,game);
+        if (!C3D_FrameBegin(0)) {
+            motion.interrupt();
+            continue;
+        }
         // Preserve the simulation tick and the deterministic replay clock.
         // Only the automatic benchmark measures the paced production path.
         if (!test || test==probe::Speed) {
             if (game.sight.active && game.flow.screen==Screen::Play &&
                 game.overlay==Overlay::None && !bench::samples() &&
                 display.needsSecondBlank(C3D_FrameCounter(0)))
-                C3D_FrameSync();
+                syncDisplay();
             display.sync(C3D_FrameCounter(0));
+            if (!test) motion.begin(game,frame,display.previous,waiting,svcGetSystemTick(),lowerStart,synced);
         }
 #ifdef FEZ_DIAGNOSTICS
         if (test==probe::Speed) bench::begin();
@@ -348,6 +387,7 @@ int main() {
         if (test) probe::trackBuffer(game);
         watch::mark(watch::Submit,game);
         submitFrame(game);
+        if (!test) motion.end(svcGetSystemTick(),gfxIs3D(),screenSamples());
 #ifdef FEZ_DIAGNOSTICS
         if (test==probe::Speed) bench::end(gfxIs3D(),screenSamples());
 #endif

@@ -6,6 +6,7 @@
 #include "prop_faces.hpp"
 #include "dot.hpp"
 #include "starfield.hpp"
+#include "sky_crop.hpp"
 #include "title_mesh.hpp"
 #include "endfilm.hpp"
 #include "panel.hpp"
@@ -40,6 +41,21 @@ public:
     u16* quadPage() { return indices; }
     C3D_BufInfo buffers[PageCount]{};
     C3D_Tex atlas[2]{};
+    // Sky layers are numbered contiguously by the room reader.
+    unsigned skyEnd[3]{};
+    void measureSky(const Room& room,const C3D_Tex& tex) {
+        for (auto& end:skyEnd) end=0;
+        const auto& h=room.info;
+        if (!room.sky.count || room.sky.tiled() || (h.flags&32)) return;
+        const auto* pixels=static_cast<const uint32_t*>(tex.data);
+        for (unsigned i=0;i<h.sprites;++i) {
+            const auto& s=room.sprites[i];
+            if (s.type!=SkyLayer || s.id>=3) continue;
+            const auto& f=room.frame(s.idle,0);
+            unsigned rows=skyRows(pixels,h.atlas,f);
+            if (rows+3<f.h) skyEnd[s.id]=rows;
+        }
+    }
     unsigned resident=LocationCount,quads=0,capacity=0;
     quantum::Field* field=nullptr;
     unsigned fieldStart=0,fieldPages=0;
@@ -48,6 +64,14 @@ public:
     C3D_Tex& texture(const Room& room) { return atlas[room.info.atlas==1024]; }
     bool reserve(const Game& game,bool large);
     bool load(const Room& room,uint32_t replayEpoch);
+    // During a flight only the origin atlas is still visible. Its vertex
+    // and index storage can already be filled with the receiving room.
+    unsigned staged=LocationCount;
+    packed::Stream stream{};
+    FILE* input=nullptr;
+    bool readingAtlas=false;
+    void cancel();
+    bool prepare(const Room& room,unsigned blocks);
     void release();
 };
 
@@ -55,6 +79,7 @@ public:
 // allocation in the frame loop, including when a much larger level is entered.
 Mesh meshes[2];
 terrain::Cache terrainCache[2];
+terrain::TurnRuns turnRuns;
 bool fixedWalls=false;
 #ifdef FEZ_DIAGNOSTICS
 unsigned terrainBuildMask=0;
@@ -105,7 +130,7 @@ unsigned cachedVersion=0;
 int creditScroll=-1;
 shaderProgram_s program;
 DVLB_s* shader;
-int matrixLoc, eyeLoc, eyeScaleLoc, starScaleLoc, vertexEffectLoc, orthoEyeLoc, dollyLoc;
+int matrixLoc, eyeLoc, eyeScaleLoc, starScaleLoc, vertexEffectLoc, orthoEyeLoc, splitGainLoc, dollyLoc;
 int shardModeLoc, faceLightLoc;
 // This program is assembled from room.v.pica, then linked into the executable.
 extern "C" {
@@ -161,18 +186,52 @@ bool Mesh::reserve(const Game& game,bool large) {
     return true;
 }
 
-bool Mesh::load(const Room& room,uint32_t replayEpoch) {
+static FILE* openAtlas(unsigned level) {
+    char path[80];
+    snprintf(path,sizeof(path),FEZ_DATA_DIRECTORY "/%s%satlas.bin",level ? sceneFiles[level] : "",
+             level ? "-" : "");
+    return sceneReader.open(path);
+}
+
+static bool cacheableAtlas(const Room& room,const C3D_Tex& tex) {
+    // Additional skies and the quantum field must be restored together.
+    return tex.size==AtlasCache::Size && !(room.info.flags&32) && room.info.location!=AreaQuantum;
+}
+
+void Mesh::cancel() {
+    if (staged==LocationCount) return;
+    if (input) fclose(input);
+    input=nullptr;
+    staged=resident=LocationCount;
+}
+
+bool Mesh::prepare(const Room& room,unsigned blocks) {
     const auto& h=room.info;
-    if (resident==h.location) return true;
-    resident=LocationCount;
-    field=nullptr;
-    FILE* f=openScene(h.location,true);
-    if (!f) return false;
+    if (staged!=h.location) {
+        cancel();
+        staged=h.location;
+        field=nullptr;
+        readingAtlas=false;
+        input=openScene(h.location,true);
+        if (!input || fseek(input,room.meshOffset,SEEK_SET) ||
+            !stream.begin(input,vertices,h.vertices*sizeof(Vertex))) return false;
+    }
+    if (!input) return true;
+    if (!stream.advance(input,blocks)) return false;
+    if (stream.left) return true;
+    if (readingAtlas) {
+        bool ok=fgetc(input)==EOF && !ferror(input);
+        fclose(input);
+        input=nullptr;
+        if (ok) atlasCache.publish(h.location);
+        return ok;
+    }
+    bool ok=packed::readIndices(input,room,indices,true);
+    fclose(input);
+    input=nullptr;
+    if (!ok) return false;
     unsigned count=packed::indexCount(room);
     quads=room.quadIndices;
-    bool ok=packed::mesh(f,room,vertices,indices,true);
-    fclose(f);
-    if (!ok) return false;
     bool directional=false;
     for (unsigned i=0;i<h.sprites;++i)
         if (room.sprites[i].type==Sky && room.sprites[i].id) directional=true;
@@ -200,24 +259,37 @@ bool Mesh::load(const Room& room,uint32_t replayEpoch) {
         if (*at(h.indices+i)>=h.vertices) return false;
     if (h.vertices) GSPGPU_FlushDataCache(vertices,h.vertices*sizeof(Vertex));
     if (count) GSPGPU_FlushDataCache(indices,count*sizeof(u16));
-    char path[80];
-    snprintf(path,sizeof(path),FEZ_DATA_DIRECTORY "/%s%satlas.bin",h.location ? sceneFiles[h.location] : "",
-             h.location ? "-" : "");
+    if (blocks!=~0u && cacheableAtlas(room,texture(room))) {
+        if (auto* slot=atlasCache.stage(h.location)) {
+            readingAtlas=true;
+            input=openAtlas(h.location);
+            return input && stream.begin(input,slot,AtlasCache::Size);
+        }
+    }
+    return true;
+}
+
+bool Mesh::load(const Room& room,uint32_t replayEpoch) {
+    const auto& h=room.info;
+    if (resident==h.location && staged==LocationCount) return true;
+    // A replay can skip frames. Finish any outstanding blocks before the
+    // first actual draw, or discard a partial read on an unrelated cut.
+    if (!prepare(room,~0u)) return false;
+    staged=resident=LocationCount;
     auto& tex=texture(room);
-    // Files with an additional sky or quantum field must consume the
-    // whole stream and restore the associated resources together.
-    bool cacheable=tex.size==AtlasCache::Size && !(h.flags&32) && h.location!=AreaQuantum;
+    bool cacheable=cacheableAtlas(room,tex);
     if (cacheable) {
         atlasCache.reserve(envGetHeapSize());
         if (atlasCache.restore(h.location,tex.data)) {
+            measureSky(room,tex);
             C3D_TexFlush(&tex);
             resident=h.location;
             return true;
         }
     }
-    f=sceneReader.open(path);
+    FILE* f=openAtlas(h.location);
     if (!f) return false;
-    ok=packed::read(f,tex.data,tex.size);
+    bool ok=packed::read(f,tex.data,tex.size);
     if (ok && (h.flags&32)) {
         ok=extraSky.data && packed::read(f,extraSky.data,extraSky.size);
         if (ok) C3D_TexFlush(&extraSky);
@@ -244,12 +316,14 @@ bool Mesh::load(const Room& room,uint32_t replayEpoch) {
     fclose(f);
     if (!ok) return false;
     if (cacheable) atlasCache.store(h.location,tex.data);
+    measureSky(room,tex);
     C3D_TexFlush(&tex);
     resident=h.location;
     return true;
 }
 
 void Mesh::release() {
+    cancel();
     for (auto& tex:atlas) if (tex.data) C3D_TexDelete(&tex);
     linearFree(indices);
     linearFree(vertices);
@@ -262,6 +336,7 @@ struct View {
     float frontGain=1,backGain=1;
     unsigned mask;
     bool perspective=false;
+    float sharedWidth=1;
     Vec3 eyePosition{};
     C3D_Mtx matrix;
     float right(Vec3 p) const { return (p.x-center.x)*nz-(p.z-center.z)*nx; }
@@ -274,7 +349,8 @@ struct View {
     C3D_FVec clipPlane(int i) const {
         auto p=matrix.r[i>>1];
         if (i%2) p=FVec4_Scale(p,-1);
-        if (i!=5) p=FVec4_Add(p,matrix.r[3]);
+        if ((i>>1)==1) p=FVec4_Add(p,FVec4_Scale(matrix.r[3],sharedWidth));
+        else if (i!=5) p=FVec4_Add(p,matrix.r[3]);
         return p;
     }
     bool visible(const Batch& b) const {
@@ -302,6 +378,7 @@ struct View {
     void parallax(float amount) const {
         const bool shifted=amount!=0 && limit!=0;
         C3D_BoolUnifSet(GPU_VERTEX_SHADER,orthoEyeLoc,shifted && !perspective);
+        C3D_BoolUnifSet(GPU_VERTEX_SHADER,splitGainLoc,frontGain!=backGain);
         C3D_BoolUnifSet(GPU_VERTEX_SHADER,dollyLoc,shifted && perspective);
         C3D_FVUnifSet(GPU_VERTEX_SHADER,eyeLoc,zero,amount*eye/depthUnit,amount*limit,horizontal);
         if (shifted && !perspective)
@@ -318,11 +395,11 @@ struct View {
     }
 };
 
-View viewFor(const Game& game, float inspect, float strength) {
+View viewFor(const Game& game, float inspect, float strength,const distant::Face* target) {
     View v{};
     bool outside=game.room().outside();
-    v.pixels=game.pixelsPerUnit();
-    Vec3 g=game.hero(), focus=game.camera;
+    v.pixels=game.faraway.active() ? game.faraway.zoom()*(16.f/3) : game.pixelsPerUnit();
+    Vec3 g=game.hero(), focus=target ? target->focus(game) : game.camera;
     float turn=game.drawAngle()+inspect, angle=turn*float(M_PI/2);
     v.nx=sinf(angle);
     v.nz=cosf(angle);
@@ -359,7 +436,8 @@ View viewFor(const Game& game, float inspect, float strength) {
             focus.z+=(int((seed>>16)&255)-127)*amplitude/127;
         }
     }
-    bool tracking=game.ending.controls() || game.summoned() || (game.location==World && game.tour.visible);
+    bool tracking=game.faraway.active() || game.ending.controls() || game.summoned() ||
+                  (game.location==World && game.tour.visible);
     v.center=tracking ? focus : Vec3{v.snap(focus.x),v.snap(focus.y),v.snap(focus.z)};
     float distance=outside ? 80.f : 20.f;
     C3D_Mtx projection,view;
@@ -455,8 +533,9 @@ void billboard(const View& view, unsigned size, const Frame& a, Vec3 base,
 
 void updateGomez(const Game& game) {
     const auto& p=game.player;
-    bool bare=game.room().bare(p.clip);
-    const auto& cel=game.room().cel(p.clip,p.frameIndex);
+    auto anim=p.animation(game.room());
+    bool bare=game.room().bare(anim.clip);
+    const auto& cel=game.room().cel(anim.clip,anim.frame);
     static const GomezLibrary::Cel* old=nullptr;
     static bool oldBare=false;
     static auto oldPalette=light::PlayerPalette::Normal;
@@ -495,7 +574,8 @@ void drawGomez(const View& v, const Game& game,u32 color) {
     if (opacity<=0) return;
     const auto& player=game.player;
     const auto& room=game.room();
-    const auto& a=room.frame(player.clip,player.frameIndex);
+    auto anim=player.animation(room);
+    const auto& a=room.frame(anim.clip,anim.frame);
     float center=player.spriteAnchor(room,a);
     Vec3 pos=game.hero();
     const bool tour=game.act==Act::DotSpiral || game.act==Act::DotTour || game.act==Act::DotPan;
@@ -710,7 +790,11 @@ Daylight drawSky(const View& v,const Game& game,u32 fade,bool gradientOnly=false
                 C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_REPLACE);
             }
             playerLight.sky(true);
-            skyLayer(game,v,s,frame,separate ? 512 : size,day.fog,clouds);
+            unsigned rows=0;
+            if (s.id<3 && !game.sight.active && game.flow.screen==Screen::Play &&
+                !game.flow.tileTurning() && !bench::reference())
+                rows=meshes[1].skyEnd[s.id];
+            skyLayer(game,v,s,frame,separate ? 512 : size,day.fog,clouds,rows);
             playerLight.sky(false);
             if (markSky) {
                 C3D_StencilTest(false,GPU_ALWAYS,0,255,255);
@@ -776,15 +860,15 @@ void drawResidents(const View& v,const Game& game,Mesh& mesh,u32 color,SurfaceTi
     for (unsigned i=0; i<room.info.sprites; ++i) {
         const auto& sprite=room.sprites[i];
         if (sprite.type!=Decoration && sprite.type!=Npc) continue;
-        float opacity=sprite.type==Npc ? game.npcOpacity(i) : 1;
-        if (opacity<=0) continue;
-        auto pose=game.pose(i);
-        Vec3 p=pose.pos;
         float time=(int(i)==game.speaker || game.act==Act::Delivery ? game.clock : game.elapsed)+.31f*i;
         if (sprite.type==Decoration) {
             drawPlane(v,game,sprite,time,mesh,color,tint);
             continue;
         }
+        float opacity=game.npcOpacity(i);
+        if (opacity<=0) continue;
+        auto pose=game.pose(i);
+        Vec3 p=pose.pos;
         if (sprite.owl()) time=game.owlState(sprite).age;
         if (game.delivering(sprite))
             time=game.mailAge-(game.mailAge>=game.insertAt ? game.insertAt : game.mailAge>=3 ? 3 : 0);
@@ -852,7 +936,7 @@ terrain::Cache* filterFor(const View& v,const Game& game,const Mesh& mesh,unsign
 #ifdef FEZ_DIAGNOSTICS
     if (!cache.valid || !cache.window.contains(window) || !cache.finished) terrainBuildMask|=1u<<side;
 #endif
-    auto base=cache.update(window,game.room(),mesh.vertices,1024);
+    auto base=cache.update(window,game.room(),mesh.vertices,1024,mesh.at(0));
     if (cache.used>base)
         GSPGPU_FlushDataCache(cache.indices+base*6,(cache.used-base)*6*sizeof(u16));
     return &cache;
@@ -886,17 +970,27 @@ struct GlassClip {
     C3D_Mtx matrix{};
     unsigned location=LocationCount;
     visibility::Frustum frustum;
+    Vec3 eye{};
+    bool settled=false;
+    float width=0;
     uint8_t memo[terrain::Cache::MaxBatches]{};
-    void prepare(const View& v,unsigned id) {
-        if (id==location && !memcmp(&matrix,&v.matrix,sizeof(matrix))) return;
+    void prepare(const View& v,unsigned id,bool atEye) {
+        if (id==location && settled==atEye && width==v.sharedWidth &&
+            !memcmp(&matrix,&v.matrix,sizeof(matrix))) return;
         matrix=v.matrix;
         location=id;
-        frustum.set(matrix.r);
+        width=v.sharedWidth;
+        eye=v.eyePosition;
+        settled=atEye;
+        frustum.set(matrix.r,width);
         memset(memo,0,sizeof(memo));
     }
     bool visible(const Batch& b,unsigned i) {
         if (i>=sizeof(memo)) return frustum.visible(b);
-        if (!memo[i]) memo[i]=frustum.visible(b) ? 2 : 1;
+        if (!memo[i]) {
+            bool hidden=settled && visibility::behindSolid(b,eye);
+            memo[i]=!hidden && frustum.visible(b) ? 2 : 1;
+        }
         return memo[i]==2;
     }
 };
@@ -978,6 +1072,10 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,t
     const auto& room=game.room();
     C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_ALL);
     const bool optimize=!bench::reference();
+    const bool runs=optimize && !cache && !clip && !ritual && !v.perspective &&
+        v.nx && v.nz && v.eye && room.outside() && room.info.batches>=128 &&
+        room.info.batches<=terrain::Cache::MaxBatches;
+    if (runs) turnRuns.prepare(v,room,mesh.quads);
     auto visible=[&](const Batch& b,unsigned i) {
         return clip ? clip->visible(b,i) : v.visible(b);
     };
@@ -996,6 +1094,11 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,t
         const auto& b=room.batches[i];
         if (sunlight.enabled && b.start>=mesh.quads) sunlight.end();
         unsigned start=i;
+        bool shared=runs && b.object==Static;
+        if (shared) {
+            i=turnRuns.last(start);
+            if (turnRuns.hidden(start)) continue;
+        }
         bool filtered=cache && i<cache->ready && cache->accepts(room,b);
         if (filtered) {
             i=cache->last(start);
@@ -1049,20 +1152,32 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,t
                                  : Vec3{0,v.snap(room.offsets[b.object-Moving+1]),0};
                 if (!moved(b,offset)) continue;
             }
-        } else if (!filtered && !visible(b,i)) continue;
+        } else if (!shared && !filtered && !visible(b,i)) continue;
         // Resting breakable tiles share the world matrix. Split the run as
         // soon as an individual tile moves, disappears or starts to glitch.
         bool wall=optimize && resting(b);
         unsigned count=b.count;
-        if (optimize && !filtered && (b.object==Static ||
+        if (shared) {
+            const auto& last=room.batches[i];
+            count=last.start+last.count-b.start;
+        } else if (optimize && !filtered && (b.object==Static ||
             (b.object>=Dynamic && !rotated && glitch<0 && !glow && !game.ending.wash))) {
             while (i+1<room.info.batches) {
                 const auto& next=room.batches[i+1];
                 if (!visibility::adjacent(room.batches[i],next) ||
                     (wall ? !resting(next) : b.object!=next.object) ||
                     (b.start<mesh.quads && next.start>=mesh.quads)) break;
-                if (b.object==Static ? !visible(next,i+1) :
-                    !moved(next,game.machines.poses[b.object-Dynamic].displacement)) break;
+                if (b.object==Static) {
+                    if (!visible(next,i+1)) {
+                        if (!clip || i+2>=room.info.batches) break;
+                        const auto& after=room.batches[i+2];
+                        if (!visibility::bridgeClipped(next,after,mesh.quads) ||
+                            !visible(after,i+2)) break;
+                        count+=next.count+after.count;
+                        i+=2;
+                        continue;
+                    }
+                } else if (!moved(next,game.machines.poses[b.object-Dynamic].displacement)) break;
                 count+=next.count;
                 ++i;
             }
@@ -1078,6 +1193,10 @@ void drawBatches(const View& v, const Game& game, Mesh& mesh,bool ritual=false,t
             C3D_StencilTest(true,GPU_ALWAYS,flags,WorldSurface|NoSilhouette,WorldSurface|NoSilhouette);
         }
         if (page!=int(b.page)) {
+            // On Old 3DS the first indexed terrain draw after the background
+            // can disappear, even with a frozen camera (LIGHTHOUSE_SPIN).
+            // Order the two passes once per view, before the first live batch.
+            if (page<0 && !ritual) GPUCMD_AddWrite(GPUREG_FRAMEBUFFER_FLUSH,1);
             page=int(b.page);
             C3D_SetBufInfo(&mesh.buffers[page]);
         }
@@ -1474,15 +1593,19 @@ void drawScroll(const View& v,const Tutorial& tip,const Bubble& bubble,C3D_Tex& 
     // level scripts. Curls move apart without travelling down the screen.
     int half=int(roundf(step*(bubble.w-36)/2));
     int body=bubble.h-8, y=47-body/2;
-    uiStrip(v,202-half-20,y-4,20,body+4,0,0,20,body+4);
-    if (half) uiStrip(v,202-half,y,2*half,body,20,4,2*half,body);
-    uiStrip(v,202+half,y,16,body+4,bubble.w-16,4,16,body+4);
+    // Rasterized at the final LCD size. Only the curls move.
+    auto strip=[&](int x,int top,int width,int height,int u,int t) {
+        uiStrip(v,x,top,width,height,u,t,width,height);
+    };
+    strip(202-half-20,y-4,20,body+4,0,0);
+    if (half) strip(202-half,y,2*half,body,20,4);
+    strip(202+half,y,16,body+4,bubble.w-16,4);
     if (tip.ink()>0) {
         texturedOpacity(tip.ink());
         // The text stays at its final scale. Reveal only the ink between
         // the curls while the parchment is still moving.
         int width=2*half+28;
-        uiStrip(v,200-width/2,y,width,body,(bubble.w-width)/2,128,width,body);
+        strip(200-width/2,y,width,body,(bubble.w-width)/2,128);
     }
 }
 
@@ -1497,28 +1620,30 @@ void dialogue(const View& v, const Game& game) {
     v.stereo(false);
     C3D_TexBind(0,&speechTex);
     C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
+    const int w=bubble.w,h=bubble.h;
     if (line->group==Letter) {
         float amount=game.letter.opacity();
         fadeQuad(v,0,.4f*amount);
         texturedOpacity(amount);
         // Keep the original letter and prompt aligned on the left of the top LCD.
         constexpr int letterLeft=96;
-        uiStrip(v,letterLeft,62,bubble.w,bubble.h,0,0,bubble.w,bubble.h);
+        int paperTop=bubble.large ? 36 : 62;
+        uiStrip(v,letterLeft,paperTop,w,h,0,0,bubble.w,bubble.h);
         if (game.letter.age>2) {
             texturedOpacity(amount*bounded(game.letter.age-2));
-            uiStrip(v,letterLeft,44,150,16,192,0,150,16);
+            int width=bubble.assistWidth;
+            uiStrip(v,letterLeft,paperTop-(bubble.large ? 24 : 18),width,16,192,0,width,16);
         }
         return;
     }
     auto clamp=[](int x,int low,int high) { return x<low ? low : x>high ? high : x; };
-    const int w=bubble.w,h=bubble.h;
     int left,top,prompt;
     texturedOpacity(game.pageTime*5);
     if (line->below()) {
         Vec3 cube=game.gem();
         left=clamp(200+int(roundf(v.right(cube)*v.pixels))+int(3.2f*v.pixels),6,394-w);
         top=clamp(120-int(roundf((cube.y-v.center.y)*v.pixels))-h+6,5,226-h);
-        uiStrip(v,left,top,w,h,0,0,w,h);
+        uiStrip(v,left,top,w,h,0,0,bubble.w,bubble.h);
         prompt=top+h-4;
     } else {
         Vec3 anchor=game.hero();
@@ -1541,8 +1666,9 @@ void dialogue(const View& v, const Game& game) {
         left=map ? 200-w/2 : clamp(x-w/2,6,394-w);
         top=map ? 8 : clamp(flip ? feet+3 : head-h,5,235-h);
         int tail=map ? w/2 : clamp(x-left,8,w-8);
-        uiStrip(v,left,top+(flip ? 4 : 0),w,h-4,0,0,w,h-4);
-        uiStrip(v,left+tail-3,top+(flip ? 0 : h-4),4,4,w/2-3,flip ? h : h-4,4,flip ? -4 : 4);
+        uiStrip(v,left,top+(flip ? 4 : 0),w,h-4,0,0,bubble.w,bubble.h-4);
+        uiStrip(v,left+tail-3,top+(flip ? 0 : h-4),4,4,
+                bubble.w/2-3,flip ? bubble.h : bubble.h-4,4,flip ? -4 : 4);
         prompt=top+h-8;
     }
     if (game.pageTime>game.promptAt) {
@@ -1772,6 +1898,10 @@ void drawLayers(const Game& game,const View& ui,float inspect,unsigned side,floa
         playerLight.begin(ui,v,game,side);
         day=drawSky(ui,game,color);
         distantViews.draw(v,ui,game,day,mesh,color);
+        if (game.faraway.landscape()) {
+            playerLight.end(v);
+            return;
+        }
         if (first) { ui.apply(); ui.stereo(true); }
         if (game.air.waterfront) sunbeams(game,ui,color,stencilAvailable() ? -1 : 3);
         if (game.machines.lightning>0) lightningSky(ui,game,mesh);
@@ -1792,10 +1922,15 @@ void drawLayers(const Game& game,const View& ui,float inspect,unsigned side,floa
         // The flickering grid only changes the sky and sprite illumination.
         textured(color);
         if (!side) stereoQueue.submitPrefix(CommandFlags);
+        // The left sky already ends its own command list. Give the right
+        // eye the same pass boundary before its first indexed terrain draw.
+        // Keep it queued with the right clear until the shared depth surface
+        // is free. Never start or wait for another queue here.
+        else if (stereoQueue.running) C3D_FrameSplit(CommandFlags);
         bench::split(bench::Sky);
         if (room.info.location==AreaQuantum) drawQuantum(v,game,mesh,side);
         auto* clip=first && !room.loops() && !bench::reference() ? &glassClip : nullptr;
-        if (clip && !side) clip->prepare(v,game.location);
+        if (clip && !side) clip->prepare(v,game.location,game.sight.blend==1.f);
         if (first && playerLight.active) playerLight.bind(playerLight.uv,playerLight.projected);
         playerLight.terrain(room,color);
         TerrainLight::Tint tint{};
@@ -1811,9 +1946,10 @@ void drawLayers(const Game& game,const View& ui,float inspect,unsigned side,floa
             }
         }
         drawBatches(v,game,mesh,false,filterFor(v,game,mesh,side),clip,tint);
-        // In first person the vertical mesh is the largest list. Let PICA
-        // process it while the CPU prepares floors, residents and effects.
-        if (first && !side) stereoQueue.submitPrefix(CommandFlags);
+        // A left-eye terrain list reads immutable room geometry or
+        // indices private to that eye. Start it while the CPU prepares
+        // the rift outlines, residents and the rest of the scene.
+        if (!side && (first || game.holes.enabled)) stereoQueue.submitPrefix(CommandFlags);
         if (first) horizontalFaces.draw(v,game,mesh,!side || room.loops());
         bench::split(bench::Terrain);
         shadowReceiver(true);
@@ -2010,12 +2146,15 @@ void drawLayers(const Game& game,const View& ui,float inspect,unsigned side,floa
 }
 
 void drawEye(const Game& game,float inspect,unsigned side,float depth,bool native) {
-    View v=viewFor(game,inspect,depth);
+    const auto* target=game.faraway.active() && game.phase==Leaving ?
+                       distantViews.page.forSide(game.room().doors[game.portal].side) : nullptr;
+    View v=viewFor(game,inspect,depth,target);
     if (native) {
         v.frontGain=game.flow.store.frontDepth/float(Store::MaxDepth);
         v.backGain=game.flow.store.backDepth/float(Store::MaxDepth);
     }
     drawLayers(game,v,inspect,side,depth);
+    if (game.faraway.active()) distantViews.dissolve(v,side,game.faraway);
     bench::split(bench::Effects);
     float opacity=game.flow.indicatorOpacity();
     if (opacity>0) {
@@ -2074,6 +2213,7 @@ const char* startRenderer(Game& game) {
     starScaleLoc=shaderInstanceGetUniformLocation(program.vertexShader,"starScale");
     vertexEffectLoc=shaderInstanceGetUniformLocation(program.vertexShader,"vertexEffect");
     orthoEyeLoc=shaderInstanceGetUniformLocation(program.vertexShader,"orthoEye");
+    splitGainLoc=shaderInstanceGetUniformLocation(program.vertexShader,"splitGain");
     dollyLoc=shaderInstanceGetUniformLocation(program.vertexShader,"dolly");
     shardModeLoc=shaderInstanceGetUniformLocation(program.vertexShader,"litShards");
     faceLightLoc=shaderInstanceGetUniformLocation(program.vertexShader,"faceLight");
@@ -2081,7 +2221,8 @@ const char* startRenderer(Game& game) {
     C3D_BoolUnifSet(GPU_VERTEX_SHADER,shardModeLoc,false);
     // citro3d expects DVLE register IDs, including the base for booleans.
     if (matrixLoc<0 || eyeScaleLoc<0 || eyeLoc<0 || starScaleLoc<0 || orthoEyeLoc<0x68 || orthoEyeLoc>=0x78 ||
-        dollyLoc<0x68 || dollyLoc>=0x78 || vertexEffectLoc<0x68 || vertexEffectLoc>=0x78) return "projection";
+        splitGainLoc<0x68 || splitGainLoc>=0x78 || dollyLoc<0x68 || dollyLoc>=0x78 ||
+        vertexEffectLoc<0x68 || vertexEffectLoc>=0x78) return "projection";
     C3D_BoolUnifSet(GPU_VERTEX_SHADER,vertexEffectLoc,false);
     if (!playerLight.init()) return "player light";
     auto* a=C3D_GetAttrInfo();
@@ -2183,6 +2324,7 @@ const char* startRenderer(Game& game) {
         base+(horizontalFaces.shared ? 0 : lists/sizeof(u16)));
     waves.init();
     if (!distantViews.start(endProjection.noise)) return "vistas.bin";
+    game.hasLandscapes=storage::bundled();
     game.reset();
     storage::loading(94);
     return nullptr;
@@ -2307,11 +2449,21 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
     selectSamples(samples);
     watch::mark(watch::Geometry,game);
     const auto& display=game.displayRoom();
-    if (!meshes[display.info.atlas==1024].load(display,game.replayEpoch)) return false;
+    auto& mesh=meshes[display.info.atlas==1024];
+    auto& world=meshes[1];
+    // The flight has the sole use of sceneReader between these two
+    // resident pages. An interrupted replay can jump to an interior.
+    if (display.info.atlas!=1024) world.cancel();
+    bool cruise=game.faraway.landscape() && world.resident==game.location;
+    if (!cruise && !mesh.load(display,game.replayEpoch)) return false;
     if (!horizontalFaces.prepare(game)) return false;
     watch::mark(watch::Lighting,game);
     if (!skyShadows.prepare(game,fullBright)) return false;
     if (!distantViews.prepare(game,endProjection.noise)) return false;
+    if (cruise) {
+        const auto& dest=game.levels[game.room().doors[game.portal].target];
+        if (dest.info.atlas==1024 && !world.prepare(dest,2)) return false;
+    }
     watch::mark(watch::Scene,game);
     updateGomez(game);
     auto* lighting=C3D_GetTexEnv(1);
@@ -2418,15 +2570,16 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
             C3D_TexFlush(&speechTex);
         }
     } else if (changed || cachedPage!=game.speech() || scroll!=cachedScroll ||
+               ((cachedPage || scroll!=Label::None) && bubble.large!=flow.store.largeText) ||
                (cachedPage && cachedPage->group==Letter && cachedLetters!=game.letter.visible())) {
         cachedPage=game.speech();
         cachedScroll=scroll;
         if (cachedPage) {
             cachedLetters=game.letter.visible();
-            bubble=panel.bubble((uint32_t*)speechTex.data,*cachedPage,cachedLetters);
+            bubble=panel.bubble((uint32_t*)speechTex.data,*cachedPage,cachedLetters,flow.store.largeText);
             C3D_TexFlush(&speechTex);
         } else if (scroll!=Label::None) {
-            bubble=panel.scroll((uint32_t*)speechTex.data,scroll);
+            bubble=panel.scroll((uint32_t*)speechTex.data,scroll,flow.store.largeText);
             C3D_TexFlush(&speechTex);
         }
     }
@@ -2441,6 +2594,7 @@ bool render(const Game& game, const Panel& panel, float inspect, float depth, bo
     }
     endProjection.prepare(game);
     bool stereo=depth>0;
+    turnRuns.beginFrame();
     stereoQueue.begin(stereo && !bench::reference() && display.outside() &&
                       flow.screen==Screen::Play && !flow.tileTurning() && !game.ending.controls() &&
                       !game.cinematic() && game.overlay==Overlay::None);

@@ -60,17 +60,57 @@ void sortContacts(Platform* list,unsigned count) {
         }
     }
 }
+
+// Most of a tower stays sorted when a single floor turns. Merge the
+// changed shapes in the same order used for a full projection sort.
+void mergeTurn(Platform* list,unsigned count,const Room& room,const BodyPose* poses) {
+    constexpr unsigned capacity=384;
+    static Platform turns[capacity];
+    unsigned n=0,kept=0;
+    bool ordered=true;
+    for (unsigned j=0;j<count;++j) {
+        const auto& p=list[j];
+        if (p.shape() && poses[room.shapes[p.shape()-1].body].dirty) {
+            if (n==capacity) {
+                for (unsigned k=0;k<n;++k) list[kept+k]=turns[k];
+                sortContacts(list,count);
+                return;
+            }
+            turns[n++]=p;
+        } else {
+            if (kept && byLeftEdge(list+kept-1,&p)>0) ordered=false;
+            if (n) list[kept]=p;
+            ++kept;
+        }
+    }
+    if (!ordered) sortContacts(list,kept);
+    qsort(turns,n,sizeof(Platform),byLeftEdge);
+    while (n) {
+        if (kept && byLeftEdge(list+kept-1,turns+n-1)>0) {
+            --kept;
+            list[kept+n]=list[kept];
+        } else {
+            --n;
+            list[kept+n]=turns[n];
+        }
+    }
+}
 }
 
 void Game::syncBodies() {
     Room& r=room();
-    bool changed=false;
-    for (unsigned i=0;i<r.bodyCount;++i) changed|=machines.poses[i].dirty;
+    bool changed=false,rotated=false;
+    for (unsigned i=0;i<r.bodyCount;++i) {
+        if (!machines.poses[i].dirty) continue;
+        changed=true;
+        rotated|=r.bodies[i].actor==RotatingGroup;
+    }
     if (!changed) return;
     for (unsigned view=0;view<4;++view) {
         const auto& range=r.views[view];
         bool sort=false;
-        for (unsigned k=r.movingRange[view];k<r.movingRange[view+1];++k) {
+        const unsigned end=rotated ? r.movingRange[view+1] : r.rotatingStart[view];
+        for (unsigned k=r.movingRange[view];k<end;++k) {
             auto& p=r.platforms[r.movable[k]];
             if (!p.shape()) continue;
             const auto& s=r.shapes[p.shape()-1];
@@ -104,7 +144,7 @@ void Game::syncBodies() {
             p.height=uint8_t(roundf(h*16));
             p.thickness=uint16_t(roundf(d*32));
             p.kind=s.face[(view+(axis==5 ? 4-q : axis==6 ? q : 0))&3];
-            p.flags=(p.flags&32767)|(m.disabled ? 32768 : 0);
+            p.setDisabled(m.disabled);
             if (bands.base==r.platforms.data+range.first)
                 bands.expand(r.movable[k]-range.first,p);
             r.maxWidth=fmaxf(r.maxWidth,w);
@@ -114,7 +154,7 @@ void Game::syncBodies() {
             // Static pairs remain ordered. Inspect only the two neighbours
             // of each moving contact before reordering a full projection.
             bool crossed=false;
-            for (unsigned k=r.movingRange[view];k<r.movingRange[view+1] && !crossed;++k) {
+            for (unsigned k=r.movingRange[view];k<end && !crossed;++k) {
                 unsigned j=r.movable[k];
                 const auto* p=r.platforms.data+j;
                 crossed=(j>range.first && byLeftEdge(p,p-1)<0) ||
@@ -122,7 +162,9 @@ void Game::syncBodies() {
             }
             if (!crossed) continue;
             if (bands.base==r.platforms.data+range.first) bands.base=nullptr;
-            sortContacts(r.platforms.data+range.first,range.count);
+            if (rotated && range.count>=1024)
+                mergeTurn(r.platforms.data+range.first,range.count,r,&machines.poses[0]);
+            else sortContacts(r.platforms.data+range.first,range.count);
             r.indexMovable(view);
         }
     }
@@ -176,11 +218,14 @@ int Game::standingOn() const {
     if (!r.shapeCount || (!player.grounded && !grip)) return -1;
     Vec3 point=grip ? player.hoistTo : player.pos;
     float x=r.across(point),z=r.depth(point);
+    // Match the footprint used by Player::tick. A carried box widens
+    // it enough to stand on a corner that bare feet would miss.
+    const float radius=player.collisionRadius();
     int body=-1;
     float best=1e6f;
-    for (const auto& p:r.supports().contacts(x-Player::Radius,x+Player::Radius)) {
+    for (const auto& p:r.supports().contacts(x-radius,x+radius)) {
         if (!p.shape() || !p.active() || fabsf(point.y-p.y)>.0125f ||
-            fabsf(z-p.depth)>p.halfDepth()+.001f || p.hi<x-Player::Radius) continue;
+            fabsf(z-p.depth)>p.halfDepth()+.001f || p.hi<x-radius) continue;
         float score=fabsf(x-(p.hi+p.lo)*.5f)+fabsf(z-p.depth);
         if (score<best) {
             best=score;
@@ -276,6 +321,67 @@ void Game::orbitStep(float dt) {
     }
 }
 
+// Moving contacts retain their source group. In existing F3DD files a
+// stationary fork has no shape ID: its two unit cells are centred on the
+// stem, with a top-only cap at the origin and a non-solid mask below it.
+static bool rumblerCell(const Room& r,const Body& b,unsigned view,const Platform& p) {
+    if (p.shape()) return false;
+    if (p.motion) return r.motions[p.motion-1].group==unsigned(b.group);
+    if (b.actor!=Fork || p.thin() || p.height!=16 || p.thickness!=32) return false;
+    float x=Room::across(view,b.pos);
+    return p.lo==x-.5f && p.hi==x+.5f && p.depth==Room::depth(view,b.pos) &&
+           ((p.base==b.pos.y && p.kind==1) || (p.base==b.pos.y-1 && p.kind==2));
+}
+
+static void syncReplacement(Game& g,unsigned index,bool initial) {
+    auto& r=g.room();
+    const auto& b=r.bodies[index];
+    auto& m=g.machines.poses[index];
+    unsigned src=b.actor==Bell ? FromBell : b.actor==Fork ? FromFork : FromQR;
+    unsigned j=0;
+    while (j<r.info.items && r.items[j].source()!=src) ++j;
+    if (j==r.info.items) return;
+    const auto& show=g.puzzle.exhibits[j];
+    m.glitch=show.active() ? show.age : -1;
+    bool hidden=(g.progress.solved[g.location]&(1u<<j)) && !show.active();
+    if (!initial && hidden==m.hidden) return;
+    m.hidden=hidden;
+    if (b.group<0) return;
+    m.enable(!hidden);
+
+    // Restore contacts too when a cached room is reused by an unsolved slot.
+    // A pull-up has already released its tile index but still owns the lip.
+    auto& player=g.player;
+    bool grip=player.hanging>=0 || player.pulling();
+    Vec3 at=grip ? player.hoistTo : player.pos;
+    float x=r.across(at),z=r.depth(at);
+    float radius=grip ? 0.f : player.collisionRadius();
+    bool lost=false;
+    for (unsigned view=0;view<4;++view) {
+        const auto& range=r.views[view];
+        for (unsigned k=range.first;k<range.first+range.count;++k) {
+            auto& p=r.platforms[k];
+            if (!rumblerCell(r,b,view,p)) continue;
+            p.setDisabled(hidden);
+            if (view==r.side && p.kind==1 && fabsf(at.y-p.y)<=.001f &&
+                fabsf(z-p.depth)<=p.halfDepth()+.001f && x+radius>=p.lo && x-radius<=p.hi)
+                lost=true;
+        }
+    }
+    if (initial || !hidden || !lost || (!grip && !player.grounded)) return;
+    // The anti-cube can be collected while hanging. Victory owns the pose
+    // and resumes gravity itself once the presentation finishes.
+    if (grip && !g.presenting()) player.detach({},false);
+    else {
+        player.hanging=-1;
+        player.corner=0;
+        player.grounded=false;
+        player.motion=0;
+        player.grace=player.groundDelta=0;
+        player.departure=at.y;
+    }
+}
+
 void Game::resetMechanisms() {
     auto& r=room();
     auto& a=machines;
@@ -319,6 +425,7 @@ void Game::resetMechanisms() {
         if (b.actor==SpinBlock || b.actor==RotatingGroup)
             m.time=-b.params[1]-((b.actor==RotatingGroup && b.params[1]) ? .375f : 0);
         if (b.actor==Geyser) m.time=-b.params[0];
+        if (b.actor==Fork || b.actor==Qr || b.actor==Bell) syncReplacement(*this,i,true);
         if (b.actor==ClockHand) {
             poseClock(m,b.flags,puzzle.age,puzzle.red);
             for (unsigned j=0;j<r.info.items;++j)
@@ -684,13 +791,7 @@ bool Game::mechanismStep(Input input,float dt) {
                     m.angle=puzzle.angle;
                     m.angle.y=.0125f*bounded(1-puzzle.sinceHit/3)*sinf(puzzle.sinceHit*781.123f);
                 }
-                unsigned src=b.actor==Bell ? FromBell : b.actor==Fork ? FromFork : FromQR;
-                for (unsigned j=0;j<r.info.items;++j)
-                    if (r.items[j].source()==src) {
-                        auto& show=puzzle.exhibits[j];
-                        m.glitch=show.active() ? show.age : -1;
-                        m.hidden=(progress.solved[location]&(1u<<j)) && !show.active();
-                    }
+                syncReplacement(*this,i,false);
                 break;
             }
             case SpinBlock:

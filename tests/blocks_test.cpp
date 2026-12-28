@@ -189,6 +189,22 @@ void towers() {
         solve();
     }
 }
+void carriedCorner() {
+    g.newGame();
+    begin(AreaZuZuish);
+    auto& r=g.room();
+    r.side=0;
+    set(4,{16.5f,57.5f,13.5f});
+    g.syncBodies();
+    // A .35 gap is supported only with the wider carrying footprint.
+    // Saving this spot as static ground would lose it when the box resets.
+    g.player.pos={15.65f,58.f,13.5f};
+    g.player.grounded=true;
+    g.player.carrying=2;
+    assert(g.standingOn()==4);
+    g.player.carrying=0;
+    assert(g.standingOn()<0);
+}
 void letters() {
     g.newGame();
     begin(AreaZuZuish);
@@ -421,6 +437,7 @@ int main(int argc,char** argv) {
     inventoryMotion();
     nets();
     towers();
+    carriedCorner();
     letters();
     sockets();
     rafts();

@@ -6,14 +6,14 @@ namespace fez {
 
 using Fx=audio::Sound;
 
-void Game::playAt(Fx id,Vec3 at,float gain) {
+void Game::playAt(Fx id,Vec3 at,float gain,float pitch) {
     auto& r=room();
     // SoundEmitter measures screen-space distance from the camera. The
     // drum solo is the ending's song and has no world-space emitter.
     float dx=r.across(at)-r.across(camera),dy=at.y-camera.y;
     float vol=id==Fx::Solo ? .65f : gain*audio::attenuation(dx,dy);
     float pan=id==Fx::Solo ? 0 : fminf(1,fmaxf(-1,dx*zoom()/25));
-    sounds[soundSequence++%CueCapacity]={id,pan,vol};
+    sounds[soundSequence++%CueCapacity]={id,int16_t(pitch*16384),pan,vol};
 }
 
 void Game::change() {
@@ -76,6 +76,7 @@ void Game::clearSceneState(bool sameVisit) {
     // Keep this separate from the story flag that unlocks rotation.
     room().keepFez=glasses() || (location==Elders && fez);
     viewTurn=0;
+    faraway={};
     bands.base=nullptr;
     // All entry paths, including warp gates and the two final villages,
     // execute the same SetHour action before the first frame of the room.

@@ -8,8 +8,10 @@ struct RiftBounds {
     struct Rect {
         float l,b,r,t;
         void include(Rect x) {
-            l=fminf(l,x.l); b=fminf(b,x.b);
-            r=fmaxf(r,x.r); t=fmaxf(t,x.t);
+            if (x.l<l) l=x.l;
+            if (x.b<b) b=x.b;
+            if (x.r>r) r=x.r;
+            if (x.t>t) t=x.t;
         }
     };
     Rect box[16]{};
@@ -20,7 +22,12 @@ struct RiftBounds {
     }
     void pack(float w,float h,float pad) {
         for (auto a:box) {
-            a={fmaxf(-w,a.l-pad),fmaxf(-h,a.b-pad),fminf(w,a.r+pad),fminf(h,a.t+pad)};
+            if (a.l>a.r || a.b>a.t) continue;
+            a={a.l-pad,a.b-pad,a.r+pad,a.t+pad};
+            if (a.l < -w) a.l=-w;
+            if (a.b < -h) a.b=-h;
+            if (a.r>w) a.r=w;
+            if (a.t>h) a.t=h;
             if (a.l>=a.r || a.b>=a.t) continue;
             for (unsigned i=0;i<count;) {
                 auto p=box[i];

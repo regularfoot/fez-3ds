@@ -99,20 +99,20 @@ void prizeStar(const View& v,Vec3 center,float time,float intensity,bool rays) {
 // The map and ELDERS are disjoint from this pass, so all three can
 // share one linear vertex stream. Submit the same stream for both eyes.
 struct ShardStream {
-    static constexpr unsigned MaxWire=7*9*12*6;
-    static constexpr unsigned MaxTrail=(ShardFlight::Capacity-1)*6*6;
+    static constexpr unsigned MaxWire=7*9*12*4;
+    static constexpr unsigned MaxTrail=(ShardFlight::Capacity-1)*6*4;
     static_assert(MaxWire+8*MaxTrail<=NavResources::riftStart);
+    static_assert(MaxWire+8*MaxTrail<=StarField::MaxQuads*4);
     unsigned used=0,first[9]{};
     Vec3 origin{};
     void add(Vec3 p,u32 color) {
-        auto fixed=[](float x){ return int16_t(roundf(fmaxf(-127,fminf(127,x))*256)); };
-        navResources.lines[used++]={fixed(p.x-origin.x),fixed(p.y-origin.y),fixed(p.z-origin.z),
+        navResources.lines[used++]={shardCoordinate(p.x-origin.x),shardCoordinate(p.y-origin.y),shardCoordinate(p.z-origin.z),
             256,0,0,u8(color),u8(color>>8),u8(color>>16),u8(color>>24)};
     }
     void edge(const View& v,Vec3 a,Vec3 b,u32 color) {
         float x=v.right(b)-v.right(a),y=b.y-a.y;
         float k=.25f/(v.pixels*fmaxf(.0001f,sqrtf(x*x+y*y)));
-        for (unsigned q:quad) {
+        for (unsigned q=0;q<4;++q) {
             Vec3 p=q&1 ? b : a;
             float w=q&2 ? k : -k;
             add({p.x-v.nz*w*y,p.y+w*x,p.z+v.nx*w*y},color);
@@ -166,8 +166,6 @@ struct ShardStream {
                 add(curve[prev][j],tint[prev]);
                 add(curve[a][j],tint[a]);
                 add(curve[prev][k],tint[prev]);
-                add(curve[prev][k],tint[prev]);
-                add(curve[a][j],tint[a]);
                 add(curve[a][k],tint[a]);
             }
         }
@@ -194,7 +192,13 @@ struct ShardStream {
         solid(0xffffffff);
         C3D_TexEnvSrc(C3D_GetTexEnv(0),C3D_Both,GPU_PRIMARY_COLOR);
         C3D_DepthTest(true,GPU_GEQUAL,GPU_WRITE_COLOR);
-        if (first[0]) C3D_DrawArrays(GPU_TRIANGLES,0,first[0]);
+        // The shared index buffer expands every four corners to 012,213.
+        // Keep the triangle order for the blended wire and stencil pass.
+        auto drawQuads=[](unsigned start,unsigned count) {
+            C3D_DrawElements(GPU_TRIANGLES,count/4*6,C3D_UNSIGNED_SHORT,
+                             navResources.starIndices+start/4*6);
+        };
+        if (first[0]) drawQuads(0,first[0]);
         if (!flying) return;
         constexpr u8 mark=16;
         C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_ONE,GPU_ONE,GPU_ONE,GPU_ZERO);
@@ -208,11 +212,11 @@ struct ShardStream {
                 C3D_StencilTest(true,GPU_NOTEQUAL,mark,mark,mark);
                 C3D_StencilOp(GPU_STENCIL_KEEP,GPU_STENCIL_KEEP,GPU_STENCIL_REPLACE);
             }
-            C3D_DrawArrays(GPU_TRIANGLES,first[i],count);
+            drawQuads(first[i],count);
             if (stencilAvailable() && i+1<flying) {
                 C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITEMASK(0));
                 C3D_StencilTest(true,GPU_ALWAYS,0,mark,mark);
-                C3D_DrawArrays(GPU_TRIANGLES,first[i],count);
+                drawQuads(first[i],count);
             }
         }
         if (stencilAvailable()) {

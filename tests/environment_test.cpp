@@ -2,13 +2,14 @@
 #include "checksum.hpp"
 #include "audio.hpp"
 #include <vector>
+#include <set>
 #include <cstring>
 
 namespace {
 using namespace fez;
 
 void planes() {
-    unsigned planes=0,repeat=0,cross=0,wet=0,giant=0,stretched=0,animated=0,faces=0;
+    unsigned planes=0,repeat=0,cross=0,wet=0,giant=0,stretched=0,animated=0,faces=0,quads=0;
     for (const auto& r:g.levels) {
         unsigned count=0;
         for (unsigned j=0;j<r.info.sprites;++j) {
@@ -45,18 +46,23 @@ void planes() {
                 assert(s.walk!=s.idle && r.length(s.walk)>0);
             }
         }
+        // Reordering static faces can move a dynamic face across a vertex
+        // page boundary. Count the logical face and all its quads.
+        std::set<std::pair<unsigned,unsigned>> sides;
         for (unsigned i=0;i<r.info.batches;++i) {
             const auto& b=r.batches[i];
             if (b.object<Dynamic || b.start>=r.quadIndices) continue;
             unsigned mask=b.mask&15;
             assert(mask && !(mask&(mask-1)));
-            ++faces;
+            faces+=sides.emplace(b.object,b.mask).second;
+            assert(b.count%6==0);
+            quads+=b.count/6;
         }
         assert(count==r.planeCount);
         planes+=count;
     }
     assert(planes==713 && repeat==468 && cross==111 && wet==246);
-    assert(giant==2 && animated==679 && stretched==3 && faces==2550);
+    assert(giant==2 && animated==679 && stretched==3 && faces==2540 && quads==168090);
     std::printf("OK: %u planes, %u tiled vertically, %u crossed, %u splash animations\n",
                 planes,repeat,cross,wet);
 }

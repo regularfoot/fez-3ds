@@ -1,4 +1,5 @@
 #include "panel.hpp"
+#include "reading_font.hpp"
 #include "room.hpp"
 #include <string.h>
 
@@ -36,7 +37,10 @@ bool Panel::read(FILE* f) {
     }
     if (fread(&creditCount,4,1,f)!=1 || !creditCount || !credits.read(f,creditCount)) return false;
     for (unsigned i=0;i<creditCount;++i) if (credits[i].line[79]) return false;
-    return fgetc(f)==EOF;
+    if (fgetc(f)!=EOF) return false;
+    memset(lowerStars,0,sizeof lowerStars);
+    Canvas::lower(*this,lowerStars).image(Art::Stars,0,0);
+    return true;
 }
 
 const Glyph* Panel::find(char32_t ch, bool zu) const {
@@ -51,6 +55,7 @@ const Glyph* Panel::find(char32_t ch, bool zu) const {
 }
 
 void Canvas::clear(int height) {
+    if (lcd) { memset(lcd,0,320*240*3); return; }
     memset(tile,0,512*((height+7)&~7)*sizeof(*tile));
 }
 void Canvas::rect(int x,int y,int w,int h,unsigned rgb) {
@@ -64,9 +69,8 @@ void Canvas::image(Art art,int x,int y,int w,int h,bool flip) {
     for (int j=0;j<h;++j) {
         int srcY=(flip ? h-1-j : j)*a.h/h;
         for (int i=0;i<w;++i) {
-            unsigned rgba=a.color(i*a.w/w,srcY);
-            if ((rgba&255) && unsigned(x+i)<512 && unsigned(y+j)<256)
-                tile[offset(x+i,y+j)]=rgba;
+            unsigned rgba=a.color(w==a.w ? i : i*a.w/w,srcY);
+            if (rgba&255) put(x+i,y+j,rgba);
         }
     }
 }
@@ -141,12 +145,83 @@ void Canvas::centered(int x,int y,const char16_t* text,unsigned rgb,int scale,in
     }
 }
 
-Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters) const {
+// Keep measurements and rasterization on the same integer pen. The
+// original compact face keeps its half-dot advances and its own rounding.
+static int readingAdvance(const Canvas& c,char16_t ch) {
+    if (keyGlyph(ch)) return 11;
+    if (!c.zu) {
+        auto letter=reading::letter(ch);
+        if (letter.width) return letter.advance();
+    }
+    const Glyph* g=c.font.find(ch,c.zu);
+    return g ? g->advance : 0;
+}
+
+static int lineWidth(const Canvas& c,const char16_t* text,bool large) {
+    if (!large) return (c.width(text)+1)/2;
+    int width=0;
+    for (;*text && *text!=u'\n';++text) width+=readingAdvance(c,*text);
+    return width;
+}
+
+static void readingLine(Canvas& c,int x,int y,const char16_t* text,unsigned color,bool large) {
+    if (!large) {
+        c.smallLabel(x,y,text,color);
+        return;
+    }
+    for (;*text && *text!=u'\n';++text) {
+        char16_t one[]={*text,0};
+        auto g=c.zu ? reading::Letter{} : reading::letter(*text);
+        if (keyGlyph(*text)) {
+            c.smallLabel(x,y+1,one,color);
+        } else if (g.width) {
+            for (int j=0;j<9;++j) {
+                unsigned row=g.row[j];
+                if (!row) continue;
+                for (int i=0;i<g.width;++i)
+                    if (row & (1u<<(g.width-1-i))) c.pixel(x+i+1,y+g.top+j,color);
+            }
+        } else {
+            // Zu and any additional symbols remain on the imported sheet.
+            c.label(x,y,one,color);
+        }
+        x+=readingAdvance(c,*text);
+    }
+}
+
+// Wrap the large face at word boundaries or between Zu glyphs. The buffer has
+// room for two code units per input character including the terminator.
+static char16_t* wrapText(const Canvas& c,const char16_t* src,char16_t* dst,int limit) {
+    while (*src) {
+        const auto* end=src;
+        const char16_t* space=nullptr;
+        int width=0;
+        while (*end && *end!=u'\n') {
+            if (*end==u' ') space=end;
+            width+=readingAdvance(c,*end);
+            if (width>limit && end>src) {
+                if (space && space>src) end=space;
+                break;
+            }
+            ++end;
+        }
+        while (src<end) *dst++=*src++;
+        if (*src) {
+            *dst++=u'\n';
+            if (*src==u' ' || *src==u'\n') ++src;
+        }
+    }
+    *dst=0;
+    return dst;
+}
+
+Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters,bool large) const {
     Canvas c{*this,tiled,p.zu()};
     constexpr int dialogueStep=9;
     if (p.group==Letter) {
-        c.clear(136);
-        c.image(Art::Mail,-34,-20,160,160);
+        c.clear(large ? 216 : 136);
+        if (large) c.image(Art::Mail,-51,-30,240,240);
+        else c.image(Art::Mail,-34,-20,160,160);
         char16_t visible[160]{};
         auto* letter=text(Label::GEEZER_LETTER);
         // The dialogue is authored in capitals, the letter in mixed case.
@@ -158,56 +233,66 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters) const {
             else if (ch==u'ё') ch=u'Ё';
             visible[i]=ch;
         }
-        constexpr int leftMargin=10;
-        int y=9;
+        int leftMargin=large ? 15 : 10;
+        int y=large ? 13 : 9;
         const char16_t* row=visible;
         while (*row) {
             while (*row==u' ' || *row==u'\t') ++row;
-            c.smallLabel(leftMargin,y,row,0x362f25);
-            y+=*row==u'\n' ? 6 : dialogueStep;
+            readingLine(c,leftMargin,y,row,0x362f25,large);
+            y+=*row==u'\n' ? (large ? 9 : 6) : (large ? 13 : dialogueStep);
             while (*row && *row!='\n') ++row;
             if (*row) ++row;
         }
         auto* assist=text(Label::AchievementInTrialResume);
-        c.smallLabel(194,5,assist,0x101010);
-        c.smallLabel(193,4,assist,0x80ff80);
-        return {108,128};
+        readingLine(c,194,5,assist,0x101010,large);
+        readingLine(c,193,4,assist,0x80ff80,large);
+        if (large) return {162,192,true,lineWidth(c,assist,true)+4};
+        return {108,128,false};
     }
     if (p.below()) {
         // The hexahedron speaks in vertical Zu columns. Keep one authored
         // line per column, rotating the two-pixel strokes with the text.
-        c.clear(192);
-        int w=16+8*int(p.topLines),h=40;
+        c.clear(large ? 216 : 192);
+        const int stride=large ? 14 : 8, unit=large ? 1 : 2;
+        char16_t lines[4*48*2];
+        auto* next=lines;
+        int w=16,h=40;
         for (unsigned i=0;i<p.topLines;++i) {
-            int height=16+(c.width(p.upper[i])+1)/2;
+            if (i) *next++=u'\n';
+            next=wrapText(c,p.upper[i],next,large ? 200 : 4096);
+        }
+        for (auto* line=lines;line<next;) {
+            w+=stride;
+            int height=16+lineWidth(c,line,large);
             if (height>h) h=height;
+            while (line<next && *line++!=u'\n') {}
         }
         c.rect(3,0,w-6,h,0);
         c.rect(1,1,w-2,h-2,0);
         c.rect(0,3,w,h-6,0);
-        for (unsigned i=0;i<p.topLines;++i) {
+        auto* ch=lines;
+        for (int x=w-9;ch<next;x-=stride) {
             int pen=0;
-            int x=w-9-8*int(i);
-            for (const auto* ch=p.upper[i];*ch;++ch) {
+            for (;ch<next && *ch!=u'\n';++ch) {
                 const auto* g=find(*ch,true);
                 if (!g) continue;
-                for (int j=0;j<g->height;j+=2)
-                    for (int k=0;k<g->width;k+=2)
+                for (int j=0;j<g->height;j+=unit)
+                    for (int k=0;k<g->width;k+=unit)
                         if (g->rows[j]&(1u<<k))
-                            c.pixel(x-(g->top-1+j)/2,8+(pen+g->left+k)/2,0xffffff);
+                            c.pixel(x-(g->top-1+j)/unit,8+(pen+g->left+k)/unit,0xffffff);
                 pen+=g->advance;
             }
+            if (ch<next) ++ch;
         }
         c.image(Art::Prompt,448,0,8,8);
-        // These columns are already drawn at one pixel per stroke.
-        return {w,h};
+        return {w,h,large};
     }
     c.clear(128);
-    constexpr int pad=6;
-    int step=p.zu() ? 7 : dialogueStep;
+    int pad=large ? 9 : 6;
+    int step=p.zu() ? (large ? 14 : 7) : (large ? 12 : dialogueStep);
     int w=41,h=int(p.topLines)*step+7;
     for (unsigned i=0;i<p.topLines;++i) {
-        int width=(c.width(p.upper[i])+1)/2+pad*2;
+        int width=lineWidth(c,p.upper[i],large)+pad*2;
         if (width>w) w=width;
     }
     if (h<16) h=16;
@@ -221,29 +306,36 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters) const {
     c.image(Art::Tail,w/2-3,h,4,4);
     for (unsigned i=0;i<p.topLines;++i) {
         const auto* line=p.upper[i];
-        c.smallLabel((w-(c.width(line)+1)/2)/2,top+(p.zu() ? 4 : 5)+step*i,line,0xffffff);
+        readingLine(c,(w-lineWidth(c,line,large))/2,top+(p.zu() ? 4 : 5)+step*i,line,0xffffff,large);
     }
     // The button is an independent sprite sharing the page's texture.
     c.image(Art::Prompt,448,0,8,8);
-    return {w,h+4};
+    return {w,h+4,large};
 }
 
-Bubble Panel::scroll(uint32_t* tiled,Label id) const {
+Bubble Panel::scroll(uint32_t* tiled,Label id,bool large) const {
     Canvas c{*this,tiled};
     c.clear(224);
     const auto* s=text(id);
-    int w=c.width(s),rows=1;
+    char16_t wrapped[320];
+    if (large) {
+        // Reserve both curls and a safe margin inside the top LCD.
+        wrapText(c,s,wrapped,346);
+        s=wrapped;
+    }
+    int w=lineWidth(c,s,large),rows=1;
     for (const auto* p=s;*p;++p) {
         if (*p!='\n') continue;
         ++rows;
-        int n=c.width(p+1);
+        int n=lineWidth(c,p+1,large);
         if (w<n) w=n;
     }
     // A and C are 32x32 faces with opposite half-trile offsets. Their
     // painted regions are 20x20 and 16x20, including four-pixel curls.
     // Keep the curls at native resolution even on a multi-line translation.
-    w=w<32 ? 36 : 20+2*((w+3)/4);
-    int body=rows==1 ? 16 : rows*9+2;
+    w=w<=16 ? 36 : 20+2*((w+1)/2);
+    int step=large ? 12 : 9;
+    int body=rows==1 ? (large ? 20 : 16) : rows*step+(large ? 4 : 2);
     const auto& a=picture(Art::ScrollA);
     const auto& b=picture(Art::ScrollB);
     const auto& d=picture(Art::ScrollC);
@@ -261,14 +353,14 @@ Bubble Panel::scroll(uint32_t* tiled,Label id) const {
         for (int x=20;x<w-16;++x)
             copy(b,x,y+4,((x-20)/2)%16,y*16/body);
     // Ink and paper fade at different times in TextScroll.OpenOrClose.
-    int y=128+(body-9*rows)/2+2;
+    int y=128+(body-step*rows)/2+2;
     while (*s) {
-        c.smallLabel((w-(c.width(s)+1)/2)/2,y,s,0);
+        readingLine(c,(w-lineWidth(c,s,large))/2,y,s,0,large);
         while (*s && *s!='\n') ++s;
         if (*s) ++s;
-        y+=9;
+        y+=step;
     }
-    return {w,body+8};
+    return {w,body+8,large};
 }
 
 } // namespace fez

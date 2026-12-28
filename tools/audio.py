@@ -43,7 +43,7 @@ def build(content, output):
     check(len(defs)==len(set(name for _, name, _, _ in defs)) and len(defs)>60, "bank indices")
     fixed=len(defs)
     score=compile_score(content,defs)
-    check(len(defs)<=464,"music bank capacity")
+    check(len(defs)<=473,"music bank capacity")
     def encode(entry):
         kind, name, key, ms = entry
         ms=int(ms)

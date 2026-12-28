@@ -104,13 +104,13 @@ mark globe-ladder
 pad 134 u
 mark globe-attic
 falls 0
-press 64:22 17:20 64:22 0:34 512:27 32:44
+press 64:22 17:20 64:1 65:1 64:20 0:34 512:27 32:44
 check d0
 door globe
 falls 0
 mark return-globe
 wall 0 open
-press 256:27 16:10 256:27 129:10 0:60 129:10 0:15 129:10 0:28
+press 256:27 32:24 0:60 256:27 16:72 129:10 0:8 128:18 129:10 0:8 128:18 64:19
 check d1
 door library_interior
 falls 0
@@ -121,7 +121,7 @@ check d1
 door zu_library
 falls 0
 mark return-library
-press 256:27 16:216 129:10 16:25 1:15 0:60 16:42
+press 256:27 16:215 129:10 0:32 129:10 16:40 1:15 0:60 16:42
 falls 0
 check d2
 mark library-secret

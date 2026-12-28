@@ -93,11 +93,12 @@ void framing() {
             begin(level,entry);
             const auto& r=g.room();
             const auto start=g.camera;
-            for (unsigned scale=Store::MinScale;scale<=Store::MaxScale;++scale) {
+            for (unsigned scale=Store::OriginalScale;scale<=Store::MaxScale;++scale) {
                 g.flow.store.worldScale=scale;
                 g.camera=start;
                 float pixels=g.pixelsPerUnit();
-                if (r.outside()) assert(pixels==4*scale);
+                if (scale==Store::OriginalScale) assert(fabsf(pixels-r.zoom()*(16.f/3))<.001f);
+                else if (r.outside()) assert(pixels==4*scale);
                 for (int k=0;k<90;++k) g.follow(Tick);
                 assert(fabsf(r.across(g.player.pos)-r.across(g.camera))*pixels<=193);
                 assert(fabsf(g.player.pos.y+.5f-g.camera.y)*pixels<=112);

@@ -1,10 +1,10 @@
-press 16:24 17:20 16:15 17:11
+press 16:24 17:20 16:15 512:27 64:22 0:34 33:6
 check i0
-press 32:26
+press 32:5 16:34
 check p 21 49 7 -1 1
 falls 0
 mark first-bridge-bit
-press 32:24 33:38 64:16 0:25
+press 256:27 33:38 64:22 0:29
 check p 26.5 52 15.5 2 2.45
 falls 0
 pad 15
@@ -18,7 +18,7 @@ falls 0
 press 16:72 32:18
 check p 50.5 50 31 3 3.5
 mark last-bend
-press 16:48 17:20 32:15 17:38 16:4
+press 16:48 17:20 32:15 64:22 0:29
 check p 39.5 53 39 3 4
 mark final-span
 press 256:27 17:20 32:15 256:27 512:27 32:8 256:27 64:22 0:29
@@ -33,7 +33,7 @@ check i2
 idle
 bag 182 1 24 7
 falls 0
-press 256:27 32:10 0:24 16:15 129:10 32:27
+press 256:27 129:10 32:8 128:18 32:8 129:10 32:6 128:18 96:17
 check d1
 door zu_city_ruins
 falls 0

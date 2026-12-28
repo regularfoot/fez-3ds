@@ -18,10 +18,11 @@ struct NavResources {
     static constexpr unsigned riftStart=6912;
     static_assert(StarField::MaxQuads*4<=capacity && riftStart%4==0);
     static_assert(riftStart+4096<=StarField::MaxQuads*4);
-    bool holdsStars=false;
+    bool holdsStars=false,holdsRifts=false;
     void uploadLines(unsigned count,bool stars=false,unsigned first=0) {
         if (count) GSPGPU_FlushDataCache(lines+first,count*sizeof(Vertex));
         holdsStars=stars;
+        if (first<rainStart && first+count>riftStart) holdsRifts=false;
     }
     static constexpr unsigned rainStart=4*(StarField::MaxQuads-RainSystem::Drops-RainSystem::Splashes);
     static_assert(rainStart>=riftStart+4096);

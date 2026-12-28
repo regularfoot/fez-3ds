@@ -91,7 +91,9 @@ Result inspect(const char* root,Progress progress) {
     // and uses its original four-sided level data until the owner imports.
     bool legacy=bytes==20+legacyCount*sizeof(Entry) && index.version==12 && index.files==legacyCount;
     bool views=bytes==20+viewCount*sizeof(Entry) && index.version==13 && index.files==viewCount;
-    bool current=bytes==sizeof(index) && index.version==14 && index.files==count;
+    // v15 keeps the v14 file table. The QUANTUM atlas identifies its
+    // own surface layout so existing SD installs still load.
+    bool current=bytes==sizeof(index) && (index.version==14 || index.version==15) && index.files==count;
     if (!valid || (!legacy && !views && !current) || memcmp(index.magic,"FEZ3DATA",8) ||
         index.checksum!=crc32(index.table,index.files*sizeof(Entry)))
         return {Status::Incompatible,"manifest.f3d"};

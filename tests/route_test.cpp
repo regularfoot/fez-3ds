@@ -382,6 +382,15 @@ static void checkCornerAnchor() {
     std::printf("OK: %u corner grips, both facings, rotated ledges and all eight pull frames\n",cases);
 }
 
+static void descend() {
+    advance(1,drop);
+    if (p.clip==Lower) {
+        advance(36);
+        assert(p.clip==HangBack);
+        advance(1,{0,false,false,-1});
+    }
+}
+
 int main(int argc, char** argv) {
     assert(argc==2);
     checkRitualFades();
@@ -439,7 +448,7 @@ int main(int argc, char** argv) {
     through(Village);
     rising(83,18);
     assert(p.pos.y==23 && p.grounded);
-    advance(1,drop);
+    descend();
     advance(50);
     assert(p.pos.y==20 && p.grounded);
     // Reach the next floor from the roof, then ascend the actual ladder to Y=28.
@@ -473,7 +482,7 @@ int main(int argc, char** argv) {
     assert(p.grounded && p.pos.y==40);
     walk(20.5f);
     for (float height: {36.f,28.f,25.f,24.f,20.f}) {
-        advance(1,drop);
+        descend();
         advance(80);
         if (p.pos.y!=height || game.falls)
             std::fprintf(stderr,"drop: expect %.1f, at (%g,%g,%g), clip %d, falls %u, level %u\n",

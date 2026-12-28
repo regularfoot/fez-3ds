@@ -309,10 +309,31 @@ Vec3 Game::gem() const {
 
 Vec3 Game::hero() const {
     Vec3 p=player.pos;
-    if (player.clip==Hoist || player.clip==PullFront) {
-        // The rise is already drawn into these sheets. Keep the final
-        // soles on the lip while the collision body moves up behind them.
-        float padding=player.clip==Hoist ? 9.f : 8.f;
+    if (player.clip==OverLadder) {
+        // The seven frames already contain the horizontal travel.
+        const auto& r=room();
+        return r.point(r.across(player.hoistFrom)+(player.left ? -6.f : 6.f)/16,
+                       player.hoistTo.y-1.f/16,r.depth(p));
+    }
+    if (player.clip==Lower) {
+        // The entire descent is in the sheet. Its final cel has one more
+        // transparent row under the feet than the resting back grab.
+        p.y=player.hoistTo.y-10.f/16;
+        return p;
+    }
+    if (player.changingGrip()) {
+        const auto& r=room();
+        float facing=player.left ? -1.f : 1.f;
+        float lip=r.across(p)+(player.clip==LowerCorner ? -facing : facing)*player.lipReach;
+        float offset=player.clip==LowerCorner ? -2.5f : player.clip==CornerToBack ? -4.f : -2.f;
+        return r.point(lip+facing*offset/16,player.hoistTo.y-9.f/16,r.depth(p));
+    }
+    if (player.clip==HangBack || player.clip==HangFront ||
+        player.clip==ShimmyBack || player.clip==ShimmyFront ||
+        player.clip==Hoist || player.clip==PullFront) {
+        // Anchor the entire sequence to the lip, not to the collision feet.
+        // PullFront omits the transparent bottom row of the other sheets.
+        float padding=player.clip==PullFront ? 8.f : 9.f;
         p.y=player.hoistTo.y-padding/16.f;
         return p;
     }

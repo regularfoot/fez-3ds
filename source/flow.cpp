@@ -109,7 +109,7 @@ unsigned Flow::rows() const {
         case S::Slots: case S::CopyFrom: case S::CopyTo:
         case S::Clear: case S::Management: return 3;
         case S::Corrupt: case S::Audio: return 2;
-        case S::Settings: return 4+stereoUnlocked;
+        case S::Settings: return 5+stereoUnlocked;
         default: return 0;
     }
 }
@@ -179,10 +179,12 @@ void Flow::select(Game& g) {
             } else if (choice==2 || choice==3) {
                 unsigned& value=choice==2 ? store.frontDepth : store.backDepth;
                 value=(value+1)%(Store::MaxDepth+1);
-            } else if (stereoUnlocked && choice==4) {
+            } else if (choice==4) {
+                store.largeText=!store.largeText;
+            } else if (stereoUnlocked && choice==5) {
                 store.anaglyph=!store.anaglyph;
             }
-            else store.worldScale=store.worldScale==Store::MaxScale ? Store::MinScale : store.worldScale+1;
+            else store.worldScale=store.worldScale==Store::MaxScale ? Store::OriginalScale : store.worldScale+1;
             ++version;
             break;
         case S::Audio: break;
@@ -353,7 +355,7 @@ bool Flow::advance(Game& g,Input in,float dt) {
                 ++version;
             }
         } else if (choice!=1) select(g);
-        else if ((d<0 && store.worldScale>Store::MinScale) || (d>0 && store.worldScale<Store::MaxScale)) {
+        else if ((d<0 && store.worldScale>Store::OriginalScale) || (d>0 && store.worldScale<Store::MaxScale)) {
             if (d<0) --store.worldScale; else ++store.worldScale;
             play(d>0 ? Cue::Raise : Cue::Lower);
             ++version;

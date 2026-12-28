@@ -20,7 +20,7 @@ static void checkCache(unsigned limit) {
         a.sound=b.sound=i;
         const auto& s=mixer.sample[i];
         if (small.fxOffset[i]<small.fxBytes) {
-            assert(small.fxOffset[i]+small.sample[i+1].offset-s.offset<=small.fxBytes);
+            assert(small.fxOffset[i]+s.bytes()<=small.fxBytes);
             ++count;
         }
         for (a.pos=0;a.pos<s.frames;a.pos=a.decoder.end) {
@@ -35,7 +35,110 @@ static void checkCache(unsigned limit) {
     std::printf("OK: %u cached effects with %u bytes, all %u effects match block by block\n",
                 count,limit,Effects);
 }
+
+static void checkReservations() {
+    // Keep an unfinished page pinned through a full cache turnover. A
+    // demand read may win the race but must never see partial data.
+    const auto& s=small.sample[Effects];
+    auto* pending=small.reserve(s,0);
+    assert(pending && !small.cached(s.offset));
+    for (unsigned i=0;i<StreamPages+2;++i) {
+        Lane lane{};
+        lane.sound=i;
+        assert(small.fetch(lane));
+        assert(pending->requested && pending->first==s.offset && !small.cached(s.offset));
+    }
+    Lane lane{};
+    lane.sound=Effects;
+    assert(small.fetch(lane));
+    auto* hit=small.cached(s.offset);
+    assert(hit && hit!=pending && pending->read(small.file));
+    assert(small.publish(pending,true)==hit && !pending->requested && !pending->end);
+
+    // A very short final page must not delay the next loop. Preload
+    // the two pages at the end but discard the start of the sample.
+    unsigned n=s.bytes()/Block;
+    assert(n>35);
+    for (auto& page:small.cache) page.end=page.stamp=0;
+    for (unsigned block=n-34;block<n;block+=32) {
+        auto* page=small.reserve(s,block);
+        assert(page && small.publish(page,page->read(small.file)));
+    }
+    auto& loop=small.lanes[Voices];
+    loop.left=loop.right=1;
+    loop.pos=(n-6)*s.perBlock();
+    auto* wrap=small.nextPage();
+    assert(wrap && wrap->first==s.offset);
+    assert(!small.publish(wrap,false) && !small.cached(s.offset) && !wrap->requested);
+    assert(small.prefetch() && small.cached(s.offset));
+}
+
+static void checkStreaming() {
+    // Play first visits and returns across a song change, shared clock,
+    // ambience wrap and a scheduled restart. Keep one mixer demand-only.
+    static Mixer direct,warm,slow;
+    assert(direct.open("build/data/audio.bin",0));
+    assert(warm.open("build/data/audio.bin",0));
+    assert(slow.open("build/data/audio.bin",0));
+    FILE* reader=std::fopen("build/data/audio.bin","rb");
+    assert(reader);
+    Stream* queued=nullptr;
+    unsigned remaining=0,misses=0;
+    const unsigned route[]={2*fez::WaterTower+2,2*fez::PivotWater+2,2*fez::IndustrialHub+2,
+                            2*fez::PivotWater+1,2*fez::IndustrialHub+1,0};
+    int16_t original[BufferFrames*2],ahead[BufferFrames*2];
+    unsigned demand=0,bursts=0;
+    for (unsigned i=0;route[i];++i) {
+        Mix msg{};
+        msg.score={route[i],12,16,.65f,.73f};
+        unsigned duration=(i ? 42 : 5)*Rate/BufferFrames;
+        for (unsigned n=0;n<duration;++n) {
+            unsigned before=warm.pageReads;
+            direct.render(msg,original,BufferFrames);
+            warm.render(msg,ahead,BufferFrames);
+            assert(!std::memcmp(original,ahead,sizeof ahead));
+            assert(direct.scoreTime==warm.scoreTime && !direct.errors && !warm.errors);
+            if (i) {
+                demand+=warm.pageReads-before;
+                bursts+=warm.pageReads-before>1;
+            }
+            before=warm.pageReads;
+            bool door=(duration-n)*BufferFrames<=fez::Faraway::Enter*Rate;
+            unsigned upcoming=door ? route[i+1] : 0;
+            bool read=warm.prefetch(upcoming);
+            assert(warm.pageReads-before==unsigned(read));
+            // A second cursor returns one page at a time after 96 ms,
+            // longer than the entire hardware queue.
+            if (queued && !--remaining) {
+                assert(slow.publish(queued,queued->read(reader)));
+                queued=nullptr;
+            }
+            before=slow.pageReads;
+            slow.render(msg,ahead,BufferFrames);
+            assert(!std::memcmp(original,ahead,sizeof ahead));
+            assert(direct.scoreTime==slow.scoreTime && !slow.errors);
+            if (i) misses+=slow.pageReads-before;
+            if (!queued) {
+                queued=slow.nextPage(upcoming);
+                remaining=6;
+            }
+        }
+    }
+    if (queued) assert(slow.publish(queued,queued->read(reader)));
+    std::fclose(reader);
+    assert(!misses && slow.pageReads<=direct.pageReads+2*StreamPages);
+    assert(!bursts && direct.pageReads>100 && demand<direct.pageReads/10);
+    // No repeated speculative reads or unbounded growth at transitions.
+    assert(warm.pageReads<=direct.pageReads+2*StreamPages);
+    std::printf("OK: Industrial streaming, %u demand reads, %u bursts, %u misses at 96 ms, exact stereo output\n",
+                demand,bursts,misses);
+    direct.close();
+    warm.close();
+    slow.close();
+}
+
 int main(int argc,char** argv) {
+    checkStreaming();
     {
         OutputGain level{};
         int samples[512]{};
@@ -67,11 +170,15 @@ int main(int argc,char** argv) {
     {
         assert(small.open("build/data/audio.bin",0));
         Mix silent{};
+        silent.score={2*fez::PivotWater+2,12,16,.65f,.73f};
         silent.cue(Sound::Jump);
         silent.stems[unsigned(Sound::Ambience)-Effects]=1;
         silent.volumes(0,0);
         int16_t out[BufferFrames*2];
         small.render(silent,out,BufferFrames);
+        unsigned before=small.pageReads;
+        assert(!small.prefetch(2*fez::IndustrialHub+2) && small.pageReads==before);
+        checkReservations();
         small.close();
         for (auto v:out) assert(v==0);
     }

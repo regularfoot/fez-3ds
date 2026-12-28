@@ -1,9 +1,9 @@
-press 129:10 32:48 0:60 32:264 0:60 32:144 0:60 256:27 32:10 256:27 16:14 128:18 129:10 0:60 32:44 16:40
+press 129:10 32:48 0:60 32:264 0:60 32:144 0:60 256:27 32:10 256:27 16:19 128:18 16:24 32:24 129:10 0:8 128:18 96:16
 check d0
 door clock
 falls 0
 mark clock-hall
-press 16:13 17:38 64:22 17:20 32:9 16:12 64:22 0:29
+press 16:24 17:20 32:15 0:60 17:38 64:22 0:29
 check p 31.5 16.98 24.5 2 .41
 falls 0
 mark first-watcher
@@ -31,7 +31,7 @@ press 16:13 256:27 16:13 80:19 256:27 16:13 17:20 128:18 80:19 17:8 0:33
 check y 0 27 0 -1 1
 mark clock-27
 falls 0
-press 16:10 17:14 0:60 33:20 0:34
+press 17:20 0:60 32:10 1:15 0:35
 check y 0 31 0 -1 1
 mark clock-31
 falls 0
@@ -39,7 +39,7 @@ press 256:27 80:150
 check p 49 31 28 0 .45
 falls 0
 mark first-clock-switch
-pad 63
+pad 18
 walk 47.8
 press 0:8 1024:45 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 1280:1 1024:48 0:48
 falls 0
@@ -82,11 +82,11 @@ press 256:27 17:20 64:6 256:27 64:6 256:27 128:18 33:20 32:5 256:27 512:27 64:22
 check c 36.5 54 35.5 3 1.8
 mark last-vines
 falls 0
-press 128:18 256:27 512:27 17:20 64:9
+press 128:18 256:27 512:27 17:20 96:17
 check c 35.5 56 36.5 3 1.12
 mark last-spiral-vine
 press 33:20 32:7
-press 64:43
+press 64:1 65:1 64:41
 check y 0 58 0 -1 1
 falls 0
 mark clock-roof
@@ -121,7 +121,7 @@ check p 31.5 58 49.5 0 .45
 falls 0
 hand 1 closed
 mark hand-blue-wait
-suspend 55
+suspend hand 1
 pad 32
 hand 1 open
 appearance 2 stars
@@ -147,7 +147,7 @@ check p 51.5 58 25.5 0 .45
 falls 0
 hand 2 closed
 mark hand-green-wait
-suspend 165
+suspend hand 2
 pad 32
 hand 2 open
 appearance 3 stars
@@ -173,7 +173,7 @@ check p 55.5 58 45.5 0 .45
 falls 0
 hand 3 closed
 mark hand-white-wait
-suspend 2160
+suspend hand 3
 pad 32
 hand 3 open
 appearance 4 stars

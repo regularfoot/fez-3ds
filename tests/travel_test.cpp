@@ -542,7 +542,15 @@ void approach(float x,bool jump,bool grip) {
         tick(pad);
         if (g.page>=0 || p.hanging>=0 || g.busy()) break;
     }
-    if (grip) wait(28,Up);
+    if (grip) {
+        // Reach includes a pull-up. A held Up now waits for the entire
+        // catch, so deliberately press A, or release Up and press it
+        // again if A was still held at contact.
+        if (p.hanging>=0 && p.upHeld && !p.changingGrip()) {
+            tick(!path.empty() && (path.back().buttons()&A) ? 0 : A|Up);
+            wait(27,Up);
+        } else wait(28,Up);
+    }
     settle();
 }
 
@@ -553,6 +561,16 @@ void run(const std::string& raw) {
     std::istringstream input(command);
     std::string op;
     if (!(input>>op)) return;
+    // Targets are local to the room. A fall can reload a neighbouring
+    // room where the same item index has already been collected.
+    static int pressRoom=-1;
+    if (op=="press") {
+        if (pressRoom<0) pressRoom=int(g.location);
+    } else if (op=="check") {
+        expect(pressRoom<0 || pressRoom==int(g.location),"room changed during controller sequence");
+    } else if (op!="mark" && op!="falls" && op!="idle" && op!="bag") {
+        pressRoom=-1;
+    }
     if (op=="boot") {
         expect(path.empty(),"boot must precede all input");
         fromBoot=true;
@@ -973,9 +991,22 @@ void run(const std::string& raw) {
         approach(x,op!="walk",op=="reach");
     } else if (op=="suspend") {
         // Only the simulated real-time clock advances while suspended.
+        expect(g.location==AreaClock && g.replayEpoch && p.grounded && !g.busy(),command);
         unsigned minutes=0;
-        expect(g.location==AreaClock && g.replayEpoch && p.grounded && !g.busy() &&
-               (input>>minutes) && minutes && minutes<=probe::InputTape::Week,command);
+        input>>std::ws;
+        if (input.peek()=='h') {
+            // Door flights change our arrival time. Record an ordinary lid
+            // closure to the next quarter turn of the requested hand.
+            std::string target;
+            unsigned i=0;
+            expect((input>>target>>i) && target=="hand" && i>=1 && i<=3,command);
+            constexpr unsigned periods[]={1,60,1440,probe::InputTape::Week};
+            auto period=periods[i];
+            unsigned now=unsigned(std::round(g.clockSeconds()/60))%period;
+            minutes=period/4+period-now;
+            if (minutes>period) minutes-=period;
+        } else expect(bool(input>>minutes),command);
+        expect(minutes && minutes<=probe::InputTape::Week,command);
         uint32_t now=g.calendar();
         tick(probe::InputTape::Suspend|minutes);
         expect(g.calendar()-now>=minutes*60 && g.calendar()-now<=minutes*60+1,command);
@@ -1021,7 +1052,13 @@ void run(const std::string& raw) {
         unsigned count;
         expect((input>>count) && count==g.owlCount(),command);
     } else if (op=="idle") settle();
-    else if (op=="drop") { tick(A|Down); settle(); }
+    else if (op=="drop") {
+        tick(A|Down);
+        // A clear lip first lowers Gomez onto his hands. Release the
+        // pad before the second Down so the tape contains a fresh press.
+        if (p.clip==Lower) { tick(); tick(Down); }
+        settle();
+    }
     else if (op=="door") {
         std::string expected;
         input>>expected;

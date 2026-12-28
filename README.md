@@ -6,15 +6,15 @@
 
 An unofficial native C++ port of FEZ for Nintendo 3DS. Stereoscopic 3D works during regular play, turns and first-person exploration with the sunglasses. The lower screen shows your progress, map information and treasure maps.
 
-Use Settings to adjust depth in front of and behind the screen independently in 10% steps. Both default to 50%. The 3DS slider still controls overall strength.
+Use Settings to adjust depth independently in 10% steps. The defaults are 50% in front of the screen and 100% behind it. The 3DS slider still controls overall strength.
 
-**Version 1.0.2 · 64 cubes.** A continuous controller replay reaches both endings, collects 32 cubes, 32 anti-cubes, 3 heart pieces, 4 artifacts and 9 maps, and turns all 138 map nodes gold. The clock tower test simulates time with the lid closed.
+**Version 1.0.3 · 64 cubes.** A continuous controller replay reaches both endings, collects 32 cubes, 32 anti-cubes, 3 heart pieces, 4 artifacts and 9 maps, and turns all 138 map nodes gold. The clock tower test simulates time with the lid closed.
 
-The 1.0.2 Atlas test build passed **1,968 of 1,968 checkpoints** on a physical Old 3DS with no falls. The accelerated run compared gameplay and progress with the Mac reference across 153 locations. All 31,120 rendered frames stayed in stereo. Atlas skips frames between checkpoints, so these results do not measure real-time FPS. [Release notes](https://github.com/regularfoot/fez-3ds/blob/v1.0.2/docs/release-1.0.2.md) · [Test coverage](docs/testing.md)
+The full campaign replay passed on Mac with **all 138 map nodes gold** and no falls. During development, a physical Old 3DS passed 1,968 campaign checkpoints and 321 shorter routes. The final fixes were checked locally. These accelerated tests do not measure gameplay FPS. [Release notes](https://github.com/regularfoot/fez-3ds/blob/v1.0.3/docs/release-1.0.3.md) · [Test coverage](docs/testing.md)
 
 The controller replay visits 153 scenes. Three additional scenes in the source data have no known incoming route and are loaded separately. The [local coverage report](docs/testing.md#сводка-по-локациям) lists each scene, its rewards and the evidence collected for it.
 
-Version 1.0.2 reads F3S2 slots and writes F3S3. Keep a backup for use with earlier versions.
+Version 1.0.3 reads F3S2 and F3S3 saves and writes F3S3. Keep a backup for use with earlier versions.
 
 **Bring your own PC copy of FEZ 1.12.** The executable and desktop importer ship without game data. Conversion runs locally on your computer. Keep both the original packs and the converted files private.
 
@@ -31,7 +31,7 @@ We verified the 178 MiB New 3DS mode in Azahar. The `.3dsx` budget depends on ho
 
 ## Install
 
-Go to the [v1.0.2 downloads](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.2) and choose one of the two installation methods. Both use the same save slots. Back up `3ds/fez` first and allow 1.5 GiB free on the card.
+Go to the [v1.0.3 downloads](https://github.com/regularfoot/fez-3ds/releases/tag/v1.0.3) and choose one of the two installation methods. Both use the same save slots. Back up `3ds/fez` first and allow 1.5 GiB free on the card.
 
 ### Standalone installer
 
@@ -43,9 +43,9 @@ This option includes the 3DSX and Mini CIA. Python and the conversion tools run 
 
 ### Python importer
 
-Use `fez-3ds-v1.0.2.zip` for the Python workflow on macOS, Windows or Linux. For HOME Menu, download the separate `FEZ-Mini.cia` and install it with FBI.
+Use `fez-3ds-v1.0.3.zip` for the Python workflow on macOS, Windows or Linux. For HOME Menu, download the separate `FEZ-Mini.cia` and install it with FBI.
 
-**Upgrading a development build.** Back up `3ds/fez` and import again with the included tool. Data format 14 includes `boot.bin` for faster loading and the original light mask, plus `vistas.bin` for distant islands. Formats 12 and 13 still load. To use the new effects and faster startup, run the matching importer. The progress bar tracks the files checked and loaded. Keep the files in `3ds/fez` that hold your saves.
+**Existing players can keep their data and saves.** Formats 12–14 still load. To restore the original textures on the top and bottom of QUANTUM blocks in first person, reimport from your copy of FEZ with the 1.0.3 importer (format 15). Older packs use flat colours on those faces. Format 14 and later also include the distant island views.
 
 1. Use the executable and importer from the same release archive or [build both from source](#build-from-source). The published **v0.1.0-alpha** ends at the four-cube door. Back up `3ds/fez` and reimport the data when upgrading from that release.
 2. Open your FEZ installation. Its `Content` directory must contain `Essentials.pak`, `Updates.pak`, `Other.pak` and `Music.pak`. Keep `Sounds/SoundLevels.sdl` if present for the original mix. The importer uses the default text table from your copy. Tested with the Russian Windows and English macOS copies. On macOS, look inside FEZ.app under `Contents/MacOS/Content`.
@@ -103,13 +103,13 @@ On Windows the importer can also use a libarchive-compatible `tar.exe`. GNU tar 
 
 ### Updating an existing SD card
 
-Back up the entire `3ds/fez` folder before updating. For B40 with verified format 14 data, replace only `3ds/fez/fez.3dsx`. When upgrading from Four Cubes, use the importer in this archive to rebuild the data from your copy of FEZ. Keep your original saves backed up until you have checked your progress in the new build.
+Back up the entire `3ds/fez` folder. For Homebrew Launcher, replace `3ds/fez/fez.3dsx` with the one in `fez-3ds-v1.0.3.zip`. For HOME Menu, install the new `FEZ-Mini.cia` with FBI. If you use both, update both. The 1.0.2 data pack still works. For a Four Cubes installation or data older than format 12, use the new importer to rebuild the pack from your copy of FEZ.
 
 ### Troubleshooting
 
 - **Game data required** — check the directory above. Choosing `3ds/fez` as the SD root creates a second nested path. Raw PAK files cannot be loaded by the console.
 - **Incomplete data or version mismatch** — run **Verify SD** or `--verify`, then import again with the matching release. The console checks the index and sizes at startup. The desktop verifier checks all contents.
-- **Updating** — back up `3ds/fez` first. Replace only `fez.3dsx` for a compatible build. Reimporting replaces only `data` after verification. Save slots `slot1.a` through `slot3.b` and `settings.v1` live beside it. If an interruption left `data.previous`, keep a backup and inspect it before trying again.
+- **Keeping your saves** — the importer replaces `data` only after verification. Save slots `slot1.a` through `slot3.b` and `settings.v1` live beside it. If an interruption left `data.previous`, keep a backup and inspect it before trying again.
 - **No audio** — sound requires a working DSP setup. Firmware is not bundled. The game can continue silently.
 - **Reporting a bug** — include the version, console model or emulator version, scene, 3D slider position and reproduction steps. Please omit game packs, converted data and saves.
 
@@ -130,8 +130,13 @@ Back up the entire `3ds/fez` folder before updating. For B40 with verified forma
 | World map after the tutorial | SELECT to open, Circle Pad to pan, drag horizontally to rotate or vertically to tilt on the touch screen. The C Stick also rotates and tilts. ZL / ZR or X / A to zoom |
 | Pause | START |
 | World scale | Settings → World Scale. Use Left / Right or A, then back out with B. |
+| Text size | Settings → Text Size. Choose 1× or 1.4× (default) for dialogue, hints and letters. The larger font uses a dedicated pixel grid. |
 
-The five steps from 1× to 2× control outdoor gameplay. The default is 1.5×. At 1× and 2×, one source pixel spans one and two LCD pixels per axis respectively in a straight view. Interiors, fixed cameras and scripted zooms keep their own framing. The lower-screen counters stay on the left before and after the map tutorial.
+World Scale defaults to **1×**. Press Left once from 1× to select **Original**. This follows the camera scale set by each level, including interiors. Levels without their own setting inherit the previous camera scale.
+
+The five fixed options from 1× to 2× in 0.25× steps apply outdoors. At 1×, a texture pixel fills one screen pixel in a straight view. At 2×, it fills a 2×2 square. With these options, interiors keep their handheld framing. Scripted camera moves and the first-person view keep their own controls in every mode.
+
+The lower-screen counters stay on the left before and after the map tutorial.
 
 ## Build from source
 

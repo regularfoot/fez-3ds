@@ -51,6 +51,6 @@ if [ "$stem" = fez ] && { [ -d "$art" ] || [ -n "${FEZ_HOME_ART:-}" ]; }; then
 else
     "$C/banner" makebanner -i "$T/mark.png" -a "$T/quiet.wav" -o "$T/public.bnr"
 fi
-"$C/makerom" -f cia -o "$T/mini.cia" -rsf "$rsf" -elf "../build/$stem.elf" -icon "$T/public.icn" -banner "$T/public.bnr" -DREMASTER=1026 -major 1 -minor 0 -micro 2
-python3 -B ../tools/check_mini.py "$T/mini.cia" "$T/public.icn" "$T/public.bnr" 1026 "$@"
+"$C/makerom" -f cia -o "$T/mini.cia" -rsf "$rsf" -elf "../build/$stem.elf" -icon "$T/public.icn" -banner "$T/public.bnr" -DREMASTER=1027 -major 1 -minor 0 -micro 3
+python3 -B ../tools/check_mini.py "$T/mini.cia" "$T/public.icn" "$T/public.bnr" 1027 "$@"
 cp "$T/mini.cia" "../build/$name.cia"

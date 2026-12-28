@@ -3,6 +3,7 @@
 // play from the bed is covered separately by the travel-test input tapes.
 #include "world_fixture.hpp"
 #include "checksum.hpp"
+#include "vistas.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cmath>
@@ -31,6 +32,43 @@ void facadeContacts() {
     }
     for (float x:{24.5f,25.5f}) assert(tower.floorAt(x,90.99f,-24.5f,91));
     std::puts("OK: sewer and pyramid wall seams mask depth without catching feet, roofs retained");
+}
+void mineResume() {
+    // Test the old blue wall contact before and after the HugWalls push.
+    // A real save on the shelf below must still restore in place.
+    for (unsigned entry:{0u,1u}) for (float x:{23.5f,24.502f,25.5f}) {
+        g.newGame();
+        begin(AreaMineA,entry);
+        auto& r=g.room();
+        g.progress.visit(AreaMineA);
+        // Coming back from MINE_WRAP requires blasting the gates first.
+        if (entry) {
+            for (unsigned i=0;i<r.bodyCount;++i)
+                if (r.bodies[i].actor==Breakable) g.clearWall(i);
+            g.syncBodies();
+        }
+        Save save{};
+        save.capture(g);
+        bool shelf=x==25.5f;
+        save.side=1;
+        save.x=x;
+        save.y=shelf ? 42.f : 45.f;
+        save.z=25.5f;
+        assert(save.valid() && (save.flags&Save::HasPosition));
+        save.restore(g);
+        assert(g.location==AreaMineA && g.entry==entry && !g.player.background);
+        assert(save.history.destroyed[AreaMineA]==g.history.destroyed[AreaMineA]);
+        assert(!std::memcmp(&save.progress,&g.progress,sizeof(save.progress)));
+        auto expected=shelf ? Vec3{save.x,save.y,save.z} : r.doorway(entry);
+        auto start=g.player.pos;
+        assert(r.side==(shelf ? save.side : r.doors[entry].side));
+        assert(std::hypot(start.x-expected.x,start.y-expected.y,start.z-expected.z)<.001f);
+        for (int i=0;i<60;++i) g.tick({});
+        assert(g.location==AreaMineA && !g.falls && g.player.grounded &&
+               fabsf(g.player.pos.y-expected.y)<.001f);
+    }
+    g.newGame();
+    std::puts("OK: previous mine wall saves return to both entrances, valid shelf retained");
 }
 void walkRunTiming() {
     begin(Village);
@@ -178,6 +216,77 @@ void graph() {
                 LocationCount,g.story.nodeCount,end,paths,steps);
 }
 
+// Track the very same return doorway on the quarter-scale vista and
+// on the receiving room. Neither the old camera origin nor the view
+// direction is generally shared by these two coordinate systems.
+void farawayViews(const char* root) {
+    auto* file=std::fopen((std::string(root)+"/vistas.bin").c_str(),"rb");
+    distant::Index index;
+    assert(index.read(file));
+    std::vector<Vertex> vertices(distant::Page::Capacity);
+    std::vector<uint8_t> pixels(distant::Page::Bytes);
+    unsigned links=0,shots=0,wet=0;
+    g.newGame();
+    for (unsigned l=0;l<LocationCount;++l) {
+        auto& r=g.levels[l];
+        distant::Page page;
+        if (index.has(l)) assert(index.load(file,l,page,vertices.data(),pixels.data()));
+        for (unsigned j=0;j<r.info.portals;++j) {
+            const auto& d=r.doors[j];
+            if (!d.far()) continue;
+            const auto* vista=page.forSide(d.side);
+            assert(vista && vista->waterLocked()==d.waterLocked());
+            ++links;
+            wet+=d.waterLocked();
+            const auto& next=g.levels[d.target];
+            const auto& back=next.doors[next.entrance(d.targetDoor)];
+            Vec3 mid{next.info.width/2,next.info.height/2,next.info.depth/2};
+            float x=Room::across(back.side,mid);
+            for (unsigned scale=Store::OriginalScale;scale<=Store::MaxScale;++scale) {
+                g.flow.store.worldScale=scale;
+                for (int lowered=0;lowered<=int(d.waterLocked());++lowered) {
+                    begin(l,j);
+                    g.history.waterOffset(lowered ? -4 : 0);
+                    g.camera=r.point(d.center()+1,d.bottom+2,d.depth);
+                    g.beginDoor(j);
+                    auto& f=g.faraway;
+                    assert(f.active() && f.zoom()==g.zoom());
+                    auto start=vista->focus(g);
+                    assert(r.across(start)==r.across(g.camera) && start.y==g.camera.y);
+                    f.time=0;
+                    auto focus=vista->focus(g);
+                    auto screen=vista->center(focus,r.zoom(),g.history.waterOffset(),30);
+                    float horizontal=r.across(screen)-r.across(focus)+(back.center()-x)/4;
+                    float vertical=screen.y-focus.y+(back.bottom-mid.y)/4;
+                    float headroom=.5f+4/next.fieldZoom(scale);
+                    assert(fabsf(horizontal)<.0001f && fabsf(4*vertical+headroom)<.0001f);
+                    f.time=Faraway::Reveal-.0001f;
+                    float projected=f.zoom()/4;
+                    f.time=Faraway::Reveal;
+                    assert(fabsf(f.zoom()-projected)<.001f);
+                    f.time=Faraway::Duration;
+                    assert(fabsf(f.zoom()-next.fieldZoom(scale))<.0001f);
+                    ++shots;
+                }
+            }
+        }
+    }
+    std::fclose(file);
+    assert(links==63 && wet>0);
+    g.flow.store.worldScale=Store::DefaultScale;
+    // v12 and v13 have no distant thumbnails. They must never show an
+    // empty sky in place of a landscape.
+    g.hasLandscapes=false;
+    int lighthouse=g.levels[Nature].entrance(0);
+    assert(lighthouse>=0 && g.levels[Nature].doors[lighthouse].target==Lighthouse);
+    begin(Nature,lighthouse);
+    g.beginDoor(lighthouse);
+    g.simulate({},Tick);
+    assert(!g.faraway.active() && g.fade>0);
+    g.hasLandscapes=true;
+    std::printf("OK: %u faraway doors, %u camera alignments across scales and tides\n",links,shots);
+}
+
 void doors() {
     g.newGame();
     // These are repeat crossings. First-visit dialogue locks and gates
@@ -255,7 +364,27 @@ void doors() {
                 assert(g.location==l && g.cinematic() && g.phase==Playing);
                 continue;
             }
-            for (unsigned k=0;k<320 && g.phase!=Playing;++k) g.simulate({},Tick);
+            bool flew=false,arrived=false,faded=false;
+            unsigned before=g.transitions;
+            for (unsigned k=0;k<(d.far() ? 500u : 320u) && g.phase!=Playing;++k) {
+                g.simulate({},Tick);
+                faded|=g.fade>0;
+                if (g.phase==Approaching || g.phase==Playing) continue;
+                assert(g.faraway.active()==d.far());
+                if (d.far()) {
+                    assert(g.fade==0 && !g.canRotate());
+                    if (g.phase==Leaving) {
+                        assert(g.location==l && g.player.clip==EnterDoor);
+                        flew|=g.faraway.landscape();
+                    } else {
+                        assert(flew && g.player.clip==ExitDoor && g.location==d.target);
+                        assert(fabsf(g.camera.y-g.player.pos.y-.5f-4/g.zoom())<.001f);
+                        arrived=true;
+                    }
+                }
+            }
+            assert(flew==d.far() && arrived==d.far() && faded!=d.far());
+            assert(!g.faraway.active() && g.transitions==before+1);
             if (g.location!=d.target || g.phase!=Playing || g.entry>=g.room().info.portals ||
                 g.room().doors[g.entry].id!=d.targetDoor) {
                 std::fprintf(stderr,"Crossing %s/%u to %s/%u failed at %s phase %d\n",
@@ -441,6 +570,66 @@ void codes() {
     std::printf("OK: %u volume and vibration sequences, partial input and duplicate rejection\n",tests);
 }
 
+// Use the packed rooms: the fork has two static contacts, while the QR
+// cube carries a whole moving group. Reusing the room must reset both.
+void rumblerContacts() {
+    unsigned rooms=0;
+    for (unsigned l=0;l<LocationCount;++l) {
+        auto& r=g.levels[l];
+        for (unsigned i=0;i<r.bodyCount;++i) {
+            const auto& b=r.bodies[i];
+            if (b.actor!=Fork && b.actor!=Qr) continue;
+            ++rooms;
+            assert(r.info.secrets==1);
+            const auto& s=r.secrets[0];
+            float top=b.pos.y+(b.actor==Qr ? 1.5f : 0.f);
+            for (unsigned view=0;view<4;++view) {
+                g.newGame();
+                g.history.global|=WorldHistory::Achievement;
+                g.progress.hints|=1u<<AntiFound;
+                begin(l);
+                r.side=view;
+                auto& m=g.machines.poses[i];
+                auto& p=g.player;
+                float x=r.across(b.pos);
+                auto* lip=r.supports().nearest(x,top-.001f);
+                assert(!m.hidden && lip && lip->solid() && lip->y==top);
+                p.pos=b.pos;
+                p.pos.y=top;
+                p.grounded=true;
+                p.motion=lip->motion;
+                g.markGround();
+                if (view&1) p.hold(r,*lip,x,0);
+                for (unsigned k=0;k<s.length;++k) g.noteTurn(s.code[k]==16 ? -1 : 1);
+                for (int k=0;k<140;++k) g.tick({});
+                assert(g.puzzle.exhibits[s.item].active() && !m.hidden && lip->solid());
+                for (int k=0;k<20 && !m.hidden;++k) g.tick({});
+                assert(m.hidden && !lip->active() && !p.motion && p.hanging<0);
+                if (g.presenting()) assert(p.clip==Victory);
+                for (unsigned side=0;side<4;++side) {
+                    unsigned removed=0;
+                    for (const auto& cell:r.supports(side))
+                        if (!cell.shape() && !cell.active()) ++removed;
+                    assert(removed==(b.actor==Qr ? 27u : 2u));
+                }
+                // A save made on the old invisible floor must not put
+                // Gomez back there, even on the first frame after load.
+                Save mid{};
+                mid.capture(g);
+                for (int k=0;k<500;++k) g.tick({});
+                assert(p.grounded && p.pos.y==top-(b.actor==Qr ? 3.5f : 2.f) && !g.falls);
+                mid.restore(g);
+                assert(m.hidden && !lip->active() && p.pos.y<top);
+                g.newGame();
+                begin(l);
+                assert(!m.hidden && lip->solid());
+            }
+        }
+    }
+    assert(rooms==5);
+    std::puts("OK: four forks and moving QR cube, grips, landings and save reloads");
+}
+
 void inventory() {
     g.newGame();
     unsigned bits=0,whole=0,chests=0,inside=0,anti=0;
@@ -551,13 +740,16 @@ int main(int argc,char** argv) {
     load(argv[1]);
     graph();
     facadeContacts();
+    farawayViews(argv[1]);
     doors();
     passages();
     crypt();
     codes();
+    rumblerContacts();
     inventory();
     legacy();
     startingHours();
     walkRunTiming();
     cameraTurns();
+    mineResume();
 }

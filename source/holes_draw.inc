@@ -8,6 +8,11 @@ struct RiftRenderer {
     unsigned volumes=0;
 #endif
     RiftBounds stars;
+    // stepHoles freezes the glitch offsets during a turn. Within a
+    // quadrant the same faces are lit, even as the star bounds move.
+    unsigned lastRoom=LocationCount;
+    unsigned lastMask=0,lastSides=0,lastCrop=0;
+    decltype(Game::BlackHoles::image) lastImage{};
     // Measure the shared transparent border of the four 32x32 rip tiles
     // once. Retain one clear texel for nearest-sampling and raster ties.
     unsigned inset=0;
@@ -41,7 +46,6 @@ struct RiftRenderer {
         ++quads;
     }
     void prepare(const View& v,const Game& g) {
-        quads=0;
         const unsigned n=g.story.holeCount(g.location);
         const auto* list=g.story.holes+g.story.firstHole[g.location];
         unsigned visible=0;
@@ -58,13 +62,28 @@ struct RiftRenderer {
 #ifdef FEZ_PHYSICS_TEST
         volumes=__builtin_popcount(visible);
 #endif
-        if (!visible) return;
+        if (!visible) { quads=0; return; }
         // Keep the full-size reference path for matched hardware trials.
         const unsigned crop=bench::fullRiftPass() ? 0 : inset;
         const float span=(32-2*crop)/16.f;
+        const bool cache=!v.perspective && g.turning();
+        const unsigned sides=(v.nz>0) | ((v.nx>0)<<1) | ((v.nz<0)<<2) | ((v.nx<0)<<3);
+        const bool reuse=cache && quads && navResources.holdsRifts && g.location==lastRoom &&
+                         lastMask==visible && lastSides==sides && lastCrop==crop &&
+                         !memcmp(lastImage,g.holes.image,n*sizeof(*lastImage));
+        if (!reuse) {
+            quads=0;
+            lastRoom=cache ? g.location : LocationCount;
+            if (cache) {
+                lastMask=visible;
+                lastSides=sides;
+                lastCrop=crop;
+                memcpy(lastImage,g.holes.image,n*sizeof(*lastImage));
+            }
+        }
         for (unsigned c=0;c<3;++c) {
-            pass[c].start=quads;
-            for (int outline=0;outline<2;++outline) {
+            if (!reuse) pass[c].start=quads;
+            for (int outline=0;outline<(reuse ? 1 : 2);++outline) {
                 if (outline) pass[c].edge=quads;
                 for (unsigned j=0;j<n;++j) {
                     if (!(visible&(1u<<j))) continue;
@@ -75,8 +94,8 @@ struct RiftRenderer {
                     float dx=box.high.x-box.low.x,dz=box.high.z-box.low.z;
                     float h=box.high.y-box.low.y;
                     for (unsigned side=0;side<4;++side) {
+                        if (!v.perspective && !(sides&(1u<<side))) continue;
                         auto normal=Room::unproject(side,0,0,1);
-                        if (!v.perspective && normal.x*v.nx+normal.z*v.nz<=0) continue;
                         float width=(side&1) ? dz : dx;
                         Vec3 center{mid.x+.5f*normal.x*dx+offset.x,
                                     mid.y+offset.y,mid.z+.5f*normal.z*dz+offset.z};
@@ -85,7 +104,7 @@ struct RiftRenderer {
                         if (v.perspective && normal.x*(v.eyePosition.x-center.x)+
                                              normal.z*(v.eyePosition.z-center.z)<=0) continue;
                         if (!outline) {
-                            put(center,side,width,h,0,0);
+                            if (!reuse) put(center,side,width,h,0,0);
                             // Only the bodies write the stencil. Include the
                             // displaced silhouettes of all three channels.
                             float x=v.right(center),y=center.y-v.center.y;
@@ -115,14 +134,17 @@ struct RiftRenderer {
                     }
                 }
             }
-            pass[c].end=quads;
+            if (!reuse) pass[c].end=quads;
         }
         if (quads) {
             if (!v.perspective && !bench::fullRiftPass())
                 stars.pack(v.halfWidth,v.halfHeight,.03f+3/v.pixels);
             ++frames;
             if (peak<quads) peak=quads;
-            navResources.uploadLines(quads*4,false,NavResources::riftStart);
+            if (!reuse) {
+                navResources.uploadLines(quads*4,false,NavResources::riftStart);
+                navResources.holdsRifts=cache;
+            }
         }
     }
 

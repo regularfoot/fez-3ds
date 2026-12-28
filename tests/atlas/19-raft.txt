@@ -1,20 +1,20 @@
-press 256:27 32:8
+press 1:15 0:51 512:27 0:12
 check r3
 falls 0
 mark hot-left
-press 33:20 32:9 64:22 0:19
+press 16:10 17:20 64:22 512:27 17:20 16:3 256:27 16:19 17:20 32:15 64:18
 check r5
 falls 0
 mark hot-center
-press 32:13 33:20 32:16 256:27 80:19 256:27 80:19 16:13 17:20 16:9 256:27 512:27 32:9 256:27 33:20 256:27 16:7 64:16 1:15 0:35
+press 17:20 16:10 64:16 16:24 64:22 0:18
 check r7
 falls 0
 mark hot-right
-press 16:13 17:38 512:27 33:20 256:27 16:7 64:16 1:15 0:27
+press 512:27 32:10 33:20 32:7 256:27 0:60 32:24 33:20 64:22 256:27 33:20 256:27 16:7 80:17 0:8 64:22 0:18
 check r9
 falls 0
 mark hot-top
-press 256:27 32:13 33:8 0:33
+press 256:27 33:20 0:26
 check p 23 133 27 3 1.15
 falls 0
 mark magma-shore
@@ -30,27 +30,29 @@ mark lava-raft
 pad 1585
 check r0
 mark eruption
-pad 903
+# Measure 11 whole bobbing cycles (2 rad/s at .017 s per tick)
+# after lift-off so the raft motion cancels from the rise rate.
+pad 1085
 mark raft-lift
 falls 0
 check r0
-pad 2400
+pad 2033
 mark second-rise
 falls 0
 check r0
-pad 2367
+pad 2552
 mark summit-lava
 check r0
 falls 0
 water 190
-press 80:19 16:26 17:8 0:60 16:13 80:17
+press 16:30 1:15 0:60 16:23
 check d1
 falls 0
 mark last-lava
 door lava_skull
 falls 0
 mark skull-rock
-press 256:27 16:34 256:27 33:38 256:27 32:15 256:27 16:10 33:20 16:15 64:16 0:34 16:10 17:38 16:39 17:20 32:47 1:15 0:265
+press 512:27 17:38 16:21 256:27 16:13 512:27 32:13 33:38 32:8 256:27 16:26 17:38 80:17 17:20 16:12 32:9 33:20 0:261
 check i0
 idle
 bag 135 1 13 5

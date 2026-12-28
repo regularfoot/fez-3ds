@@ -9,6 +9,15 @@
 using namespace fez;
 
 static void checkCollectible() {
+    // Every rounding boundary of the camera-relative pickup vertices,
+    // including the two floats on either side and the saturation limits.
+    for (int i=-128*512;i<=128*512;++i) {
+        float x=i/512.f;
+        for (float q:{std::nextafter(x,-200.f),x,std::nextafter(x,200.f)}) {
+            auto expected=int16_t(roundf(fmaxf(-127,fminf(127,q))*256));
+            assert(shardCoordinate(q)==expected);
+        }
+    }
     bool bright=false,dim=false;
     unsigned rotating=0;
     for (unsigned i=0;i<800;++i) {
@@ -121,7 +130,11 @@ int main(int argc, char** argv) {
     assert(p.pos.y > 10 && !p.grounded);
     step(35);
     assert(p.grounded && p.pos.y == 10 && p.pos.x == 7.5f);
-    step(1, {0, true, true});
+    step(1, {0, true, true, -1});
+    assert(p.clip==Lower && p.hanging>=0);
+    step(38);
+    assert(p.clip==HangBack && !p.grounded);
+    step(1, {0,false,false,-1});
     step(45);
     assert(p.grounded && p.pos.y == room.info.spawn.y && p.pos.x == room.info.spawn.x);
     // The real doorway spans Z = 12..13. Running right moves towards -Z.

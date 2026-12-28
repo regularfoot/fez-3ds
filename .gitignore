@@ -26,6 +26,12 @@
 !/tests/*.cpp
 !/tests/*.hpp
 !/tests/physics_checks.inc
+!/tests/handling_checks.inc
+!/tests/grip_checks.inc
+!/tests/motion_checks.inc
+!/tests/lower_checks.inc
+!/tests/item_checks.inc
+!/tests/landing_checks.inc
 !/tests/static_views.inc
 !/tests/glasses_lcd.inc
 !/tests/*.py

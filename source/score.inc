@@ -14,25 +14,29 @@ unsigned phaseMask(float hour,bool ambient) {
 }
 }
 
-bool Mixer::loadScore(unsigned bytes) {
+bool Mixer::loadScore(unsigned bytes,unsigned fileEffects) {
     if (bytes>sizeof bank) return false;
     for (unsigned k=0;k<plans;++k) {
         auto& p=bank[k];
         auto& h=p.header;
         if (bytes<sizeof h || fread(&h,sizeof h,1,file)!=1 ||
             !h.tempo || h.tempo>500 || !h.meter || h.meter>32 || h.count>MaxParts ||
-            h.orderSize>sizeof h.order || h.chord>=Effects) return false;
-        for (auto note:h.notes) if (note>=Effects) return false;
+            h.orderSize>sizeof h.order || h.chord>=fileEffects) return false;
+        for (auto note:h.notes) if (note>=fileEffects) return false;
         bytes-=sizeof h;
         unsigned length=h.count*sizeof(LoopSpec);
         if (bytes<length || fread(p.parts,sizeof(LoopSpec),h.count,file)!=h.count) return false;
         bytes-=length;
         unsigned exclusiveCount=0;
         for (unsigned i=0;i<h.count;++i) {
-            const auto& l=p.parts[i];
-            if (l.sound<Effects || l.sound>=samples || l.least>l.most || !l.least ||
+            auto& l=p.parts[i];
+            if (l.sound<fileEffects || l.sound>=samples || l.least>l.most || !l.least ||
                 l.early>l.late || (!l.bars && !(l.flags&AmbiencePart)) ||
                 l.phases>15 || !(l.fade>=0) || !isfinite(l.threshold)) return false;
+            if (fileEffects==LegacyEffects) {
+                if (l.sound>=LegacyEffects+LegacyTracks) l.sound+=Tracks-LegacyTracks;
+                l.sound+=Effects-LegacyEffects;
+            }
             if (l.flags&Exclusive) ++exclusiveCount;
         }
         for (unsigned i=0;i<h.orderSize;++i)

@@ -235,7 +235,7 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
         if (s==S::Management) label=text(saves[i]);
         if (s==S::Settings) {
             const bool redCyan=f.stereoUnlocked && f.store.anaglyph;
-            constexpr int rows[]={55,82,135,162,189};
+            constexpr int rows[]={49,73,121,145,169,193};
             y=rows[i]+(f.stereoUnlocked ? 0 : 12);
             if (!i) label=text(f.store.stereo && !redCyan ? L::Stereo3DOn : L::Stereo3DOff);
             else if (i==2 || i==3) {
@@ -246,6 +246,12 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
                 append(buf,u"%");
                 label=buf;
             } else if (i==4) {
+                const bool ru=title[0]>=0x400 && title[0]<0x500;
+                append(buf,ru ? u"РАЗМЕР ТЕКСТА  " : u"TEXT SIZE  ");
+                append(buf,f.store.largeText ? (ru ? u"1,4" : u"1.4") : u"1");
+                append(buf,find(u'×') ? u"×" : u"x");
+                label=buf;
+            } else if (i==5) {
                 const bool russian=title[0]>=0x400 && title[0]<0x500;
                 label=russian ? (redCyan ? u"АНАГЛИФ  ВКЛ" : u"АНАГЛИФ  ВЫКЛ")
                               : (redCyan ? u"ANAGLYPH  ON" : u"ANAGLYPH  OFF");
@@ -253,31 +259,33 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
             else {
                 const bool ru=title[0]>=0x400 && title[0]<0x500;
                 unsigned value=f.store.worldScale;
-                append(buf,ru ? u"МАСШТАБ МИРА  " : u"WORLD SCALE  ");
-                number(buf,value/4);
-                if (value%4) {
-                    append(buf,ru ? u"," : u".");
-                    number(buf,value%4==2 ? 5 : 25*(value%4));
+                append(buf,ru ? u"МАСШТАБ МИРА " : u"WORLD SCALE ");
+                const bool original=value==Store::OriginalScale;
+                if (original) append(buf,ru ? u"ОРИГИНАЛЬНЫЙ" : u"ORIGINAL");
+                else {
+                    append(buf,u" ");
+                    number(buf,value/4);
+                    if (value%4) {
+                        append(buf,ru ? u"," : u".");
+                        number(buf,value%4==2 ? 5 : 25*(value%4));
+                    }
+                    append(buf,find(u'×') ? u"×" : u"x");
                 }
-                append(buf,find(u'×') ? u"×" : u"x");
                 label=buf;
-                constexpr int start=128,step=36;
-                const int end=start+(Store::MaxScale-Store::MinScale)*step;
-                const int mark=start+int(value-Store::MinScale)*step;
-                c.centered(start-27,y+29,u"1x",Dim);
-                c.centered(end+27,y+29,u"2x",Dim);
-                c.rect(start,y+34,end-start,2,Dim);
-                c.rect(start,y+34,mark-start,2,White);
+                constexpr int start=115,step=36;
+                constexpr int end=start+(Store::MaxScale-Store::OriginalScale)*step;
+                const int mark=start+int(value-Store::OriginalScale)*step;
+                const int track=y+30;
+                c.centered(start-40,track-5,ru ? u"ОРИГ." : u"ORIG.",original ? White : Dim);
+                c.centered(end+27,track-5,u"2x",Dim);
+                c.rect(start,track,end-start,2,Dim);
+                c.rect(start,track,mark-start,2,White);
                 for (int tick=start;tick<=end;tick+=step)
-                    c.rect(tick-1,y+32,2,6,tick<=mark ? White : Dim);
-                // Desktop zoom is measured in thirds of a 16-pixel block on 3DS.
-                const auto& room=g.room();
-                const int native=f.paused && room.outside() && !g.levelLocksZoom() ? int(room.zoom()) : 3;
-                if (native>=3 && native<=6)
-                    c.rect(start+(native-3)*(end-start)/3-1,y+26,3,18,0xffcf43);
-                c.rect(mark-5,y+30,10,10,0);
-                border(c,mark-5,y+30,10,10,White);
-                c.rect(mark-2,y+33,4,4,White);
+                    c.rect(tick-1,track-2,2,6,tick<=mark ? White : Dim);
+                c.rect(start-1,track-8,3,18,0xffcf43);
+                c.rect(mark-5,track-4,10,10,0);
+                border(c,mark-5,track-4,10,10,White);
+                c.rect(mark-2,track-1,4,4,White);
             }
         }
         if (s==S::Audio) {
@@ -308,10 +316,10 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
             if (s==S::Audio || s==S::Settings) {
                 bool depth=s==S::Settings && (i==2 || i==3);
                 unsigned value=i==2 ? f.store.frontDepth : f.store.backDepth;
-                if (depth ? value>0 : s!=S::Settings || i!=1 || f.store.worldScale>Store::MinScale)
+                if (depth ? value>0 : s!=S::Settings || i!=1 || f.store.worldScale>Store::OriginalScale)
                     c.label(200-w/2-28,y,u"<",White);
                 if (depth ? value<Store::MaxDepth : s!=S::Settings || i!=1 || f.store.worldScale<Store::MaxScale)
-                    c.label(200+w/2+17,y,u">",White);
+                    c.label(200+w/2+15,y,u">",White);
             }
         }
         c.centered(200,y,label,color);

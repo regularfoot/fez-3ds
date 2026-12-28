@@ -27,18 +27,29 @@ struct AtlasCache {
         free(spare);
         if (limit<2) release();
     }
+    const void* find(unsigned level) const {
+        for (unsigned i=0;i<used;++i) if (id[i]==level) return slots[i];
+        return nullptr;
+    }
     bool restore(unsigned level,void* dest) {
-        for (unsigned i=0;i<used;++i) {
-            if (id[i]!=level) continue;
-            memcpy(dest,slots[i],Size);
-            ++hits;
-            return true;
-        }
-        return false;
+        auto* source=find(level);
+        if (!source) return false;
+        memcpy(dest,source,Size);
+        ++hits;
+        return true;
+    }
+    // Never serve a partially decoded atlas, even if a flight is cancelled.
+    void* stage(unsigned level) {
+        if (!limit || find(level)) return nullptr;
+        id[next]=~0u;
+        return slots[next];
     }
     void store(unsigned level,const void* source) {
         if (!limit) return;
         memcpy(slots[next],source,Size);
+        publish(level);
+    }
+    void publish(unsigned level) {
         id[next]=level;
         if (used<limit) ++used;
         next=(next+1)%limit;

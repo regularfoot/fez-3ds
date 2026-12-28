@@ -75,7 +75,7 @@ struct PlayerLight {
                                 center.z-radius*scene.nz});
             auto p=Mtx_MultiplyFVecH(&scene.matrix,FVec3_New(a.x,a.y,a.z));
             float z=fmaxf(p.w,.25f);
-            float h=z*tanf(float(75*M_PI/360)*g.sight.blend)*unit;
+            float h=z*tanf(glasses_view::VerticalFov*.5f*g.sight.blend)*unit;
             sx=dir*h*(400.f/240); sy=-dir*h;
             cx=.5f-sx*p.y/z; cy=.5f-sy*p.x/z;
             // Sky uses the orthographic screen projection.

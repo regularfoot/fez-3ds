@@ -1,4 +1,5 @@
 #include "terrain_filter.hpp"
+#include "glasses_view.hpp"
 #include <cassert>
 #include <cstdio>
 #include <vector>
@@ -15,6 +16,84 @@ static void rect(Vertex* p,int x,int y,int z,int dx,int dz) {
         p[j].x=x+((j==1 || j==2) ? dx : 0);
         p[j].y=y+(j>=2 ? 64 : 0);
         p[j].z=z+((j==1 || j==2) ? dz : 0);
+    }
+}
+
+static void verifyMovingWindow() {
+    Window previous{5,17,false,0,10,3,12.5f,7.5f,2.f/.23f};
+    for (float dx:{-.8125f,.8125f}) {
+        Window current=previous;
+        current.x+=dx;
+        current.y-=dx;
+        current.z+=1;
+        Window built=current.following(previous);
+        assert(built.contains(current) && built.z==current.z);
+        Window continued=current;
+        continued.x+=dx;
+        continued.y-=dx;
+        assert(built.contains(continued) && !current.contains(continued));
+        assert(!built.contains(previous));
+        auto noLead=[&](Window v) {
+            auto c=v.following(previous);
+            assert(c.x==v.x && c.y==v.y && c.z==v.z);
+        };
+        auto other=current; other.location++; noLead(other);
+        other=current; other.mask=129; noLead(other);
+        other=current; other.swap=true; noLead(other);
+        other=current; other.width+=1; noLead(other);
+        other=current; other.walls=true; noLead(other);
+        other=current; other.x=20; other.y=-10; noLead(other);
+        other=current; other.slope=.2f;
+        auto samePhase=previous;
+        samePhase.slope=other.slope;
+        auto sampled=other.following(samePhase);
+        assert(sampled.x==other.x && sampled.y==other.y);
+    }
+}
+
+static void verifyPageCopy() {
+    // The second vertex page restarts its local indices at zero. Split
+    // one visible batch across three frames, with a non-zero page offset.
+    constexpr unsigned start=PageSize/4+5, count=11;
+    std::vector<Vertex> vv(4*(start+count));
+    uint16_t source[(5+count)*6]{},out[count*6+1]{},reference[count*6]{};
+    for (unsigned i=0;i<count;++i) {
+        rect(vv.data()+4*(start+i),0,0,0,i%2 ? 0 : 64,i%2 ? 64 : 0);
+        unsigned j=0;
+        for (auto k:{0,1,2,0,2,3}) source[(5+i)*6+j++]=uint16_t((5+i)*4+k);
+    }
+    Room r;
+    r.info.batches=1;
+    assert(r.batches.allocate(1));
+    r.quadIndices=(start+count)*6;
+    auto& batch=r.batches[0];
+    batch={{0,0,0},{1,1,1},start*6,count*6,1,0x91,Static};
+    for (bool swap:{false,true}) {
+        Window w{5,17,swap,0,0,0,8,6,2.f/.23f};
+        Cache quick,slow;
+        quick.indices=out;
+        slow.indices=reference;
+        out[count*6]=0xbabe;
+        quick.update(w,r,vv.data(),0,source);
+        assert(!quick.ready && !quick.used);
+        quick.update(w,r,vv.data(),1,source);
+        assert(!quick.ready && quick.used==4 && quick.partial==4);
+        assert(quick.update(w,r,vv.data(),1,source)==4 && !quick.ready);
+        assert(quick.update(w,r,vv.data(),1,source)==8 && quick.finished);
+        slow.update(w,r,vv.data(),count);
+        assert(quick.used==count && quick.used==slow.used && out[count*6]==0xbabe);
+        assert(!memcmp(reference,out,sizeof(reference)));
+        auto full=[&] { return swap ? quick.clip.covers<true>(batch) : quick.clip.covers<false>(batch); };
+        assert(full());
+        w.z+=16;
+        quick.update(w,r,vv.data(),count,source);
+        assert(!full() && quick.used==(swap ? 5 : 6));
+        w.z=0; w.slope=.23f;
+        quick.update(w,r,vv.data(),count,source);
+        assert(!full());
+        w.slope=w.reach=0;
+        quick.update(w,r,vv.data(),count,source);
+        assert(!full() && quick.used==(swap ? 5 : 6));
     }
 }
 
@@ -89,7 +168,7 @@ static void verifyFrustum() {
         Row rows[]={{0,1.3f,0,-1.3f},{.78f*c,0,-.78f*s,.003f},
                     {-.0005f*s,0,-.0005f*c,-.249f},{-s,0,-c,2}};
         visibility::Frustum f;
-        f.set(rows);
+        f.set(rows,1.03f);
         unsigned hits=0,rejects=0;
         for (int u=-10;u<=10;++u) for (int v=-6;v<=6;++v) for (int w=-12;w<=12;++w) {
             Vec3 p{float(u),float(v),float(w)},shift{.8f,-.2f,1.51f};
@@ -111,9 +190,133 @@ static void verifyFrustum() {
     }
 }
 
+// A plane just outside the first eye can fill a strip of the second.
+// Project from both eyes independently and include the shader's remaining
+// shift while moving from orthographic to perspective.
+static void verifyGlasses() {
+    struct Row { float x,y,z,w; };
+    for (float slider:{0.f,.55f,1.f}) for (float blend:{.1f,.5f,.95f,1.f})
+    for (float front:{0.f,.5f,1.f}) for (float back:{0.f,.5f,1.f}) {
+        auto d=glasses_view::Disparity::make(slider,blend,front,back);
+        float limit=2.f*slider*(1-blend);
+        float width=d.sharedWidth(1.f/200,limit);
+        constexpr float near=.25f;
+        Row rows[]={{0,1,0,0},{1,0,-d.farPixels/200,near*(d.nearPixels+d.farPixels)/200},
+                    {0,0,0,-near},{0,0,1,0}};
+        visibility::Frustum f;
+        f.set(rows,width);
+        for (float depth:{near,.5f,1.f,4.f,80.f}) for (float edge:{-1.f,1.f})
+        for (float sign:{-1.f,1.f}) for (float dolly:{-limit,limit}) {
+            float shift=(near/depth*(d.nearPixels+d.farPixels)-d.farPixels+dolly)*sign;
+            float x=(edge*199.5f-shift)*depth/200.f;
+            Vec3 v{x,0,depth};
+            Batch b{v,v,0,6,0,255,0};
+            assert(f.visible(b));
+            b.low.x=b.high.x=edge*1.25f*depth;
+            assert(!f.visible(b));
+        }
+    }
+}
+
+static void verifyTurn() {
+    struct Eye {
+        Vec3 center{};
+        float nx=.6f,nz=.8f,halfWidth=10,halfHeight=6;
+        unsigned mask=16;
+        mutable unsigned calls=0;
+        bool visible(const Batch& b) const {
+            ++calls;
+            return (b.mask&mask) && b.high.y>=center.y-halfHeight;
+        }
+    } eye;
+    TurnRuns runs;
+    room.info.batches=12;
+    assert(room.batches.allocate(12));
+    auto* b=room.batches.data;
+    for (unsigned i=0;i<12;++i) b[i]={{},{},i*6,6,0,16,Static};
+    b[2].mask=b[3].mask=32;
+    b[4].object=Windmill;
+    b[6].page=1;
+    b[7].mask|=0x200;
+    b[8].mask|=0x100;
+    b[11].start+=6;
+    runs.prepare(eye,room,60);
+    assert(eye.calls==11 && runs.last(0)==1 && !runs.hidden(0));
+    assert(runs.last(2)==3 && runs.hidden(2));
+    // Keep the dynamic object, page, stencil, paint, quad/triangle
+    // boundary and discontinuous offsets separate.
+    for (unsigned i=5;i<12;++i) assert(!runs.hidden(i) && runs.last(i)==i);
+    runs.prepare(eye,room,60);
+    assert(eye.calls==11);
+    eye.mask|=32;
+    runs.prepare(eye,room,60);
+    assert(eye.calls==22 && runs.last(0)==3);
+    runs.prepare(eye,room,72);
+    assert(runs.last(9)==10);
+    eye.center.y=8;
+    runs.prepare(eye,room,72);
+    assert(runs.hidden(0) && runs.last(0)==3 && runs.last(5)==10 && runs.last(11)==11);
+    eye.halfHeight=9;
+    runs.prepare(eye,room,72);
+    assert(!runs.hidden(0));
+    b[0].mask=1;
+    runs.beginFrame();
+    runs.prepare(eye,room,72);
+    assert(runs.hidden(0) && runs.last(0)==0 && !runs.hidden(1));
+}
+
+static void verifyBackedRecesses() {
+    Batch b{{-1,0,-1},{1,1,1},0,6,0,0,Static};
+    for (unsigned side=0;side<4;++side) {
+        b.mask=0x800u | (0x1000u<<side);
+        auto eye=[&](float depth) { return Room::unproject(side,0,.5f,depth); };
+        assert(!visibility::behindSolid(b,eye(10)));
+        assert(!visibility::behindSolid(b,eye(-3)));
+        assert(visibility::behindSolid(b,eye(-3.01f)));
+        b.object=Dynamic;
+        assert(!visibility::behindSolid(b,eye(-10)));
+        b.object=Static;
+        b.mask=0x800u;
+        assert(!visibility::behindSolid(b,eye(-10)));
+        b.mask=(0x1000u<<side)|255u;
+        assert(!visibility::behindSolid(b,eye(-10)));
+    }
+}
+
+static void verifyClippedGap() {
+    Batch gap{{},{},6,32*6,0,1,Static};
+    Batch after{{},{},6+32*6,6,0,0x800,Static};
+    unsigned end=after.start+after.count;
+    assert(visibility::bridgeClipped(gap,after,end));
+    assert(!visibility::bridgeClipped(gap,after,after.start));
+    auto other=after;
+    other.page++;
+    assert(!visibility::bridgeClipped(gap,other,end));
+    other=after;
+    other.object=Dynamic;
+    assert(!visibility::bridgeClipped(gap,other,end));
+    for (unsigned flag:{0x100u,0x200u,0x400u}) {
+        other=after;
+        other.mask|=flag;
+        assert(!visibility::bridgeClipped(gap,other,end));
+    }
+    gap.mask=0x1800;
+    assert(!visibility::bridgeClipped(gap,after,end));
+    gap.mask=1;
+    gap.count+=6;
+    after.start+=6;
+    assert(!visibility::bridgeClipped(gap,after,end+6));
+}
+
 int main() {
+    verifyMovingWindow();
+    verifyPageCopy();
+    verifyClippedGap();
+    verifyBackedRecesses();
     verifyFrustum();
+    verifyGlasses();
     verifyPlane();
+    verifyTurn();
     verifySampling();
     cache.indices=storage;
     auto& h=room.info;

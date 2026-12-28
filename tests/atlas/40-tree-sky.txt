@@ -6,7 +6,7 @@ press 16:37 1:15 64:22 16:7
 check y 0 38.5 0 -1 1
 mark over-tree-38.5
 falls 0
-press 17:17 64:22 0:19
+press 17:17 64:1 65:1 64:20 0:19
 check y 0 41.5 0 -1 1
 mark over-tree-41.5
 falls 0
@@ -21,19 +21,19 @@ walk 18.4
 pad 15
 press 0:6 512:30 0:1 1:2 0:3 256:30 0:1 64:2 0:3 128:2 0:3 512:30 0:1 256:30 0:1 1:2 0:3
 pad 156
-press 16:10 33:20 64:22 0:34 1:15 0:262
+press 16:10 33:20 64:1 65:1 64:20 0:34 1:15 0:262
 check i1
 idle
 falls 0
 mark cloud-cipher
 face 1
-press 32:10 33:20 32:24 64:22 0:19
+press 32:10 33:20 32:24 64:1 65:1 64:20 0:19
 check p 20.5 52 23 1 1
 mark invisible-52
-press 16:10 33:20 32:5 64:22 0:19
+press 16:10 33:20 32:5 64:1 65:1 64:20 0:19
 check p 20.5 55 23 1 1
 mark invisible-55
-press 16:10 33:20 32:5 64:22 0:19
+press 16:10 33:20 32:5 64:1 65:1 64:20 0:19
 check p 20.5 58 23 1 1
 mark invisible-58
 falls 0
@@ -49,7 +49,7 @@ idle
 bag 179 1 22 7
 falls 0
 mark seventh-map
-press 256:27 16:24 129:10 32:15 128:18 129:10 128:18 32:12
+press 256:27 16:24 129:10 32:15 129:10 32:3 128:18 64:20
 check d0
 falls 0
 door throne

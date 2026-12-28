@@ -14,7 +14,7 @@ from levels import files
 NAMES = tuple(files())
 INDEX = "manifest.f3d"
 MAGIC = b"FEZ3DATA"
-VERSION = 14
+VERSION = 15
 HEADER = struct.Struct("<8sIII")
 RECORD = struct.Struct("<32sI32s")
 DESTINATION = Path("3ds") / "fez" / "data"

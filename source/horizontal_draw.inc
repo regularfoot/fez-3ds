@@ -8,7 +8,7 @@ struct HorizontalFaces {
     unsigned merged=0,mergedPeak=0,mergedCalls=0;
     bool useMesh=false,retained=false;
     C3D_Mtx retainedView{};
-    float retainedHeight=0;
+    float retainedHeight=0,retainedWidth=0;
     unsigned reuses=0;
     horizontal::Data* memory=nullptr;
     unsigned location=LocationCount;
@@ -153,16 +153,18 @@ struct HorizontalFaces {
         return true;
     }
 
-    // Each projection differs from its partner only in the horizontal
-    // clip coordinate. Expand that test by the full stereo separation:
-    // 1.1 px at infinity and less than 4 px at the near plane.
+    // Include the other eye even at the edge of a floor or ceiling.
     void select(const View& v,const Game& g) {
         useMesh=viewMesh.begin(v.eyePosition.y);
         // Keep small sets of moving props in their own spans. A stopped
         // camera can then reuse the exact same static index buffer while
         // doors, platforms and the windmill still update every frame.
         retained=useMesh && viewMesh.moving<=256 && !v.limit;
-        if (retained) { retainedView=v.matrix; retainedHeight=v.eyePosition.y; }
+        if (retained) {
+            retainedView=v.matrix;
+            retainedHeight=v.eyePosition.y;
+            retainedWidth=v.sharedWidth;
+        }
         C3D_Mtx m{};
         unsigned active=~0u;
         bool shown=false;
@@ -197,7 +199,7 @@ struct HorizontalFaces {
                 auto clip=[&](const C3D_FVec& a){ return x*a.x+y*a.y+z*a.z+64*a.w; };
                 float w=clip(m.r[3])+ew+1;
                 if (w<=0 || fabsf(clip(m.r[0]))>w+ex ||
-                    fabsf(clip(m.r[1]))>w*1.05f+ey+1) continue;
+                    fabsf(clip(m.r[1]))>w*v.sharedWidth+ey+1) continue;
                 memory->placements[model.first+model.visible++].select(uint16_t(j));
                 if (useMesh && !(retained && item.owner) &&
                     !viewMesh.append(j,item.owner ? item.owner : staticTag,model.quads,meshes[0].quadPage())) useMesh=false;
@@ -208,7 +210,7 @@ struct HorizontalFaces {
     void draw(const View& v,const Game& game,Mesh& world,bool update) {
         if (!available || !v.perspective || location!=game.location) return;
         auto& small=meshes[0];
-        if (update && useMesh && retained && !v.limit && v.eyePosition.y==retainedHeight &&
+        if (update && useMesh && retained && !v.limit && v.eyePosition.y==retainedHeight && v.sharedWidth==retainedWidth &&
             !memcmp(&retainedView,&v.matrix,sizeof(C3D_Mtx))) {
             update=false;
             ++reuses;

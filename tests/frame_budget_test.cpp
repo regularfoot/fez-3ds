@@ -6,6 +6,17 @@
 
 int main() {
     using namespace fez;
+    for (uint32_t start : {0u,42u,0xffffffffu}) {
+        uint32_t top=start;
+        unsigned events=0;
+        waitForTopRefresh([&]{return top;},[&]{
+            ++events;
+            assert(events<=3);
+            // Two unrelated GPU events, then a top refresh without a bottom one.
+            if (events==3) ++top;
+        });
+        assert(events==3 && top==start+1);
+    }
     FrameClock clock;
     assert(!clock.needsSecondBlank(1));
     clock.sync(0xffffffffu);

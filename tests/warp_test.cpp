@@ -14,7 +14,7 @@ void atlas(const char* root) {
     std::vector<uint8_t> pixels(512*512*4);
     assert(f && bank.read(f,pixels.data()));
     std::fclose(f);
-    unsigned samples=0;
+    unsigned samples=0,skipped=0;
     for (unsigned l=0;l<GateImageCount;++l) {
         const auto& layer=bank.layers[l];
         std::vector<uint8_t> original(4*layer.w*layer.h);
@@ -32,16 +32,40 @@ void atlas(const char* root) {
         });
         assert(visited==layer.w*layer.h && crc32(original.data(),original.size())==layer.checksum);
         samples+=visited;
+        // The render path may omit only entirely transparent tiles. Check
+        // alpha in the independently decoded image, including narrow skies.
+        std::vector<uint8_t> drawn(layer.w*layer.h);
+        bank.draw(l,0,0,layer.w,layer.h,false,
+                  [&](int x,int y,int right,int bottom,int,int) {
+            bool visible=false;
+            for (int j=y;j<bottom;++j) for (int i=x;i<right;++i) {
+                unsigned index=j*layer.w+i;
+                assert(!drawn[index]);
+                drawn[index]=1;
+                visible|=original[index*4+3]!=0;
+            }
+            assert(visible);
+        },true);
+        for (unsigned i=0;i<drawn.size();++i) if (!drawn[i]) {
+            assert(original[i*4+3]==0);
+            ++skipped;
+        }
         float area=0;
         bank.draw(l,-37.5f,-28.25f,22.5f,30.5f,true,
                   [&](float x,float y,float right,float bottom,float u,float v) {
             assert(u>=0 && u+right-x<=512 && v>=0 && v+bottom-y<=512);
+            int ix=(int(floorf(x))%layer.w+layer.w)%layer.w;
+            int iy=(int(floorf(y))%layer.h+layer.h)%layer.h;
+            unsigned tile=bank.lookup(layer,ix,iy);
+            assert(u==16*(tile%32)+ix%16+(x-floorf(x)));
+            assert(v==16*(tile/32)+iy%16+(y-floorf(y)));
             area+=(right-x)*(bottom-y);
         });
         assert(area==60*58.75f);
     }
-    std::printf("OK: %u gate textures, %u original texels, %u unique tiles and wrapped edges\n",
-                GateImageCount,samples,bank.unique);
+    assert(skipped && skipped<samples);
+    std::printf("OK: %u gate textures, %u original texels, %u transparent texels culled and wrapped edges\n",
+                GateImageCount,samples,skipped);
 }
 
 void settle(unsigned dest,unsigned view,bool major) {
@@ -161,12 +185,18 @@ void pipesTest() {
                 assert(g.cinematic() && !g.canRotate());
                 const bool floor=g.location==AreaWell2;
                 assert(g.pipe.above()==floor);
-                assert(g.pipe.lip==(floor ? 41.5f : 28.f));
+                // World-space edges of WELLAO and SEWER_OUTAO, independent of
+                // the invisible blocks which start the ride.
+                const float rim=floor ? 41.5f : 28.5f;
                 float top=0,bottom=1;
                 const float h=g.room().frame(p.clip,p.frameIndex).h/16.f;
-                if (g.pipe.crop(p.pos.y,h,top,bottom)) {
-                    if (floor) assert(p.pos.y+(1-bottom)*h>=41.5f-.0001f && top==0);
-                    else assert(p.pos.y+(1-top)*h<=28.f+.0001f && bottom==1);
+                const float low=floor ? fmaxf(p.pos.y,rim) : p.pos.y;
+                const float high=floor ? p.pos.y+h : fminf(p.pos.y+h,rim);
+                bool visible=g.pipe.crop(p.pos.y,h,top,bottom);
+                assert(visible==(low<high));
+                if (visible) {
+                    assert(fabsf(p.pos.y+(1-bottom)*h-low)<.0001f);
+                    assert(fabsf(p.pos.y+(1-top)*h-high)<.0001f);
                     if (bottom-top<1) clipped[floor]=true;
                 } else hidden=true;
                 if (g.pipe.phase==P::FadeOut) fading|=g.pipe.black>0 && g.pipe.black<1;
@@ -198,7 +228,7 @@ void pipesTest() {
             assert(g.location==dest && g.room().side==side && g.pipe.phase==P::Off);
         }
     }
-    std::puts("OK: 8 pipe rides, jump against ceiling, fades, both sounds, landing and restore");
+    std::puts("OK: 8 pipe rides, ceiling jump, both pipe rims, fades, both sounds, landing and restore");
 }
 void lesserTest() {
     unsigned cases=0,locked=0;

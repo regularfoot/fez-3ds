@@ -56,18 +56,22 @@ struct GateRenderer {
         float u0=layer.w*(repeat*.5f+fmodf(du,1.f));
         float v0=layer.h*(repeat*.5f+fmodf(dv,1.f));
         float sx=layer.w*repeat/w,sy=layer.h*repeat/h;
-        texturedOpacity(opacity,tint);
-        C3D_ImmDrawBegin(GPU_TRIANGLES);
+        bool drawing=false;
         bank.draw(image,u0+x0*sx,v0-top*sy,u0+x1*sx,v0-bottom*sy,
                   repeat!=1 || du!=0 || dv!=0,[&](float l,float t,float r,float b,float u,float v) {
+            if (!drawing) {
+                texturedOpacity(opacity,tint); // Zero alpha fails before any colour write.
+                C3D_ImmDrawBegin(GPU_TRIANGLES);
+                drawing=true;
+            }
             for (auto k:quad) {
                 float s=k&1 ? r : l,q=k&2 ? b : t;
                 float dx=(s-u0)/sx;
                 Vec3 p{a.x+right.x*dx,a.y+(v0-q)/sy,a.z+right.z*dx};
                 vertex(p,(u+s-l)/512,(v+q-t)/512);
             }
-        });
-        C3D_ImmDrawEnd();
+        },true);
+        if (drawing) C3D_ImmDrawEnd();
     }
     static u32 blend(float a,float b,float c,float x,float y,float z,float t) {
         auto channel=[&](float u,float v) { return unsigned(255*(u+(v-u)*t)+.5f); };

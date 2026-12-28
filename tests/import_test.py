@@ -86,10 +86,10 @@ with tempfile.TemporaryDirectory(prefix="fez test ") as work:
     state("ready")
     assert first == verify(folder) and "Verified" in cli("--verify", "--sd", sd)
     original = (folder/INDEX).read_bytes()
-    # Versions 12 and 13 are still supported on an existing card. Never
+    # Versions 12 through 14 are still supported on an existing card. Never
     # interpret an older table as if it included the new startup archive.
-    for version,take in ((12,3),(13,2)):
-        table=original[20:-take*68]
+    for version,take in ((12,3),(13,2),(14,0)):
+        table=original[20:len(original)-take*68]
         old=struct.pack("<8sIII",b"FEZ3DATA",version,len(NAMES)-take,zlib.crc32(table))+table
         (folder/INDEX).write_bytes(old)
         state("ready")

@@ -24,7 +24,7 @@ mark classic-parlor
 check d0
 door village
 falls 0
-press 17:20 64:110 17:38 64:55 0:34 16:92
+press 17:20 64:110 17:38 64:1 65:1 64:53 0:34 16:92
 check d4
 door geezer2d
 falls 0
@@ -40,7 +40,7 @@ mark classic-school
 check d0
 door village
 falls 0
-press 16:24 17:38 96:17 32:24 17:20 64:22 0:19
+press 16:24 17:38 96:17 32:24 17:20 64:1 65:1 64:20 0:19
 check d2
 door kitchen2d
 falls 0

@@ -1,5 +1,6 @@
 #pragma once
 #include "visibility.hpp"
+#include <string.h>
 
 namespace fez::terrain {
 // Only axis-aligned orthographic views. X is the transverse world axis,
@@ -18,11 +19,30 @@ struct Window {
     float slope=0;
     bool walls=false;
     float margin() const { return slope ? .125f : slack; }
-    bool contains(const Window& v) const {
+    bool compatible(const Window& v) const {
         return location==v.location && mask==v.mask && swap==v.swap &&
             width==v.width && height==v.height && reach==v.reach &&
-            slope==v.slope && walls==v.walls && fabsf(x-v.x)<=margin() && fabsf(y-v.y)<=margin() &&
+            slope==v.slope && walls==v.walls;
+    }
+    bool contains(const Window& v) const {
+        return compatible(v) && fabsf(x-v.x)<=margin() && fabsf(y-v.y)<=margin() &&
             (!reach || fabsf(z-v.z)<=margin());
+    }
+    // Re-centre within the existing guard band in the direction of travel.
+    // Never predict depth or carry motion across turns, teleports or a
+    // change of sampling phase. A reversal still checks the real view.
+    Window following(const Window& previous) const {
+        Window next=*this;
+        if (slope || !compatible(previous)) return next;
+        auto ahead=[](float pos,float old) {
+            float delta=pos-old;
+            if (fabsf(delta)<=slack || fabsf(delta)>=2.f) return pos;
+            constexpr float lead=slack-.125f;
+            return pos+(delta>0 ? lead : -lead);
+        };
+        next.x=ahead(x,previous.x);
+        next.y=ahead(y,previous.y);
+        return next;
     }
 };
 
@@ -78,6 +98,17 @@ struct Clip {
             (Swap ? b.high.z : b.high.x)*64>=left-1 &&
             (Swap ? b.low.z : b.low.x)*64<=right+1;
     }
+    // With both endpoints inside the stereo depth interval even an
+    // edge-on wall passes keep(). Allow one packed unit for rounding
+    // between the imported bounds and the vertex coordinates.
+    template<bool Swap> bool covers(const Batch& b) const {
+        return !mono && !slope &&
+            b.low.y*64>=bottom+1 && b.high.y*64<=top-1 &&
+            (Swap ? b.low.z : b.low.x)*64>=left+1 &&
+            (Swap ? b.high.z : b.high.x)*64<=right-1 &&
+            (Swap ? b.low.x : b.low.z)*64>=back+1 &&
+            (Swap ? b.high.x : b.high.z)*64<=front-1;
+    }
     template<bool Swap> bool keep(const Vertex* p) const {
         // The packed prefix is made of rectangles with opposite corners
         // 0 and 2. Arbitrary triangles and moving / rotating objects
@@ -120,22 +151,24 @@ struct Cache {
 
     // Build at most a small slice each frame. No allocation, no waiting
     // for a complete list. Only fully processed spans can be substituted.
-    unsigned update(const Window& view,const Room& room,const Vertex* vertex,unsigned work) {
+    unsigned update(const Window& view,const Room& room,const Vertex* vertex,unsigned work,
+                    const uint16_t* page=nullptr) {
         if (!valid || !window.contains(view)) {
-            window=view;
-            clip.set(view);
+            window=valid ? view.following(window) : view;
+            clip.set(window);
             ready=partial=used=0;
             finished=false;
             valid=true;
         }
         unsigned previous=used;
         if (!finished) {
-            if (view.swap) build<true>(room,vertex,work);
-            else build<false>(room,vertex,work);
+            if (view.swap) build<true>(room,vertex,work,page);
+            else build<false>(room,vertex,work,page);
         }
         return previous;
     }
-    template<bool Swap> void build(const Room& room,const Vertex* vertex,unsigned work) {
+    template<bool Swap> void build(const Room& room,const Vertex* vertex,unsigned work,
+                                   const uint16_t* page) {
         while (ready<room.info.batches && ready<MaxBatches) {
             const Batch& b=room.batches[ready];
             if (b.start>=room.quadIndices) break;
@@ -148,6 +181,20 @@ struct Cache {
                 unsigned begin=b.start/6;
                 unsigned local=begin*4%PageSize;
                 if (local+4*n>PageSize) break;
+                // Fully enclosed runs already have the exact local indices
+                // in the mesh's shared quad page. Bound each copy as well
+                // as the scalar path and never publish an unfinished batch.
+                if (page && n>=8 && n-partial<=Quads-used && clip.covers<Swap>(b)) {
+                    constexpr unsigned perStep=4;
+                    unsigned left=n-partial;
+                    unsigned take=(left+perStep-1)/perStep<=work ? left : work*perStep;
+                    if (!take) return;
+                    memcpy(indices+6*used,page+6*(local/4+partial),take*6*sizeof(uint16_t));
+                    used+=take;
+                    partial+=take;
+                    work-=(take+perStep-1)/perStep;
+                    if (partial<n) return;
+                }
                 const Vertex* p=vertex+4*(begin+partial);
                 while (partial<n) {
                     if (!work) return;
@@ -183,4 +230,45 @@ struct Cache {
         return indices+ends[first]*6;
     }
 };
+// Orthographic turns use the original index buffer. Combine only the
+// static ranges the ordinary batch walker would submit consecutively.
+// Both eyes can share the decisions when their complete culling keys agree.
+class TurnRuns {
+    static constexpr unsigned Hidden=0x8000;
+    static_assert(Cache::MaxBatches<Hidden);
+    uint16_t ends[Cache::MaxBatches];
+    const Room* owner=nullptr;
+    unsigned mask,quads;
+    Vec3 center;
+    float nx,nz,width,height;
+
+public:
+    void beginFrame() { owner=nullptr; }
+    unsigned last(unsigned first) const { return (ends[first]&~Hidden)-1; }
+    bool hidden(unsigned first) const { return (ends[first]&Hidden)!=0; }
+
+    template<class View>
+    void prepare(const View& v,const Room& room,unsigned split) {
+        if (owner==&room && mask==v.mask && quads==split &&
+            center.x==v.center.x && center.y==v.center.y && center.z==v.center.z &&
+            nx==v.nx && nz==v.nz && width==v.halfWidth && height==v.halfHeight) return;
+        owner=&room;
+        center=v.center;
+        mask=v.mask; quads=split;
+        nx=v.nx; nz=v.nz; width=v.halfWidth; height=v.halfHeight;
+        unsigned first=0;
+        bool shown=false;
+        for (unsigned i=0;i<room.info.batches;++i) {
+            const auto& b=room.batches[i];
+            if (b.object!=Static) continue;
+            bool next=v.visible(b);
+            if (!i || room.batches[i-1].object!=Static || next!=shown ||
+                (room.batches[i-1].start<split && b.start>=split) ||
+                (next && !visibility::adjacent(room.batches[i-1],b))) first=i;
+            shown=next;
+            ends[first]=(i+1)|(shown ? 0u : Hidden);
+        }
+    }
+};
+
 } // namespace fez::terrain

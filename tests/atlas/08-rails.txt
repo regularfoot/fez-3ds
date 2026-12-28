@@ -1,5 +1,5 @@
 mark back-pivots
-press 129:10 32:10 129:10 16:9 129:10 0:60 32:17
+press 129:10 32:10 129:10 16:10 129:10 16:2 128:18 96:17
 check d5
 door rails
 falls 0
@@ -29,7 +29,7 @@ press 16:30 1:15 64:38
 check p 10.1 20 17 0 1.6
 falls 0
 mark first-rails-roof
-press 32:44 256:27 16:10 256:27 16:10 256:27 16:34 64:22 0:19
+press 32:44 256:27 16:10 256:27 16:10 256:27 16:34 64:1 65:1 64:20 0:19
 mark rail-hoist
 pad 179
 falls 0
@@ -39,7 +39,7 @@ press 16:24 17:20 64:22 32:13
 check p 31.3 27 30 3 2
 falls 0
 mark first-rails-junction
-press 512:27 17:20 64:22 0:34 32:24 128:18 32:72 512:27 32:13 64:22 0:29
+press 512:27 17:20 64:1 65:1 64:20 0:34 32:24 128:18 32:72 512:27 32:13 64:22 0:29
 check z 28.5 30 44.5 -1 1.6
 falls 0
 pad 1
@@ -54,11 +54,11 @@ pad 108
 mark rail-z-connected
 pad 98
 falls 0
-press 32:10 256:27 16:24 17:20 64:22
+press 32:10 256:27 16:24 17:20 64:31 16:6
 check p 43 42 36 1 1.8
 falls 0
 mark last-rail-roof
-press 256:27 17:20 16:15 64:16 0:25
+press 256:27 17:20 16:15 64:1 65:1 64:14 0:25
 check y 0 45 0 -1 1
 falls 0
 mark switchback-entry
@@ -79,7 +79,7 @@ press 32:13 33:20 128:16
 check y 0 58 0 -1 1
 falls 0
 mark last-rails-ladder
-press 33:20 64:110 33:20 64:22 0:23
+press 33:20 64:110 33:20 64:5 65:1 64:16 0:23
 check y 0 64 0 -1 1
 falls 0
 mark rails-high
@@ -97,7 +97,7 @@ pad 210
 falls 0
 pad 214
 mark rails-crown
-press 512:27 32:10 512:27 16:24 256:27 33:20 64:22 32:44 16:41
+press 512:27 32:20 1:15 64:22 96:17 32:12 0:129
 check d1
 door triple_pivot_cave
 falls 0

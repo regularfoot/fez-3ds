@@ -161,7 +161,7 @@ void Game::moveEnvironment(float dt) {
     float was=r.offsets[player.motion];
     unsigned grip=player.climbing<0 ? 0 : r.climbs[player.climbing].motion();
     float held=r.offsets[grip];
-    r.movePlatforms(motionTime);
+    r.movePlatforms(motionTime,true);
     if (grip) player.pos.y+=r.offsets[grip]-held;
     // Watchers already carried their riders in watchStep. Their last
     // upward displacement also contributes momentum on release.
@@ -193,7 +193,7 @@ void Game::moveEnvironment(float dt) {
             if (!(prev<hit && hit<=t)) continue;
             Vec3 at{};
             unsigned count=0;
-            for (unsigned k=0;k<r.movingRange[1];++k) {
+            for (unsigned k=0;k<r.rotatingStart[0];++k) {
                 const auto& p=r.platforms[r.movable[k]];
                 if (p.motion!=i+1) continue;
                 at.x+=(p.lo+p.hi)*.5f;
@@ -270,6 +270,13 @@ void Game::beginDoor(unsigned index) {
     player.left=false;
     player.speed=player.vertical=0;
     player.pose(EnterDoor);
+    if (hasLandscapes && crypt.from<0 && room().doors[index].far()) {
+        const auto& target=levels[room().doors[index].target];
+        // Pull back to the authored framing to bring even off-screen
+        // landmarks into view, then fly back to the chosen field scale.
+        fade=0;
+        faraway={zoom(),float(room().zoom()),target.fieldZoom(flow.store.worldScale)};
+    }
     phase=Leaving;
     phaseTime=0;
     lockDoor=true;
@@ -393,15 +400,11 @@ void Game::turn(int direction, float dt) {
     if (p.climbing>=0 || p.hanging>=0) p.rotateGrip(r);
     if (p.climbing<0 && p.hanging<0 && !p.swimming()) p.hugWalls(r);
     if (p.grounded) {
-        bool supported=false;
         float sign=p.background ? -1.f : 1.f;
         float u=sign*r.across(p.pos), depth=sign*r.depth(p.pos);
         auto plane=r.collision(p.background);
-        if (plane.rider(p.motion,u,p.pos.y,depth)) {
-            p.pose(Idle);
-            return;
-        }
-        for (const auto& tile:plane.contacts(u-Player::Radius,u+Player::Radius)) {
+        bool supported=plane.rider(p.motion,u,p.pos.y,depth)!=nullptr;
+        if (!supported) for (const auto& tile:plane.contacts(u-Player::Radius,u+Player::Radius)) {
             if (tile.solid() && fabsf(p.pos.y-tile.y)<.001f && u>=tile.lo-Player::Radius &&
                 u<=tile.hi+Player::Radius && fabsf(tile.depth-depth)<=tile.halfDepth()+.25f &&
                 plane.supportsFeet(tile,u,depth)) {
@@ -413,9 +416,12 @@ void Game::turn(int direction, float dt) {
             }
         }
         p.grounded=supported;
-        if (!supported) { p.departure=p.pos.y; p.motion=0; p.pose(Jump); }
-        else if (p.clip!=Idle) p.pose(Idle);
+        if (!supported) { p.departure=p.pos.y; p.motion=0; }
+        if (!p.carrying) p.pose(supported ? Idle : Jump);
     }
+    // A buffered second turn can start before the next movement tick.
+    // Re-anchor the held object and its pose in the new view immediately.
+    if (p.carrying) carryStep(0);
 }
 
 #include "pipe.inc"
@@ -462,15 +468,18 @@ void Game::crossTunnel(float dt) {
         if (fabsf(dx)>3*dt) {
             p.left=dx<0;
             p.pos=r.point(r.across(p.pos)+(p.left?-3:3)*dt,p.pos.y,r.depth(p.pos));
-            p.pose(Walk);
-            p.timer+=dt;
-            p.frameIndex=r.atTime(Walk,p.timer);
+            if (p.carrying) carryStep(dt);
+            else {
+                p.pose(Walk);
+                p.timer+=dt;
+                p.frameIndex=r.atTime(Walk,p.timer);
+            }
             follow(dt);
             return;
         }
         p.pos=tunnelFrom;
         p.left=false;
-        p.pose(Idle);
+        if (!p.carrying) p.pose(Idle);
         turnDir=2;
         turnTime=0;
     }
@@ -488,6 +497,8 @@ void Game::crossTunnel(float dt) {
         markGround();
         change();
     }
+    // Update the held body after changing axes, including the exit tick.
+    if (p.carrying) carryStep(dt);
     follow(dt);
 }
 
@@ -555,6 +566,8 @@ void Game::follow(float dt,Input in) {
     float bottom=r.loops() ? -r.info.height : location==Village ? spawn.y : r.minimumY;
     float height=.5f+4.f/zoom();
     float u=r.across(player.pos),v=player.pos.y+height;
+    if (player.clip==Lower)
+        v=player.hoistTo.y+height-.5f*Player::Height*bounded(player.timer/r.length(Lower));
     const float pixels=pixelsPerUnit();
     // At 1x the player can move 1.5 blocks (24 LCD pixels) either way.
     // Preserve that screen distance as the field zoom increases.
@@ -962,8 +975,10 @@ void Game::simulate(Input input,float dt) {
         queuedTurn=0;
         moveEnvironment(dt);
         if (input.climb<.35f) lockDoor=false;
-        int at=player.door(room());
-        if (location==AreaCrypt && !lockDoor && !input.jump && input.climb>.5f && useCrypt()) {
+        // EnterDoor excludes carry states and OpenDoor requires free
+        // hands. EnterTunnel accepts a carried body in the same room.
+        int at=player.carrying ? -1 : player.door(room());
+        if (!player.carrying && location==AreaCrypt && !lockDoor && !input.jump && input.climb>.5f && useCrypt()) {
             approachDoor(dt);
             return;
         }
@@ -1019,7 +1034,11 @@ void Game::simulate(Input input,float dt) {
     if (phase==Approaching) approachDoor(dt);
     else if (phase!=Playing) {
         phaseTime+=dt;
-        float duration=phase==Leaving ? 1.25f : room().length(ExitDoor);
+        float duration=phase==Leaving ? Faraway::Enter : room().length(ExitDoor);
+        if (faraway.active()) {
+            if (phase==Leaving) duration+=Faraway::Reveal;
+            faraway.time=phaseTime+(phase==Leaving ? -Faraway::Enter : Faraway::Reveal);
+        }
         if (phaseTime>=duration) {
             phaseTime=0;
             if (phase==Leaving) {
@@ -1034,7 +1053,9 @@ void Game::simulate(Input input,float dt) {
                 unsigned inherited=room().zoom();
                 location=dest.target;
                 room().previousZoom=inherited;
+                auto flight=faraway;
                 clearSceneState();
+                faraway=flight;
                 entry=portal=unsigned(room().entrance(dest.targetDoor));
                 room().side=room().doors[entry].side;
                 camera=room().info.focus;
@@ -1050,7 +1071,11 @@ void Game::simulate(Input input,float dt) {
                 }
                 player.pose(ExitDoor);
                 phase=Arriving;
-                fade=1;
+                if (faraway.active()) {
+                    faraway.time=Faraway::Reveal;
+                    camera=player.pos;
+                    camera.y+=.5f+4/zoom();
+                } else fade=1;
                 // EnterDoor.DoLoad removes both ordinary door triles on
                 // the receiving side. Returning here leaves the hole open.
                 const auto& arrived=room().doors[entry];
@@ -1067,17 +1092,22 @@ void Game::simulate(Input input,float dt) {
             } else {
                 player.pose(Idle);
                 phase=Playing;
+                faraway={};
                 fade=0;
                 if ((location==World && !dotDone) ||
                     (room().hasFlyover() && room().hiddenDot() && !known(location))) enter(Act::DotSpiral);
                 visit();
             }
         } else {
+            if (faraway.landscape()) return; // Hold the final entrance pose.
             player.frameIndex=room().atTime(player.clip,phaseTime);
-            float t=bounded(phaseTime/(phase==Leaving ? 1.25f : .9375f));
-            fade=phase==Leaving ? t*t*t : (location==Village && !known(Village) ? 0 : 1-t*t*t);
+            if (!faraway.active()) {
+                float t=bounded(phaseTime/(phase==Leaving ? Faraway::Enter : .9375f));
+                fade=phase==Leaving ? t*t*t : (location==Village && !known(Village) ? 0 : 1-t*t*t);
+            }
         }
     }
-    follow(dt,input);
+    // The projected doorway owns the framing throughout the flight.
+    if (!faraway.active()) follow(dt,input);
 }
 } // namespace fez

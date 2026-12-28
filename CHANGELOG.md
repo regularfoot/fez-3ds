@@ -1,3 +1,13 @@
+## FEZ³DS 1.0.3
+
+- Restored the jump to the high shelf at the lighthouse. Fixed false ledges, corner hangs, ladder and vine transitions, pipe clipping and handling of carried objects.
+- Removed invisible supports left by solved tuning forks and the sewer QR puzzle, including after a reload.
+- Added camera flyovers to distant islands, an original camera scale option and a dedicated 1.4× font for dialogue, hints and letters. The default world scale remains 1×. New stereo defaults are 50% in front and 100% behind the screen.
+- Restored first-person surfaces, reduced shimmer and optimized QUANTUM, black holes, moving eye blocks, warp gates, cube shard animations and lower-screen updates.
+- Improved industrial audio streaming and the timing of movement and interaction sounds.
+
+The full local controller replay reached both endings with 64 cubes, four owls and all 138 map nodes gold. The 1.0.2 game data still works. Reimport to get the original QUANTUM top and bottom textures. [Full notes](https://github.com/regularfoot/fez-3ds/blob/v1.0.3/docs/release-1.0.3.md) · [На русском](https://github.com/regularfoot/fez-3ds/blob/v1.0.3/docs/release-1.0.3.ru.md)
+
 ## FEZ³DS 1.0.2
 
 - Fixed false landings on the pyramid and sewer walls, corner grabs in the village and transitions onto hanging ladders. Rafts follow water as you turn the valve.

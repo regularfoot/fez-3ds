@@ -9,6 +9,7 @@ fi
 python3 -B tests/check_package.py ${FEZ_PRIVATE_COVER:+--private-cover "$FEZ_PRIVATE_COVER"}
 python3 -B tests/beam_test.py
 python3 -B tests/biomes_test.py
+python3 -B tests/glasses_mesh_test.py
 host=build/test-objects
 mkdir -p "$host"
 build_test() {
@@ -23,6 +24,8 @@ build_test tests/title_test.cpp -o "$host/title"
 "$host/title"
 build_test tests/selection_test.cpp -o "$host/selection"
 "$host/selection"
+build_test tests/sky_crop_test.cpp -o "$host/sky-crop"
+"$host/sky-crop"
 build_test tests/terrain_filter_test.cpp -o "$host/terrain-filter"
 "$host/terrain-filter"
 build_test tests/input_tape_test.cpp -o "$host/input-tape"
@@ -70,6 +73,7 @@ build/endfilm-test build/data
 build/explore-test build/data --verify tests/approaches.txt
 build_test tests/environment_test.cpp source/mixer.cpp source/foley.cpp $objects -o build/environment-test
 build/environment-test build/data
+build_test tests/foley_test.cpp source/mixer.cpp source/foley.cpp $objects -o build/foley-test
 build/background-test build/data
 build_test tests/dot_film_test.cpp -o build/dot-film-test
 build/flow-test build/data
@@ -81,6 +85,7 @@ for path in delivery idle overlays preview rotor shard facades gold shadow prolo
     build/travel-test build/data "tests/$path.txt" "$host/$path.bin" >"$host/$path.log"
     if [ "$path" = prologue ]; then tail -4 "$host/$path.log"; else tail -1 "$host/$path.log"; fi
 done
+build/foley-test build/data "$host/prologue.bin"
 build/travel-test build/data tests/expedition.txt "$host/expedition.bin" >"$host/world.log"
 cp "$host/expedition.bin" build/fez-run.bin
 cp "$host/expedition.bin.txt" build/fez-run.bin.txt

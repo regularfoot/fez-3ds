@@ -57,11 +57,13 @@ struct Store {
     uint32_t sequence[Slots]{};
     bool corrupt[Slots]{};
     int sound=10,music=10;
-    bool stereo=true, anaglyph=false;
-    static constexpr unsigned MaxDepth=10, DefaultFront=5, DefaultBack=5;
+    bool stereo=true, anaglyph=false, largeText=true;
+    static constexpr unsigned MaxDepth=10, DefaultFront=5, DefaultBack=MaxDepth;
     unsigned frontDepth=DefaultFront, backDepth=DefaultBack;
     // Quarter-size steps give integral LCD pixels per 16-trixel block.
-    static constexpr unsigned MinScale=4,DefaultScale=6,MaxScale=8;
+    static constexpr unsigned MinScale=4,DefaultScale=MinScale,MaxScale=8;
+    // The position before 1x selects the level camera, not a 0.75x multiplier.
+    static constexpr unsigned OriginalScale=MinScale-1;
     unsigned worldScale=DefaultScale;
     char directory[240]{};
     void load(const char* root);

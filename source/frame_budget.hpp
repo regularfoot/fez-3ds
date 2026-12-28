@@ -2,14 +2,22 @@
 #include <stdint.h>
 
 namespace fez {
-// C3D_FRAME_SYNCDRAW returns at most once per LCD refresh. Keep FEZ's
+// Only the upper LCD is a render target. The lower page is presented
+// independently when it is writable. GPU events can wake this wait too.
+template<class Count,class Wait>
+inline void waitForTopRefresh(Count top,Wait wait) {
+    const uint32_t previous=top();
+    while (top()==previous) wait();
+}
+
+// Return at most once per upper LCD refresh. Keep FEZ's
 // original fixed tick for collisions and controller tapes. Count missed
 // refreshes instead of rounding an LCD interval to whole milliseconds.
 struct FrameClock {
     uint32_t previous=0;
     unsigned steps=1;
     bool started=false;
-    // Called after SYNCDRAW, including any stall on the previous GPU list.
+    // Called after FrameBegin, including any stall on the previous GPU list.
     bool needsSecondBlank(uint32_t refresh) const {
         return started && uint32_t(refresh-previous)==1;
     }

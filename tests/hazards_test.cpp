@@ -1,5 +1,7 @@
 #include "world_fixture.hpp"
 #include "audio.hpp"
+#include <cstring>
+#include <vector>
 
 namespace {
 using namespace fez;
@@ -337,6 +339,44 @@ void watchers() {
     }
     std::puts("OK: full watcher rise on both sides, momentum and re-landing in VISITOR");
 }
+
+void visitorContacts() {
+    g.newGame();
+    begin(AreaVisitor,2);
+    auto& r=g.room();
+    r.side=1;
+    g.player.pos={42.5f,42,31.9375f};
+    g.player.grounded=true;
+    g.markGround();
+    const unsigned lift=id(Watcher);
+    // Test the same pair while the winding switch turns and then unwinds
+    // both towers. Check the incremental list against a full reconstruction.
+    for (unsigned trigger:{4u,5u}) {
+        g.dispatch(trigger,13);
+        for (unsigned t=0;t<420;++t) {
+            auto& m=g.machines.poses[lift];
+            m.shift({0,float(t%32)/32,0});
+            g.mechanismStep({},Tick);
+            if (t%7) continue;
+            for (unsigned side=0;side<4;++side) {
+                unsigned first=r.movingRange[side],end=r.rotatingStart[side];
+                assert(end>=first+2 && end<first+32 && r.movingRange[side+1]>end+2500);
+                for (unsigned k=first;k<r.movingRange[side+1];++k) {
+                    const auto& p=r.platforms[r.movable[k]];
+                    assert(p.motion || p.shape());
+                    const bool rotor=!p.motion && r.bodies[r.shapes[p.shape()-1].body].actor==RotatingGroup;
+                    assert(rotor==(k>=end));
+                }
+            }
+            auto* p=r.platforms.data;
+            std::vector<Platform> before(p,p+r.info.platforms);
+            for (unsigned i=0;i<r.bodyCount;++i) g.machines.poses[i].dirty=true;
+            g.syncBodies();
+            assert(!std::memcmp(p,before.data(),before.size()*sizeof(Platform)));
+        }
+    }
+    std::puts("OK: VISITOR watcher and winding switch, four projections match full refresh");
+}
 }
 int main(int argc,char** argv) {
     assert(argc==2);
@@ -345,6 +385,7 @@ int main(int argc,char** argv) {
     platforms();
     explosives();
     watchers();
+    visitorContacts();
     blackHoles();
     weather();
 }

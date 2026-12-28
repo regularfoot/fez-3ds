@@ -129,6 +129,35 @@ int main(int argc,char** argv) {
             for (int y=0;y<128;++y)
                 for (int x=0;x<108;++x)
                     assert((texel(x,y)==0x362f25ff)==(reference[Canvas::offset(x,y)]==0x362f25ff));
+
+            // Compare the large letter to an ordinary line of large dialogue.
+            // The first glyph must stay at the same margin during reveal.
+            panel.bubble(bubble,page,n,true);
+            std::copy_n(bubble,512*256,reference);
+            for (int row=0;row<2;++row) {
+                Page line{};
+                line.group=Elder;
+                line.topLines=1;
+                if (!row) std::copy_n(shape,3,line.upper[0]);
+                else if (n>6) std::copy_n(last,2,line.upper[0]);
+                Bubble big=panel.bubble(bubble,line,159,true);
+                int left=162;
+                for (int j=0;j<10;++j)
+                    for (int x=0;x<162;++x)
+                        if (reference[Canvas::offset(x,12+13*row+j)]==0x362f25ff)
+                            left=std::min(left,x);
+                if (row && n<=6) { assert(left==162); continue; }
+                assert(left==16);
+                int start=big.w;
+                for (int j=0;j<10;++j)
+                    for (int x=0;x<big.w;++x)
+                        if (texel(x,4+j)==0xffffffffu) start=std::min(start,x);
+                assert(start<big.w);
+                for (int j=0;j<10;++j)
+                    for (int x=0;x<big.w-start;++x)
+                        assert((reference[Canvas::offset(left+x,12+13*row+j)]==0x362f25ff)
+                               ==(texel(start+x,4+j)==0xffffffffu));
+            }
         }
         std::memcpy(body,saved,sizeof(saved));
     }
@@ -160,12 +189,58 @@ int main(int argc,char** argv) {
         std::fclose(f);
         std::puts("OK: lower LCD pages stayed black during 512 consecutive text changes");
     }
+    // Both scripts should have one-pixel stems and a single crossbar at
+    // the final LCD resolution, with seven rows of ink at the larger size.
+    for (char16_t ch : {u'H',u'Н'}) {
+        Page page{};
+        page.group=Elder;
+        page.topLines=1;
+        page.upper[0][0]=ch;
+        Bubble big=panel.bubble(bubble,page,159,true);
+        const int x=(big.w-8)/2+1;
+        for (int j=-1;j<=7;++j)
+            for (int i=-1;i<=6;++i) {
+                bool ink=j>=0 && j<7 && (i==0 || i==5 || (j==3 && i>0 && i<5));
+                assert((texel(x+i,5+j)==0xffffffffu)==ink);
+            }
+    }
+    for (unsigned i=unsigned(Label::ROTATE_INSTRUCTIONS);i<unsigned(Label::None);++i) {
+        Bubble size=panel.scroll(bubble,Label(i),true);
+        assert(size.large && size.w<=388 && size.h<=86);
+        unsigned ink=0;
+        for (int y=0;y<96;++y) for (int x=0;x<512;++x) {
+            if (!(texel(x,128+y)&255)) continue;
+            ++ink;
+            assert(x>=4 && x<size.w-4 && y<size.h-8);
+            assert((texel(x,y+4)&255)==255);
+        }
+        assert(ink);
+    }
     unsigned captured=0;
     int maxWidth=0;
     for (unsigned i=0; i<game.story.count; ++i) {
         game.page=int(i);
         auto& p=*game.speech();
+        Bubble big=panel.bubble(bubble,p,159,true);
+        assert(big.large && big.w<=388 && big.h<=216);
+        if (p.group==Letter) {
+            assert(big.w==162 && big.h==192 && big.assistWidth>4 && big.assistWidth<=304);
+            unsigned ink=0;
+            for (int y=0;y<216;++y)
+                for (int x=0;x<192;++x)
+                    if (texel(x,y)==0x362f25ff) {
+                        ++ink;
+                        assert(x>0 && x<big.w-1 && y>0 && y<big.h-1);
+                    }
+            assert(ink>0);
+        }
         Bubble b=panel.bubble(bubble,p);
+        assert(!b.large);
+        if (!p.below()) assert(big.h>b.h && big.w>=b.w);
+        else {
+            assert((big.w-16)%14==0 && big.w>=16+14*int(p.topLines));
+            if (b.h>116) assert(big.w>16+14*int(p.topLines));
+        }
         assert(b.w<=388 && b.h<=208);
         if (p.below()) assert(b.w==16+8*int(p.topLines) && b.h<=177);
         else if (p.zu()) assert(b.h<=80);

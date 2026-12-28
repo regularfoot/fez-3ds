@@ -152,7 +152,7 @@ int main(int argc,char** argv) {
     p.departure=p.pos.y+37;
     g.tick({});
     assert(g.falls==deaths+1 && p.clip!=Die);
-    for(unsigned scale=Store::MinScale;scale<=Store::MaxScale;++scale) {
+    for(unsigned scale=Store::OriginalScale;scale<=Store::MaxScale;++scale) {
         roof(Village,{38.42f,40,36.5f},scale);
         roof(World,{28.42f,47,39.5f},scale);
         roof(IndustrialHub,{19.42f,66,15.5f},scale);
@@ -171,5 +171,5 @@ int main(int argc,char** argv) {
         }
         assert(fabsf(prev-target)<.001f);
     }
-    std::puts("OK: 15 roof drops with every impact cel inside the 240-line LCD");
+    std::puts("OK: 18 roof drops with every impact cel inside the 240-line LCD");
 }

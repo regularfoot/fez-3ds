@@ -8,7 +8,7 @@ static View throughGlasses(View v,const Game& g,float strength) {
     v.perspective=true;
     // The projected width stays continuous as the camera dollies from
     // the normal view to 0.1 units behind the player's eyes.
-    float fov=float(75*M_PI/180)*s.blend;
+    float fov=glasses_view::VerticalFov*s.blend;
     float tangent=tanf(fov*.5f);
     float d=.1f+v.halfHeight*(1-s.blend)/tangent;
     float near=fmaxf(.25f,.25f+d-2*v.halfWidth);
@@ -35,6 +35,7 @@ static View throughGlasses(View v,const Game& g,float strength) {
     v.zero=d;
     v.eye*=(1-s.blend)*d;
     v.limit*=1-s.blend;
+    v.sharedWidth=offset.sharedWidth(v.horizontal,v.limit);
     v.depthUnit=1;
     return v;
 }

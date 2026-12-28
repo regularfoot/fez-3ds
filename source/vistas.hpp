@@ -16,6 +16,24 @@ struct Face {
                         .5f*camera.y+(1/zoom-.5f)*(flags&2 ? -1 : 1));
         return Room::unproject(side,x,y,camera.x*n.x+camera.z*n.z-distance);
     }
+    // Match the projected return door, not the centre of the thumbnail.
+    // The two doors can face different compass directions. Solve for the
+    // source camera using the same half-speed parallax as center(). Water
+    // locked planes instead stay at a fixed height as the camera moves.
+    Vec3 focus(const Game& g) const {
+        const auto& door=g.room().doors[g.portal];
+        const auto& dest=g.levels[door.target];
+        const auto& h=dest.info;
+        const auto& exit=dest.doors[dest.entrance(door.targetDoor)];
+        float x=Room::across(exit.side,{h.width*.5f,0,h.depth*.5f});
+        float dx=(x-exit.center())*.25f;
+        float dy=(h.height*.5f-exit.bottom-.5f-4/g.faraway.end)*.25f;
+        auto p=center(g.camera,float(g.room().zoom()),g.history.waterOffset(),0);
+        float u=Room::across(side,g.camera);
+        auto goal=Room::unproject(side,2*(Room::across(side,p)-dx)-u,
+            g.camera.y+(waterLocked() ? 1 : 2)*(p.y-g.camera.y-dy),Room::depth(side,g.camera));
+        return mix(g.camera,goal,g.faraway.pan());
+    }
 };
 static_assert(sizeof(Face)==32,"FV01 face");
 
@@ -23,6 +41,10 @@ struct Page {
     static constexpr unsigned Capacity=4608,Bytes=512*512*2;
     uint32_t count=0,vertices=0,bytes=0,alpha=0;
     Face faces[4]{};
+    const Face* forSide(unsigned side) const {
+        for (unsigned i=0;i<count;++i) if (faces[i].side==side) return faces+i;
+        return nullptr;
+    }
     bool read(FILE* file,Vertex* data,void* pixels) {
         uint32_t head[4]{};
         if (fread(head,sizeof(head),1,file)!=1) return false;

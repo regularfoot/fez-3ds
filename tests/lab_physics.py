@@ -6,6 +6,23 @@ import shutil
 import sys
 import tempfile
 
+def verify_stills(measurements):
+    stills=[dict(token.split('=',1) for token in line.split()) for line in measurements
+            if line.startswith('still=')]
+    names={row['still'] for row in stills}
+    if len(names)!=21 or len(stills)!=21 or not {'lighthouse_spin','watertower_secret'}<=names:
+        raise ValueError('incomplete stationary view checks')
+    for row in stills:
+        reads={'lighthouse_spin':192,'watertower_secret':384}.get(row['still'],32)
+        if int(row['reads'])!=reads or int(row['changed']):
+            raise ValueError(f'LCD changed with frozen simulation: {row}')
+        if row['still'] in ('big_owl','pyramid','watertower_secret') and row['pixels']!='16':
+            raise ValueError(f'incorrect handheld zoom: {row}')
+        if row['still']=='watertower_secret' and (row['left']==row['right'] or
+                any(row.get(field)!='0' for field in ('changedLeft','changedRight','missingLeft','missingRight'))):
+            raise ValueError(f'owl stereo check failed: {row}')
+    print('OK: 21 stationary views, 1184 eye samples, owl stereo and pyramid scale')
+
 def verify(sd):
     physics=(sd/'fez-physics.log').read_text()
     if not physics.endswith('physics failed=0\n') or 'scenes=156 ' not in physics:
@@ -16,16 +33,7 @@ def verify(sd):
         raise ValueError('incomplete controller replay')
     measurements=(sd/'fez-render.log').read_text().partition('\nFEZ-OTHER ')[0].splitlines()
     if any(line.startswith('riftInset=') for line in measurements):
-        stills=[dict(token.split('=',1) for token in line.split()) for line in measurements
-                if line.startswith('still=')]
-        if len({row['still'] for row in stills})!=19 or len(stills)!=19:
-            raise ValueError('incomplete stationary view checks')
-        for row in stills:
-            if row['reads']!='32' or int(row['changed']):
-                raise ValueError(f'LCD changed with frozen simulation: {row}')
-            if row['still'] in ('big_owl','pyramid') and row['pixels']!='24':
-                raise ValueError(f'incorrect handheld zoom: {row}')
-        print('OK: 19 stationary views, 608 eye samples, owl and pyramid scale')
+        verify_stills(measurements)
     trials=[dict(token.split('=',1) for token in line.split()) for line in measurements
             if line.startswith('fps=')]
     groups=[('rails',1,0),('rails',2,0),('waterfall',2,1),('rails',2,1)]

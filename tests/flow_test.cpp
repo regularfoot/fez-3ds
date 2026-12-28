@@ -1,6 +1,8 @@
 #include "room.hpp"
 #include "panel.hpp"
 #include "anaglyph.hpp"
+#include "checksum.hpp"
+#include "frame_gaps.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -28,6 +30,80 @@ void step(Input input={},int times=1) {
     }
 }
 void tap(Input input) { step(input); step(); }
+void frameGaps() {
+    static Game play;
+    play.location=AreaZu4Side;
+    play.player.speed=1;
+    FrameGaps log;
+    // The sample belongs to the submitted frame, including across wrap.
+    log.begin(play,42,0xffffffffu,80,100);
+    log.end(106,true,4);
+    play.player.grounded=false;
+    log.begin(play,43,0,110,117);
+    log.end(124,true,2);
+    play.player.grounded=true;
+    play.player.speed=0;
+    log.begin(play,44,3,128,167,125,155);
+    const auto& row=log.rooms[AreaZu4Side];
+    assert(log.dirty && row.frames==2 && row.late==1 && row.missed==2 && row.blanks==3);
+    assert(row.worst.frame==43 && row.worst.airborne && row.worst.stereo && row.worst.samples==2);
+    assert(row.draw==7 && row.update==4 && row.wait==39);
+    assert(row.lower==3 && row.sync==27);
+    // Idle, suspend, projection change, pause and room load break the pair.
+    play.player.speed=1;
+    log.begin(play,45,9,180,200);
+    log.end(209,false,1);
+    log.interrupt();
+    log.begin(play,46,16,230,260);
+    log.end(270,false,1);
+    play.sight.active=true;
+    log.begin(play,47,18,280,300);
+    play.sight.active=false;
+    log.begin(play,48,20,325,340);
+    log.end(350,false,1);
+    play.flow.screen=S::Pause;
+    log.begin(play,49,22,370,380);
+    play.flow.screen=S::Play;
+    log.begin(play,50,24,410,420);
+    log.end(428,false,1);
+    play.location=AreaWatertowerSecret;
+    log.begin(play,51,26,450,460);
+    assert(row.frames==2 && !log.rooms[AreaWatertowerSecret].frames);
+    log.end(468,true,4);
+    log.begin(play,52,27,470,478);
+    log.end(484,true,4);
+    // Drop an unbounded interval even if the applet did not signal sleep.
+    log.begin(play,53,328,520,560);
+    log.end(575,true,4);
+    play.viewTurn=.01f;
+    assert(!play.turning());
+    log.begin(play,54,332,592,620);
+    play.viewTurn=0;
+    log.begin(play,55,333,628,638);
+    log.end(644,true,4);
+    play.machines.turn=.25f;
+    log.begin(play,56,335,650,668);
+    play.machines.turn=0;
+    log.begin(play,57,336,676,684);
+    log.end(688,true,4);
+    play.flow.screen=S::Exit;
+    log.begin(play,58,339,702,716);
+    const auto& smooth=log.rooms[AreaWatertowerSecret];
+    assert(smooth.frames==1 && !smooth.late && !smooth.missed);
+    auto* out=tmpfile();
+    assert(out);
+    log.report(out,1000000);
+    rewind(out);
+    char line[256];
+    assert(fgets(line,sizeof(line),out) &&
+           !strcmp(line,"scene=watertower_secret frames=1 late=0 missed=0\n"));
+    assert(fgets(line,sizeof(line),out) && strstr(line,"scene=zu_4_side frames=2 late=1 missed=2"));
+    assert(strstr(line,"air=1 stereo=1 aa=2 drawUs=7 updateUs=4 waitUs=39"));
+    assert(strstr(line,"lowerUs=3 syncUs=27 queueUs=12"));
+    assert(!fgets(line,sizeof(line),out));
+    fclose(out);
+    puts("OK: missed refreshes during movement, timing attribution and interruptions");
+}
 void splashes() {
     auto keep=f.screen;
     float time=f.time;
@@ -114,6 +190,29 @@ void lower(const char* path) {
     src.read(reinterpret_cast<char*>(atlas.data()),atlas.size()*2);
     assert(src.good());
     std::vector<uint8_t> data(320*240*3+2,91);
+    // Compare the inactive LCD page with the original tiled reference,
+    // including clipped alpha edges, odd addresses and a flipped image.
+    Canvas tiled{panel,ui};
+    tiled.clear(256);
+    tiled.image(Art::Stars,0,0);
+    auto samePixels=[&](const uint8_t* pixels) {
+        for (unsigned x=0;x<320;++x) for (unsigned y=0;y<240;++y) {
+            unsigned rgba=ui[Canvas::offset(x,y)];
+            const auto* p=pixels+3*(x*240+239-y);
+            assert(p[0]==uint8_t(rgba>>8) && p[1]==uint8_t(rgba>>16) && p[2]==uint8_t(rgba>>24));
+        }
+    };
+    samePixels(panel.lowerStars);
+    std::memcpy(data.data()+1,panel.lowerStars,sizeof panel.lowerStars);
+    auto lcd=Canvas::lower(panel,data.data()+1);
+    for (auto* c:{&tiled,&lcd}) {
+        c->image(Art::Cube,-9,195);
+        c->image(Art::MapFront,79,-8,256,256,true);
+        c->label(14,32,u"18",0xffffff);
+        c->rect(316,232,11,15,0x114477);
+    }
+    samePixels(data.data()+1);
+    assert(data.front()==91 && data.back()==91);
     LowerScreen state;
     auto verify=[&](LowerScreen::Page target,const char* name) {
         assert(state.update(g) && state.page==target);
@@ -216,28 +315,41 @@ void menus(const char* path) {
     tap(A); screen(S::Controls); tap(B);
     tap(down); tap(A); screen(S::Settings);
     tap(A); assert(!f.store.stereo);
-    assert(f.store.worldScale==Store::DefaultScale && f.rows()==4);
+    assert(f.store.worldScale==4 && f.rows()==5 && f.store.largeText);
+    tap(up);
+    assert(f.choice==4);
+    tap({1});
+    screen(S::Settings);
+    assert(!f.store.largeText && f.store.worldScale==Store::DefaultScale);
+    tap(B);
+    Store textSize{};
+    textSize.load(path);
+    assert(!textSize.largeText && !textSize.stereo);
+    tap(A); tap(up); tap(A);
+    assert(f.choice==4 && f.store.largeText);
+    tap(down);
+    assert(f.choice==0);
     // The title reads the selected save. Before a checkpoint the pause
     // menu must already see a newly acquired second pair of glasses.
     f.store.slots[0].history.global|=WorldHistory::Stereo;
     step();
-    assert(f.rows()==4);
+    assert(f.rows()==5);
     f.slot=0;
     step();
-    assert(f.rows()==5);
+    assert(f.rows()==6);
     tap(up);
-    assert(f.choice==4);
+    assert(f.choice==5);
     tap({1});
     screen(S::Settings);
     assert(f.store.anaglyph && !f.store.stereo);
     f.slot=1;
     f.choice=0;
     step();
-    assert(f.rows()==4 && f.store.anaglyph);
+    assert(f.rows()==5 && f.store.anaglyph);
     f.paused=true;
     g.history.global|=WorldHistory::Stereo;
     step();
-    assert(f.rows()==5);
+    assert(f.rows()==6);
     tap(A);
     assert(f.store.stereo && !f.store.anaglyph);
     tap(up); tap(A);
@@ -249,11 +361,11 @@ void menus(const char* path) {
     g.history.global&=~WorldHistory::Stereo;
     f.store.slots[0].history.global&=~WorldHistory::Stereo;
     step();
-    assert(f.rows()==4 && !f.choice && !f.store.stereo);
+    assert(f.rows()==5 && !f.choice && !f.store.stereo);
     tap(down); tap(down);
-    assert(f.choice==2 && f.store.frontDepth==5 && f.store.backDepth==5);
+    assert(f.choice==2 && f.store.frontDepth==5 && f.store.backDepth==10);
     for (unsigned i=0;i<6;++i) tap({-1});
-    assert(!f.store.frontDepth && f.store.backDepth==5);
+    assert(!f.store.frontDepth && f.store.backDepth==10);
     tap(down);
     for (unsigned i=0;i<6;++i) tap({1});
     assert(!f.store.frontDepth && f.store.backDepth==10);
@@ -266,7 +378,7 @@ void menus(const char* path) {
     tap(up); tap(up);
     tap(down);
     for (unsigned i=0;i<4;++i) tap({-1});
-    for (unsigned scale=4;scale<=8;++scale) {
+    for (unsigned scale=Store::OriginalScale;scale<=Store::MaxScale;++scale) {
         assert(f.choice==1 && !f.store.stereo && f.store.worldScale==scale);
         screen(S::Settings);
         if (auto* dump=getenv("FEZ_LCD")) {
@@ -280,6 +392,12 @@ void menus(const char* path) {
         tap({1});
     }
     assert(f.store.worldScale==8);
+    tap(A); assert(f.store.worldScale==Store::OriginalScale);
+    tap(B);
+    Store savedScale{};
+    savedScale.load(path);
+    assert(savedScale.worldScale==Store::OriginalScale);
+    tap(A); tap(down);
     tap(A); assert(f.store.worldScale==4);
     tap({1}); tap(B);
     tap(down); tap(A); screen(S::Audio);
@@ -337,13 +455,38 @@ void files(const char* path) {
     a.load(path);
     assert(a.slots[0].used() && a.slots[1].used() && !a.slots[2].used());
     assert(!a.stereo && a.sound==9 && a.music==8 && a.worldScale==5);
-    // FSO1, FSO2 and a damaged options file must never change slot records.
+    // Older versions omit the size, and FSO1..3 also omit stereo depth.
+    // Read their actual layouts even though the writer now uses FSO5.
+    for (unsigned version=1;version<=4;++version) {
+        uint32_t words[]={0,9,8,1,6,0};
+        std::memcpy(words,"FSO1",4);
+        reinterpret_cast<char*>(words)[3]=char('0'+version);
+        if (version==4) words[3]|=(3u<<2)|(7u<<6);
+        unsigned end=version==1 ? 4 : 5;
+        words[end]=crc32(words,end*4);
+        std::ofstream(root+"/settings.v1",std::ios::binary).write(
+            reinterpret_cast<const char*>(words),(end+1)*4);
+        Store old{};
+        old.load(path);
+        assert(old.sound==9 && old.music==8 && old.stereo && old.largeText);
+        assert(old.worldScale==(version==1 ? 4u : 6u));
+        assert(old.frontDepth==(version==4 ? 3u : 5u) && old.backDepth==(version==4 ? 7u : 10u));
+    }
     a.worldScale=Store::DefaultScale;
     assert(a.settings());
     Store legacy{};
     legacy.load(path);
-    assert(!legacy.stereo && legacy.sound==9 && legacy.music==8 && legacy.worldScale==6);
-    assert(legacy.frontDepth==5 && legacy.backDepth==5);
+    assert(!legacy.stereo && legacy.sound==9 && legacy.music==8 && legacy.worldScale==4);
+    assert(legacy.frontDepth==5 && legacy.backDepth==5 && legacy.largeText);
+    for (unsigned scale=Store::OriginalScale;scale<=Store::MaxScale;++scale) {
+        legacy.worldScale=scale;
+        assert(legacy.settings());
+        Store reread{};
+        reread.load(path);
+        assert(reread.worldScale==scale);
+    }
+    legacy.worldScale=Store::OriginalScale-1;
+    assert(!legacy.settings());
     legacy.worldScale=8;
     assert(legacy.settings());
     Store chosen{};
@@ -365,11 +508,24 @@ void files(const char* path) {
         chosen.anaglyph=color;
         chosen.frontDepth=0;
         chosen.backDepth=7;
+        chosen.largeText=false;
         assert(chosen.settings());
         Store split{};
         split.load(path);
         assert(split.frontDepth==0 && split.backDepth==7 && split.anaglyph==color);
         assert(split.worldScale==8 && split.stereo==chosen.stereo);
+        assert(!split.largeText);
+        split.largeText=true;
+        split.worldScale=Store::OriginalScale;
+        assert(split.settings());
+        Store enlarged{};
+        enlarged.load(path);
+        assert(enlarged.largeText && enlarged.frontDepth==0 && enlarged.backDepth==7 &&
+               enlarged.anaglyph==color && enlarged.worldScale==Store::OriginalScale && enlarged.stereo==chosen.stereo);
+        enlarged.largeText=false;
+        assert(enlarged.settings());
+        split.load(path);
+        assert(!split.largeText);
         split.frontDepth=11;
         assert(!split.settings());
     }
@@ -377,7 +533,8 @@ void files(const char* path) {
     std::fstream(settings,std::ios::binary|std::ios::in|std::ios::out).seekp(16).put(7);
     Store damaged{};
     damaged.load(path);
-    assert(damaged.worldScale==6 && damaged.sound==10 && damaged.slots[1].used());
+    assert(damaged.worldScale==4 && damaged.sound==10 && damaged.slots[1].used() &&
+           damaged.largeText && damaged.frontDepth==5 && damaged.backDepth==10);
     f.store.worldScale=Store::DefaultScale;
     a.slots[0].restore(g);
     assert(g.fez && g.dotDone && g.location==House3D);
@@ -759,11 +916,26 @@ void camera() {
             else assert(r.fieldZoom(scale)==r.fieldZoom());
         }
     }
+    f.store.worldScale=Store::OriginalScale;
+    assert(g.zoom()==3 && g.levels[Village].fieldZoom(Store::OriginalScale)==4);
+    assert(g.levels[House].fieldZoom(Store::OriginalScale)==5);
+    assert(g.levels[Nature].fieldZoom(Store::OriginalScale)==2);
+    assert(g.levels[AreaPyramid].fieldZoom(Store::OriginalScale)==1);
+    for (auto& r:g.levels) {
+        assert(r.fieldZoom(Store::OriginalScale)==r.zoom());
+        if (!(r.info.flags&8)) continue;
+        unsigned previous=r.previousZoom;
+        for (unsigned inherited:{2u,3u,4u}) {
+            r.previousZoom=inherited;
+            assert(r.fieldZoom(Store::OriginalScale)==inherited);
+        }
+        r.previousZoom=previous;
+    }
     f.store.worldScale=Store::DefaultScale;
-    assert(g.zoom()*16/3==24 && g.levels[Village].fieldZoom()==4.5f && g.levels[House].fieldZoom()==6);
+    assert(g.zoom()*16/3==16 && g.levels[Village].fieldZoom()==3 && g.levels[House].fieldZoom()==6);
     for (const auto& r:g.levels) {
         if (r.outside()) {
-            assert(r.fieldZoom()==4.5f);
+            assert(r.fieldZoom()==3);
             continue;
         }
         if (!r.info.portals) {
@@ -879,6 +1051,7 @@ int main(int argc,char** argv) {
     char path[]="/tmp/fez-test-XXXXXX";
     assert(mkdtemp(path));
     load(argv[1]);
+    frameGaps();
     uint32_t left[6]{},right[6]{};
     auto* rgb=reinterpret_cast<unsigned char*>(left);
     auto* cyan=reinterpret_cast<unsigned char*>(right);

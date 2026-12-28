@@ -210,9 +210,82 @@ static void checkCopies() {
     }
 }
 
+// Compare cached, indexed draws to a contiguous rebuild. Move the
+// frustum and the eye independently so pages both grow and expire.
+static void verifyGlassesCache(quantum::Field& q) {
+    using namespace quantum;
+    q.reset(13456);
+    ViewKey view{0,q.count,15,0,0,0,0,0,0,{}};
+    q.select(view,[](Point) { return true; });
+    q.update({42,18,53},3,false);
+    constexpr unsigned capacity=9*PageSize;
+    std::vector<StreamVertex> expected(capacity),cached(capacity);
+    auto* list=reinterpret_cast<uint16_t*>(cached.data()+q.pageCount(capacity)*PageSize);
+    bool reused=false,evicted=false;
+    for (unsigned step=0;step<64;++step) {
+        view.x=step;
+        Vec3 eye={42+.097f*step,17+(step%28)*.0625f,52+.0785f*step};
+        q.select(view,[&](Point p) {
+            return fabsf(p.x*.5f-eye.x)<10 && p.z<180 && abs(int(p.y)-int(step+20))<90;
+        },true);
+        q.generated=0;
+        q.clipped=false;
+        for (unsigned j=0;j<q.visibleCount;++j) {
+            unsigned i=q.surfaces.visible[j];
+            auto p=q.cells[q.cells[i].drawing].at;
+            q.emit(i,Field::facing(p,eye),expected.data(),capacity);
+            q.emitHorizontal(i,eye.y,expected.data(),capacity);
+        }
+        unsigned n=q.generated;
+        assert(!q.clipped && q.cacheView(cached.data(),capacity,eye));
+        assert(!q.clipped && q.generated==n);
+        unsigned cursor=0,k=0;
+        for (unsigned pg=0;pg<q.surfaces.draws;++pg) {
+            auto* indices=list+pg*packed::IndexPage;
+            q.writePage(pg,indices,cursor);
+            const auto& page=q.surfaces.pages[pg];
+            assert(page.first<=page.used && page.drawn<=page.used && page.used<=PageSize);
+            reused|=page.first!=0;
+            evicted|=page.epoch!=0;
+            for (unsigned j=0;j<page.drawn/4;++j,k+=4) {
+                auto* ix=indices+j*6;
+                unsigned off=ix[0];
+                assert(off+4<=page.used && k+4<=n);
+                assert(ix[1]==off+1 && ix[2]==off+2 && ix[3]==off && ix[4]==off+2 && ix[5]==off+3);
+                assert(!memcmp(&cached[pg*PageSize+off],&expected[k],4*sizeof(StreamVertex)));
+            }
+        }
+        assert(k==n && cursor==q.visibleCount);
+    }
+    assert(reused && evicted);
+    q.update({42,18,53},3,false);
+    assert(!q.surfaces.draws);
+    assert(!q.cacheView(cached.data(),PageSize,{42,18,53}));
+}
+
+static void verifyQuantumClip(quantum::Field& q) {
+    auto& clip=q.surfaces.clip;
+    const float planes[][4]={{1,0,0,-12},{-1,0,0,72},{.8f,1,.6f,-35},
+                            {-.5f,-1,.3f,56},{.65f,.2f,1,-95},{-.5f,0,-1,120}};
+    for (unsigned k=0;k<6;++k) {
+        auto& e=planes[k];
+        clip.plane(k,e[0],e[1],e[2],e[3]);
+    }
+    clip.prepare();
+    for (unsigned i=0;i<q.count;++i) {
+        auto p=q.cells[i].at;
+        bool inside=true;
+        for (auto& e:planes) {
+            auto term=[](float n,int x) { return n*((x+1)*.5f+(n>0 ? .72f : -.72f)); };
+            if (e[3]+term(e[0],p.x)+term(e[1],p.y)+term(e[2],p.z)<-.01f) inside=false;
+        }
+        assert(clip.visible(p)==inside);
+    }
+}
+
 static void verifyQuantum(quantum::Field& q) {
     using namespace quantum;
-    std::vector<Vertex> vertices(6*PageSize);
+    std::vector<StreamVertex> vertices(6*PageSize);
     unsigned restored=0,changed=0,peak=0;
     for (unsigned seed=1;seed<=12;++seed) {
         q.reset(seed);
@@ -252,7 +325,7 @@ static void verifyQuantum(quantum::Field& q) {
                 for (unsigned i=lo;i<hi;++i) {
                     const auto& c=q.cells[i];
                     if (!visible(c.at)) continue;
-                    assert(selected<q.visibleCount && q.visibleCells[selected++]==i);
+                    assert(selected<q.visibleCount && q.surfaces.visible[selected++]==i);
                     bool x=(c.at.x*.5f-pos.x)*(c.at.x*.5f-pos.x)+
                            (c.at.y*.5f-pos.y)*(c.at.y*.5f-pos.y)<=30;
                     bool z=(c.at.z*.5f-pos.z)*(c.at.z*.5f-pos.z)+
@@ -269,7 +342,7 @@ static void verifyQuantum(quantum::Field& q) {
                 assert(!q.clipped && q.generated && !(q.generated%4));
                 for (unsigned j=0;j<q.generated;++j) {
                     const auto& v=vertices[j];
-                    assert(v.r==255 && v.g==255 && v.b==255 && v.a==255);
+                    assert(v.w==64);
                 }
                 if (q.generated>peak) peak=q.generated;
             }
@@ -289,7 +362,7 @@ static void verifyQuantum(quantum::Field& q) {
     q.select(view,all);
     assert(!q.streamValid);
 
-    // Check the packed four-word vertex stores against scalar coordinates,
+    // Check the packed three-word vertex stores against scalar coordinates,
     // including signed offsets and a capacity that ends inside a quad.
     for (unsigned turn=0;turn<4;++turn) {
         auto& cell=q.cells[0];
@@ -323,7 +396,66 @@ static void verifyQuantum(quantum::Field& q) {
         q.emit(0,15,vertices.data(),n-1);
         assert(q.clipped && q.generated==n-4 && vertices[n-4].w==0);
     }
+    // Looking down on the arrival platform must always have a floor.
+    // Visit every model under all four turns at a shuffled destination,
+    // from above and below. Verify winding, coordinates and UV corners.
+    bool entry=false;
+    for (unsigned i=0;i<q.originals;++i) {
+        const auto& p=q.placed[i];
+        if (p.at.x!=84 || p.at.y!=32 || p.at.z!=104) continue;
+        auto* span=q.surfaces.spans[p.model].begin;
+        for (unsigned j=span[0];j<span[1];++j) {
+            const auto& f=q.surfaces.faces[j];
+            if (f.z==8 && f.a<=0 && f.c>0 && f.b<=0 && f.d>0) entry=true;
+        }
+    }
+    assert(entry);
+    q.cells[0].at={0,0,0,0};
+    q.cells[0].drawing=1;
+    q.cells[1].at={84,32,104,0};
+    view.begin=0; view.end=1;
+    auto destination=[](Point p) { return p.x==84 && p.z==104; };
+    q.select(view,destination);
+    assert(!q.visibleCount);
+    q.select(view,destination,true);
+    assert(q.visibleCount==1 && q.surfaces.visible[0]==0);
+    for (unsigned model=0;model<q.modelCount;++model) {
+        q.cells[0].model=model;
+        auto* span=q.surfaces.spans[model].begin;
+        for (unsigned turn=0;turn<4;++turn) for (int side=0;side<2;++side) {
+            q.cells[1].at.q=turn;
+            float eye=side ? 0.f : 100.f;
+            q.generated=0;
+            q.clipped=false;
+            q.emitHorizontal(0,eye,vertices.data(),vertices.size());
+            unsigned n=0;
+            for (unsigned j=span[side];j<span[side+1];++j) {
+                const auto& f=q.surfaces.faces[j];
+                for (int k=0;k<4;++k) {
+                    bool right=k==1 || k==2,top=k>=2;
+                    int x=right ? f.c : f.a,z=(side ? 1 : -1)*(top ? f.d : f.b);
+                    for (unsigned t=0;t<turn;++t) { int tmp=x; x=z; z=-tmp; }
+                    const auto& v=vertices[n++];
+                    assert(v.x==42*64+32+4*x && v.z==52*64+32+4*z);
+                    assert(v.y==16*64+32+(side ? -4 : 4)*f.z && v.w==64);
+                    assert(v.u==(right ? f.u1 : f.u0) && v.v==(top ? f.v0 : f.v1));
+                }
+            }
+            assert(n==q.generated && !q.clipped);
+            if (n) {
+                q.generated=0;
+                q.emitHorizontal(0,eye,vertices.data(),n-1);
+                assert(q.generated==n-4 && q.clipped);
+            }
+        }
+    }
+    q.cells[0].model=Missing;
+    q.generated=0;
+    q.emitHorizontal(0,30,vertices.data(),vertices.size());
+    assert(!q.generated);
     assert(restored>100 && changed>100 && peak);
+    verifyGlassesCache(q);
+    verifyQuantumClip(q);
     std::fprintf(stderr,"OK: QUANTUM %u models, %u authored cells, 12 pools, %u real contacts, %u shuffled positions, peak %u vertices\n",
                  q.modelCount,q.originals,restored,changed,peak);
 }
@@ -385,8 +517,17 @@ static void checkAtlasCache() {
     assert(!cache.restore(0,pixels.data()));
     assert(cache.restore(1,pixels.data()) && cache.hits==1);
     assert(std::all_of(pixels.begin(),pixels.end(),[](uint8_t value){ return value==1; }));
+    assert(!cache.stage(1)); // A return flight is already cached.
+    auto* staging=cache.stage(3);
+    assert(staging && !cache.restore(1,pixels.data()) && !cache.restore(3,pixels.data()));
+    assert(cache.restore(2,pixels.data())); // The other slot is still usable.
+    assert(staging==cache.stage(4)); // An interrupted transfer can be replaced.
+    std::memset(staging,4,AtlasCache::Size);
+    cache.publish(4);
+    assert(!cache.restore(3,pixels.data()) && cache.restore(4,pixels.data()));
+    assert(std::all_of(pixels.begin(),pixels.end(),[](uint8_t value){ return value==4; }));
     cache.release();
-    assert(!cache.restore(1,pixels.data()));
+    assert(!cache.restore(1,pixels.data()) && !cache.stage(0));
 }
 
 int main(int argc,char** argv) {
@@ -490,7 +631,17 @@ int main(int argc,char** argv) {
             f=reader.open((root+name+".bin").c_str());
             std::vector<Vertex> another(vertices.size());
             std::vector<uint16_t> checks(packed::indexCount(r));
-            assert(f && packed::mesh(f,r,another.data(),checks.data(),true));
+            // Exercise the same bounded reads used between flight frames,
+            // then compare every vertex and index with a synchronous load.
+            assert(f && !std::fseek(f,r.meshOffset,SEEK_SET));
+            packed::Stream stream;
+            assert(stream.begin(f,another.data(),another.size()*sizeof(Vertex)));
+            while (stream.left) {
+                size_t pending=stream.left;
+                assert(stream.advance(f,2));
+                assert(stream.left<pending && pending-stream.left<=2*65536);
+            }
+            assert(packed::readIndices(f,r,checks.data(),true));
             std::fclose(f);
             if (!vertices.empty())
                 assert(!memcmp(vertices.data(),another.data(),vertices.size()*sizeof(Vertex)));

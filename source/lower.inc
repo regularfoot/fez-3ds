@@ -41,15 +41,22 @@ static void regionalMap(Canvas& c,const Game& g,const uint16_t* atlas,unsigned f
         x-=size/2;
         y-=size/2;
         c.rect(x,y,size,size,0);
-        if (seen) for (int j=0;j<size;++j) for (int k=0;k<size;++k) {
-            unsigned u=n.x+((2*k+1)*n.w)/(2*size);
-            unsigned v=n.y+((2*j+1)*n.h)/(2*size);
-            // Canvas uses a 512-wide Morton layout. Map tiles live in a
-            // 1024-wide RGBA5551 atlas, so add the extra half of each row.
-            unsigned color=atlas[Canvas::offset(u,v)+(v/8)*4096];
-            if (!(color&1)) continue;
-            unsigned rgb=((color&0xf800)<<8)|((color&0x7c0)<<5)|((color&0x3e)<<2);
-            c.pixel(x+k,y+j,rgb|((rgb>>5)&0x070707));
+        if (seen) {
+            // Separate Morton X and Y terms. This keeps the exact source
+            // texel centres without software division for every pixel.
+            unsigned columns[96];
+            for (int k=0;k<size;++k) columns[k]=Canvas::offset(n.x+((2*k+1)*n.w)/(2*size),0);
+            for (int j=0;j<size;++j) {
+                unsigned v=n.y+((2*j+1)*n.h)/(2*size);
+                // Map tiles use a 1024-wide atlas, twice the canvas width.
+                const auto* row=atlas+Canvas::offset(0,v)+(v/8)*4096;
+                for (int k=0;k<size;++k) {
+                    unsigned color=row[columns[k]];
+                    if (!(color&1)) continue;
+                    unsigned rgb=((color&0xf800)<<8)|((color&0x7c0)<<5)|((color&0x3e)<<2);
+                    c.pixel(x+k,y+j,rgb|((rgb>>5)&0x070707));
+                }
+            }
         }
         unsigned line=g.complete(i) ? 0xffd840 : seen ? White : 0x777777;
         border(c,x-1,y-1,size+2,size+2,line);
@@ -99,12 +106,9 @@ static void mapGuide(Canvas& c) {
 }
 
 void LowerScreen::draw(uint8_t* pixels,const Panel& font,const Game& g,const uint16_t* atlas) const {
-    // A separate CPU canvas avoids ownership races with GPU speech textures.
-    static uint32_t tiled[512*256];
-    Canvas c{font,tiled};
     if (page==Blank) { memset(pixels,0,320*240*3); return; }
-    c.clear(256);
-    c.image(Art::Stars,0,0);
+    memcpy(pixels,font.lowerStars,sizeof font.lowerStars);
+    auto c=Canvas::lower(font,pixels);
     if (page==Legend) mapGuide(c);
     else {
         // Leave the map's area free from the start. Unlocking it must
@@ -125,12 +129,5 @@ void LowerScreen::draw(uint8_t* pixels,const Panel& font,const Game& g,const uin
         row(Art::Key,keys);
         if (page==Region && atlas) regionalMap(c,g,atlas,focus);
         if (page==Paper) c.image(focus ? Art::MapBack : Art::MapFront,79,-8,256,256);
-    }
-    for (unsigned x=0;x<320;++x) for (unsigned y=0;y<240;++y) {
-        unsigned rgba=tiled[Canvas::offset(x,y)];
-        uint8_t* dst=pixels+3*(x*240+239-y);
-        dst[0]=uint8_t(rgba>>8);
-        dst[1]=uint8_t(rgba>>16);
-        dst[2]=uint8_t(rgba>>24);
     }
 }

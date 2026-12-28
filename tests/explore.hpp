@@ -276,6 +276,13 @@ struct Search {
         add(int(std::lround(p.vertical/(fine ? 2.5f : 5.f))));
         add(p.climbing); add(p.hanging); add(p.pulling()); add(p.windup>0);
         add(p.freeFall); add(p.regrab>0); add(p.clip==ShimmyBack || p.clip==ShimmyFront);
+        if (p.hanging>=0) {
+            // At a shared lip the same direction can mean jump, pull,
+            // or shimmy. A fresh Up also differs from holding it.
+            add(p.clip); add(p.left); add(p.corner); add(p.gripSide);
+            add(p.upHeld); add(p.downHeld);
+            add(p.timer>=r.length(p.clip)-.0001f);
+        }
         if (g.turning()) add(int(g.turnTime*60)+g.turnDir*100);
         if (r.cmy()) add(int((uint64_t(g.crystalMs)*38%960000)/15000));
         add(p.swimming()); add(p.motion); add(g.page); add(unsigned(g.effect));
@@ -306,7 +313,8 @@ struct Search {
             g.tick(input);
             ++frames;
             if (avoidPickups && (loot!=g.progress.collected[g.location] || g.presenting())) return false;
-            if (g.falls!=startFalls || g.location!=rollback.level || g.phase!=Playing ||
+            // A lethal landing is grounded before respawn increments falls.
+            if (g.player.clip==Die || g.falls!=startFalls || g.location!=rollback.level || g.phase!=Playing ||
                 g.player.sinking || g.holes.captive>=0 || g.machines.injury>0 || g.overlay!=Overlay::None) return false;
             if (goal.handling() && g.player.carrying && g.machines.hand.index!=int(goal.index)) return false;
             if (goal.done(g)) { move.ticks=i+1; return true; }

@@ -92,17 +92,17 @@ jump 18
 at core 0 48
 door nature_hub
 mark nature-last
-press 256:27 17:38 256:27 16:15 512:27 16:15 17:20 0:60 17:20 64:22
+press 256:27 17:38 256:27 16:15 512:27 16:15 17:20 64:22 0:8 64:22 0:34 16:30
 check d4
 door bell_tower
 falls 0
 mark last-love-bell
-press 32:24 33:20 512:27 32:15 512:27 64:22 0:34 16:48 32:47
+press 32:24 33:20 512:27 32:15 512:27 64:1 65:1 64:20 0:34 16:48 32:47
 check d4
 door water_pyramid
 falls 0
 mark last-water-pyramid
-press 256:27 32:10 256:27 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 0:15 129:10 32:121 16:110
+press 256:27 16:13 256:27 32:6 0:13 129:10 16:9 129:10 0:8 128:18 129:10 96:17 32:9 16:14 32:52 16:52
 falls 0
 walk -40
 check d1
@@ -118,7 +118,7 @@ mark last-pink-vine
 pad 150 u
 falls 0
 mark last-pink-above
-press 33:20 96:17 33:20 96:17 128:45 1:15 64:45
+press 33:20 96:17 33:20 96:17 128:45 1:15 64:3 65:1 64:41
 check y 0 18 0 -1 1
 mark last-heart-floor
 press 256:27 16:78 32:7 1:15 64:22 32:14

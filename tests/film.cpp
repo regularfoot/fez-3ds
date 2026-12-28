@@ -27,8 +27,10 @@ int main(int argc,char** argv) {
     }
     FILE *f=std::fopen(argv[1],"rb");
     uint32_t header[4]{};
+    constexpr unsigned addedBytes=(Tracks-LegacyTracks)*sizeof(float);
     require(f && std::fread(header,4,4,f)==4 &&
-            (header[0]==0x314d5a46 || header[0]==0x324d5a46) && header[3]==sizeof(Mix),
+            (header[0]==0x314d5a46 || header[0]==0x324d5a46) &&
+            (header[3]==sizeof(Mix) || header[3]==sizeof(Mix)-addedBytes),
             "Wrong diagnostic capture");
     const unsigned stride=header[0]==0x324d5a46 ? 1u : 2u;
     unsigned long start=0;
@@ -54,12 +56,25 @@ int main(int argc,char** argv) {
     int16_t pcm[408*2];
     while (!limit || frame<limit) {
         Mix m{};
-        size_t n=std::fread(&m,1,sizeof(m),f);
+        size_t n=std::fread(&m,1,header[3],f);
         if (!n && std::feof(f)) {
             require(!limit,"Recording shorter than requested");
             break;
         }
-        require(n==sizeof(m) && m.count<=12,"Truncated audio frame");
+        require(n==header[3],"Truncated audio frame");
+        if (n<sizeof(m)) {
+            auto* p=reinterpret_cast<unsigned char*>(&m)+sizeof(float)*LegacyTracks;
+            std::memmove(p+addedBytes,p,n-sizeof(float)*LegacyTracks);
+            std::memset(p,0,addedBytes);
+            m.fall=0;
+        }
+        require(m.count<=12,"Invalid audio frame");
+        if (n<sizeof(m)) for (unsigned i=0;i<m.count;++i) {
+            auto& e=m.events[i];
+            unsigned id=unsigned(e.sound);
+            require(id<LegacyEffects+LegacyTracks,"Invalid legacy sound");
+            if (id>=LegacyEffects) e.sound=Sound(id+Effects-LegacyEffects);
+        }
         for (auto v:m.stems) require(v>=0 && v<10,"Invalid gain");
         if (!(frame%stride)) for (unsigned i=0;i<eyes;++i)
             eye(f,frame>=start && i>=first && i<last ? out : nullptr);

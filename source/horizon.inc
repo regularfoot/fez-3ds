@@ -13,7 +13,7 @@ void skyClouds(const Game& g,const View& v,u32 fade,Vec3 fog) {
     float yaw=g.drawAngle()*float(M_PI/2)+g.sight.yaw;
     float nx=sinf(yaw),nz=cosf(yaw),sp=sinf(g.sight.pitch),cp=cosf(g.sight.pitch);
     Vec3 origin=g.sight.active ? g.sightPoint() : v.center;
-    float focal=120.f/(v.pixels*tanf(float(75*M_PI/360)));
+    float focal=glasses_view::focalPixels()/v.pixels;
     bool started=false;
     for (const auto& p:field.items) {
         if (!p.visibility) continue;
@@ -97,7 +97,7 @@ void starPanorama(const View& v,float yaw,float pitch,float blend,float dx,float
 // ResizeLayers uses the original texture size in triles for both the
 // view scale and camera parallax. Atlas coordinates can be a different size.
 void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
-              unsigned size,Vec3 fog,Vec3 clouds) {
+              unsigned size,Vec3 fog,Vec3 clouds,unsigned rows) {
     const auto& r=g.room();
     const auto& sky=r.sky;
     float layer=sky.count>1 ? float(s.id)/(sky.count-1) : 0;
@@ -119,7 +119,7 @@ void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
     float w=fmaxf(s.pos.x,f.w/16.f), h=fmaxf(s.pos.y,f.h/16.f);
     // A full head turn must wrap an integral number of textures.
     if (g.sight.active) {
-        float focal=120.f/(v.pixels*tanf(float(75*M_PI/360)));
+        float focal=glasses_view::focalPixels()/v.pixels;
         u-=g.sight.yaw*float(2/M_PI)*w/s.pos.x;
         t+=tanf(g.sight.pitch)*focal/s.pos.y;
     }
@@ -155,6 +155,17 @@ void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
                    (f.x+f.w*(1-((j&1) ? u1 : u0)))*inv,(f.y+f.h*((j&2) ? t1 : t0))*inv);
         C3D_ImmDrawEnd();
     };
+    // On the tilted LCD a vertical cut in world space maps to scissor X.
+    bool cropped=false;
+    const auto& m=v.matrix.r[0];
+    if (rows && rows<f.h && !m.x && !m.z) {
+        const auto& target=screen[0]->frameBuf;
+        float bottom=v.center.y+h*(t-float(rows)/f.h);
+        auto cut=SkyCrop::project(bottom,m.y,m.w,target.width);
+        if (cut.left>=cut.right) return;
+        cropped=cut.left>0 || cut.right<target.width;
+        if (cropped) C3D_SetScissor(GPU_SCISSOR_NORMAL,cut.left,0,cut.right,target.height);
+    }
     float py=-t*h;
     int a=int(floorf(left/w+u)),b=int(ceilf(right/w+u));
     int c=sky.tiled() ? int(floorf(-top/h+t)) : 0;
@@ -174,6 +185,7 @@ void skyLayer(const Game& g,const View& v,const Sprite& s,const Frame& f,
             if (py+h<top) quad(x0,x1,fmaxf(-top,py+h),top,u0,u1,1-edge,1-edge);
         }
     }
+    if (cropped) C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);
 }
 
 // The sky has three independently scrolling layers. Draw the four ray

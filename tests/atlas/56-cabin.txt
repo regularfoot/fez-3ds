@@ -7,12 +7,12 @@ door tree_roots
 falls 0
 rifts off
 mark grave-clear
-press 32:24 33:20 0:60 17:20 0:60 256:27 512:27 129:10 256:27 32:10 512:27 17:20 0:60 33:20 0:60 33:20 16:15 17:20 64:22 0:34 32:24 64:22 17:20 64:16 80:19 96:19 80:19
+press 512:27 32:13 256:27 65:25 16:13 64:43 17:20 64:65 0:17 16:18 17:20 16:9 80:17 16:39 65:25 16:13 64:43 32:52 33:20 512:27 32:18 256:27 80:19 17:20 64:43 17:20 64:1
 pad 1
 pad 25 u
 falls 0
 mark grave-roots-vines
-press 256:27 65:25 64:6 17:20 256:27 16:13 80:29
+press 65:25 256:27 17:20 256:27 16:13 64:37
 check c 17.5 42 16.5 1 .71
 mark grave-roots-new-grip
 pad 40 u
@@ -30,7 +30,7 @@ mark red-tree-cabin
 falls 0
 walk -41.5
 pad 31
-press 16:24 17:20 128:18 64:22 0:19
+press 16:24 17:20 128:18 64:1 65:1 64:20 0:19
 check y 0 53 0 -1 1
 mark tree-rise-again
 falls 0
@@ -38,16 +38,16 @@ walk -35
 pad 25 l
 pad 29 Al
 pad 20 ul
-pad 45
+press 65:1 0:54
 falls 0
 at tree 2 56
 face 3
 pad 1
-press 16:10 17:20 64:22 32:6
+press 16:48 17:20 64:22 80:16
 check p 27 58 13.5 -1 1.8
 mark cabin-branch
 falls 0
-press 16:103 256:27 16:10 256:27 1:15 64:24 32:39 16:27
+press 16:96 256:27 32:10 256:27 32:8 128:18 1:15 16:2 64:22 16:15 32:34 16:27
 check d1
 door cabin_interior_b
 falls 0
@@ -63,7 +63,7 @@ check i0
 idle
 falls 0
 mark grave-piece
-press 17:20 128:41 64:50 16:13 512:27 96:19 512:27 16:13 17:20 16:11 64:99 33:20 32:12 17:20 64:50 0:34 33:6
+press 17:20 128:41 64:50 16:13 512:27 96:19 512:27 16:13 17:20 16:11 64:99 33:20 32:12 17:20 64:4 65:1 64:45 0:34 33:6
 check i1
 idle
 falls 0
@@ -87,7 +87,7 @@ check d0
 door grave_cabin
 falls 0
 mark cabin-night
-press 256:27 32:20 33:38 32:15 96:17 16:10 32:24 64:22 0:34 32:24
+press 256:27 32:20 33:38 32:15 96:17 16:10 32:24 64:1 65:1 64:20 0:34 32:24
 check d1
 door graveyard_gate
 falls 0

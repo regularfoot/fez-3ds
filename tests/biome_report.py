@@ -95,11 +95,11 @@ def navigation(page,ceremony):
 
 
 def screen_report(out,ui,mono,stereo,ceremony=False):
-    from check_views import scale_check
+    from check_views import SCALE_CHOICES, SCALE_ZOOMS, scale_check
     # Keep the optional UI report local. Everything comes from the user's two test runs.
     def picture(path,name,width=400):
         return data_uri(png((path/(name+'.raw')).read_bytes(),width,240,True))
-    controls={n:picture(ui,n) for n in ('boot-0','boot-46','boot-100',*(f'scale-{k}' for k in range(4,9)))}
+    controls={n:picture(ui,n) for n in ('boot-0','boot-46','boot-100',*(f'scale-{k}' for k in SCALE_CHOICES))}
     for key in ('fez-before-map','fez-region'):
         controls[key]=picture(ui,key,320)
     sources=[(mono,'')]
@@ -112,12 +112,12 @@ def screen_report(out,ui,mono,stereo,ceremony=False):
             raise ValueError(f'Unexpected stereo mode: {folder}')
         scale_check(folder)
     images={}
-    for scene in (2,3,19,22,38,95):
+    for scene in SCALE_ZOOMS:
         for frame in ((14,) if scene==2 else (14,52,94,113,141)):
-            for step in range(4,9):
+            for step in SCALE_CHOICES:
                 stem=f'fez-scale-{scene:03}-{step}-{frame:03}'
                 images[f'{scene}-{step}-{frame}']=[picture(path,stem+eye) for path,eye in sources]
-    payload=json.dumps(dict(ui=controls,pics=images),separators=(',',':'))
+    payload=json.dumps(dict(ui=controls,pics=images,zooms=SCALE_ZOOMS),separators=(',',':'))
     page=Path(__file__).with_name('screens.html').read_text(encoding='utf-8')
     (out/'screens.html').write_text(navigation(page,ceremony).replace('/*IMAGES*/',payload),encoding='utf-8')
 

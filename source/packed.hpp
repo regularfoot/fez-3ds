@@ -83,22 +83,37 @@ inline bool decode(const uint8_t* src,size_t size,uint8_t* out,size_t bytes) {
     return bytes==0;
 }
 
-inline bool read(FILE* file,void* dest,size_t size) {
-    constexpr unsigned block=65536;
-    alignas(32) static uint8_t buffer[block];
-    uint32_t bytes=0;
-    if (!sizeField(file,bytes) || bytes!=size) return false;
-    auto* out=static_cast<uint8_t*>(dest);
-    while (size) {
-        unsigned n=size>block ? block : unsigned(size);
-        uint32_t count=0;
-        if (!sizeField(file,count) || !count || count>n) return false;
-        if (fread(count==n ? out : buffer,1,count,file)!=count) return false;
-        if (count<n && !decode(buffer,count,out,n)) return false;
-        size-=n;
-        out+=n;
+// A faraway flight yields between independently compressed blocks. No
+// scratch pointer survives a yield; ordinary room loads drain in one call.
+struct Stream {
+    uint8_t* out=nullptr;
+    size_t left=0;
+    bool begin(FILE* file,void* dest,size_t size) {
+        uint32_t bytes=0;
+        if (!sizeField(file,bytes) || bytes!=size) return false;
+        out=static_cast<uint8_t*>(dest);
+        left=size;
+        return true;
     }
-    return true;
+    bool advance(FILE* file,unsigned blocks=~0u) {
+        constexpr unsigned block=65536;
+        alignas(32) static uint8_t buffer[block];
+        while (left && blocks--) {
+            unsigned n=left>block ? block : unsigned(left);
+            uint32_t count=0;
+            if (!sizeField(file,count) || !count || count>n) return false;
+            if (fread(count==n ? out : buffer,1,count,file)!=count) return false;
+            if (count<n && !decode(buffer,count,out,n)) return false;
+            left-=n;
+            out+=n;
+        }
+        return true;
+    }
+};
+
+inline bool read(FILE* file,void* dest,size_t size) {
+    Stream stream;
+    return stream.begin(file,dest,size) && stream.advance(file);
 }
 
 // Each batch uses local 16-bit indices within one page. All the
@@ -115,12 +130,10 @@ inline unsigned offset(unsigned quads,unsigned index) {
     return index<quads ? index%IndexPage : index-quads+(quads<IndexPage ? quads : IndexPage);
 }
 
-inline bool mesh(FILE* file,const Room& room,Vertex* vertices,uint16_t* indices,bool compact=false) {
+inline bool readIndices(FILE* file,const Room& room,uint16_t* indices,bool compact) {
     const auto& h=room.info;
     uint32_t n=0;
-    if (fseek(file,room.meshOffset,SEEK_SET)!=0 ||
-        !read(file,vertices,h.vertices*sizeof(Vertex)) || !sizeField(file,n) || n%6 || n>h.indices ||
-        n/6*4>h.vertices || n!=room.quadIndices) return false;
+    if (!sizeField(file,n) || n%6 || n>h.indices || n/6*4>h.vertices || n!=room.quadIndices) return false;
     unsigned generated=compact ? prefix(room) : n;
     for (unsigned i=0,k=0;i<generated;i+=6) {
         indices[i]=indices[i+3]=uint16_t(k);
@@ -131,5 +144,10 @@ inline bool mesh(FILE* file,const Room& room,Vertex* vertices,uint16_t* indices,
         if (k==PageSize) k=0;
     }
     return read(file,generated ? indices+generated : indices,(h.indices+6*h.walls-n)*sizeof(uint16_t)) && fgetc(file)==EOF && !ferror(file);
+}
+
+inline bool mesh(FILE* file,const Room& room,Vertex* vertices,uint16_t* indices,bool compact=false) {
+    return !fseek(file,room.meshOffset,SEEK_SET) && read(file,vertices,room.info.vertices*sizeof(Vertex)) &&
+           readIndices(file,room,indices,compact);
 }
 } // namespace fez::packed

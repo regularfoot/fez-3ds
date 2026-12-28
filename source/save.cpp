@@ -213,16 +213,18 @@ void Store::load(const char* root) {
     bool complete=fgetc(options)==EOF && !ferror(options);
     fclose(options);
     // FSO4 stores the two 0..10 depth values above the original mode bits.
-    bool split=bytes==sizeof(o) && !memcmp(o.magic,"FSO4",4);
+    // FSO5 adds a text-size flag above the unchanged FSO4 fields.
+    bool sized=bytes==sizeof(o) && !memcmp(o.magic,"FSO5",4);
+    bool split=sized || (bytes==sizeof(o) && !memcmp(o.magic,"FSO4",4));
     bool extended=split || (bytes==sizeof(o) && !memcmp(o.magic,"FSO3",4));
     unsigned front=split ? (o.stereo>>2)&15 : DefaultFront;
     unsigned back=split ? (o.stereo>>6)&15 : DefaultBack;
     if (front>MaxDepth || back>MaxDepth) return;
-    if (!complete || o.sound>10 || o.music>10 || o.stereo>(split ? 1023u : extended ? 3u : 1u)) return;
+    if (!complete || o.sound>10 || o.music>10 || o.stereo>(sized ? 2047u : split ? 1023u : extended ? 3u : 1u)) return;
     // FSO1 ends at byte 20, where the stored CRC occupies the new scale field.
     bool legacy=bytes==20 && !memcmp(o.magic,"FSO1",4) && o.scale==crc32(&o,16);
     bool current=bytes==sizeof(o) && (extended || !memcmp(o.magic,"FSO2",4)) &&
-                 o.scale>=MinScale && o.scale<=MaxScale && o.checksum==crc32(&o,sizeof(o)-4);
+                 o.scale>=OriginalScale && o.scale<=MaxScale && o.checksum==crc32(&o,sizeof(o)-4);
     if (legacy || current) {
         sound=int(o.sound);
         music=int(o.music);
@@ -230,6 +232,7 @@ void Store::load(const char* root) {
         backDepth=back;
         stereo=o.stereo&1;
         anaglyph=extended && (o.stereo&2);
+        if (sized) largeText=(o.stereo&1024u)!=0;
         worldScale=legacy ? DefaultScale : o.scale;
     }
 }
@@ -404,21 +407,13 @@ bool Store::settings() const {
     if (!directory[0]) return true;
     char path[288];
     snprintf(path,sizeof(path),"%s/settings.v1",directory);
-    if (worldScale<MinScale || worldScale>MaxScale) return false;
-    Options o{{'F','S','O','2'},unsigned(sound),unsigned(music),unsigned(stereo),worldScale,0};
+    if (worldScale<OriginalScale || worldScale>MaxScale) return false;
+    // Both text sizes are explicit in FSO5. Older records have no size
+    // field, so writing them for 1x would lose that choice on reload.
+    Options o{{'F','S','O','5'},unsigned(sound),unsigned(music),unsigned(stereo),worldScale,0};
     if (frontDepth>MaxDepth || backDepth>MaxDepth) return false;
-    if (frontDepth!=DefaultFront || backDepth!=DefaultBack) {
-        o.magic[3]='4';
-        o.stereo|=(frontDepth<<2)|(backDepth<<6)|(anaglyph ? 2u : 0u);
-    } else if (anaglyph) {
-        o.magic[3]='3';
-        o.stereo|=2;
-    } else if (worldScale==DefaultScale) {
-        // Keep default-scale settings readable by older versions too.
-        o.magic[3]='1';
-        o.scale=crc32(&o,16);
-        return put(path,&o,20);
-    }
+    if (largeText) o.stereo|=1024u;
+    o.stereo|=(frontDepth<<2)|(backDepth<<6)|(anaglyph ? 2u : 0u);
     o.checksum=crc32(&o,sizeof(o)-4);
     return put(path,&o,sizeof(o));
 }

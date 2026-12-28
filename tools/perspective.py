@@ -7,6 +7,7 @@ import zlib
 
 from fez_content import Record, check
 from lighting import Lighting
+import glasses_mesh
 import levels
 import packed
 from village import NORMALS
@@ -119,6 +120,9 @@ def build(content, level, tileset, data, out):
             rgb = light.sample(pos, (0, 1 if sign else -1, 0))
             instances[key].append((owner, coords, rgb))
             total += len(shapes[key][1]) // 4
+    if level.name in glasses_mesh.ROOMS:
+        air = glasses_mesh.exterior(level, tileset, data)
+        shapes, instances, total = glasses_mesh.caps(air, shapes, instances, data._glass_core)
     if not shapes:
         return None
     for material, verts in materials.items():
