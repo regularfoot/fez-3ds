@@ -39,7 +39,15 @@ struct Panel {
     Table<Credit,256> credits;
     unsigned creditCount=0;
     unsigned count=0;
-    Glyph glyphs[256];
+    Glyph glyphs[1024];
+    // Compact CJK glyphs are allocated only if one of those fonts is selected.
+    Table<Glyph,1024> smallGlyphs;
+    unsigned smallCount=0, language=LanguageCount;
+    char16_t settings[unsigned(Setting::Count)][48]{};
+    uint16_t eventIds[384]{};
+    bool changeLanguage(Game& game,const char* path);
+    const Glyph* compactGlyph(char16_t ch) const;
+    const char16_t* setting(Setting key) const;
     unsigned zuCount=0;
     Glyph zuGlyphs[128];
     char16_t strings[unsigned(Label::None)][160];

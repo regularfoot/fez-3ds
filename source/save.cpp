@@ -205,6 +205,14 @@ void Store::load(const char* root) {
             }
         }
     }
+    // Older multilingual builds use the same two ASCII bytes. Keep the
+    // preference separate from the FSO1..5 settings and slot journals.
+    language=LanguageCount;
+    char tag[2]{};
+    snprintf(path,sizeof(path),"%s/language.v1",root);
+    if (get(fopen(path,"rb"),tag,sizeof(tag)))
+        for (unsigned i=0;i<LanguageCount;++i)
+            if (!memcmp(tag,Languages[i],2)) language=i;
     snprintf(path,sizeof(path),"%s/settings.v1",root);
     Options o{};
     FILE* options=fopen(path,"rb");
@@ -415,6 +423,12 @@ bool Store::settings() const {
     if (largeText) o.stereo|=1024u;
     o.stereo|=(frontDepth<<2)|(backDepth<<6)|(anaglyph ? 2u : 0u);
     o.checksum=crc32(&o,sizeof(o)-4);
-    return put(path,&o,sizeof(o));
+    if (!put(path,&o,sizeof(o))) return false;
+    if (!multipleLanguages()) return true;
+    if (language>=LanguageCount || !(languageMask&(1u<<language))) return false;
+    snprintf(path,sizeof(path),"%s/language.v1",directory);
+    char tag[2]{};
+    if (get(fopen(path,"rb"),tag,sizeof(tag)) && !memcmp(tag,Languages[language],2)) return true;
+    return put(path,Languages[language],2);
 }
 } // namespace fez

@@ -12,7 +12,7 @@ struct Letter {
     int advance() const { return width+2; }
 };
 
-inline Letter letter(char16_t c) {
+inline Letter baseLetter(char16_t c) {
     switch (c) {
     case u' ': return {2,0,{}};
     case u'A':case u'А':return {6,0,{30,33,33,63,33,33,33}};
@@ -127,6 +127,9 @@ inline Letter letter(char16_t c) {
     case u'7':return {5,0,{31,1,2,4,8,8,8}};
     case u'8':return {5,0,{14,17,17,14,17,17,14}};
     case u'9':return {5,0,{14,17,17,15,1,1,14}};
+    case u'¡':return {1,0,{1,0,1,1,1,1,1}};
+    case u'¿':return {5,0,{4,0,4,8,16,17,14}};
+    case u'ß':return {5,0,{14,17,18,22,17,17,22}};
     case u'!':return {1,0,{1,1,1,1,1,0,1}};
     case u',':return {2,5,{1,1,2}};
     case u'.':return {1,6,{1}};
@@ -142,5 +145,34 @@ inline Letter letter(char16_t c) {
     case u'…':return {5,6,{21}};
     default:return {};
     }
+}
+
+// Add diacritics on the same nine-row grid. A full-size menu glyph here
+// would cross the baseline of the next row in subtitles and scrolls.
+inline Letter letter(char16_t c) {
+    if (c<0xc0 || c>0xff) return baseLetter(c);
+    if (c==u'Ç') return {6,0,{31,32,32,32,32,32,31,4,8}};
+    if (c==u'ç') return {5,2,{15,16,16,16,15,4,8}};
+    struct Accent { const char16_t* chars; const char16_t* plain; uint8_t high,low; };
+    static constexpr Accent accents[]={
+        {u"ÀÈÌÒÙàèìòù",u"AEIOUaeiou",4,2},
+        {u"ÁÉÍÓÚáéíóú",u"AEIOUaeiou",1,2},
+        {u"ÂÊÎÔÛâêîôû",u"AEIOUaeiou",2,5},
+        {u"ÃÑÕãñõ",u"ANOano",5,10},
+        {u"ÄËÏÖÜäëïöü",u"AEIOUaeiou",0,5},
+    };
+    for (const auto& a:accents) {
+        for (int i=0;a.chars[i];++i) if (a.chars[i]==c) {
+            Letter glyph=baseLetter(a.plain[i]);
+            if (a.plain[i]==u'i') glyph={3,2,{2,2,2,2,2}};
+            for (int row=8;row>=2;--row) glyph.row[row]=glyph.row[row-2];
+            glyph.top-=2;
+            int shift=(glyph.width-3)/2;
+            glyph.row[0]=a.high<<shift;
+            glyph.row[1]=a.low<<shift;
+            return glyph;
+        }
+    }
+    return baseLetter(c);
 }
 }

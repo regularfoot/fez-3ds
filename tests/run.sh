@@ -44,11 +44,11 @@ if [ "$1" = --game ]; then shift; fi
 python3 -B tools/import_game.py --verify --output build/data
 "$host/storage" build/data ready
 objects=""
-for unit in room panel story game adventure elders warp flow save menu; do
+for unit in room panel language story game adventure elders warp flow save menu; do
     build_test -c "source/$unit.cpp" -o "$host/$unit.o"
     objects="$objects $host/$unit.o"
 done
-for test in room fall route dialogue flow packed travel background world collection mechanisms blocks hazards vines owls wildlife first_person ending endfilm explore warp physics footing; do
+for test in room fall route dialogue language flow packed travel background world collection mechanisms blocks hazards vines owls wildlife first_person ending endfilm explore warp physics footing; do
     build_test "tests/${test}_test.cpp" $objects -o "build/$test-test"
 done
 build/room-test build/data/room.bin build/data/panel.bin
@@ -77,6 +77,7 @@ build_test tests/foley_test.cpp source/mixer.cpp source/foley.cpp $objects -o bu
 build/background-test build/data
 build_test tests/dot_film_test.cpp -o build/dot-film-test
 build/flow-test build/data
+build/language-test build/data
 build/packed-test build/data >build/test-objects/crc.txt
 printf 'OK: packed scene geometry and textures in %s levels\n' "$(wc -l <"$host/crc.txt" | tr -d ' ')"
 build/travel-test build/data tests/secrets.txt "$host/secrets.bin" >"$host/secrets.log"

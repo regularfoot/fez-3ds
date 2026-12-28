@@ -1,5 +1,7 @@
 # FEZ³DS 1.0.3 — From ledge to ledge
 
+**Updated 1.0.3 builds** bring back **Help & Options → Game Settings → Language**. Switch with Left, Right or A and press B to save. The English and Russian PC editions we tested offer nine languages each. Choose the other edition in the optional third field of the importer for all ten.
+
 The jump to the high shelf in the lighthouse works again. And when a door leads to a distant island, you can follow the camera all the way across and see where you landed.
 
 ## Movement and puzzles
@@ -29,10 +31,10 @@ During development, a physical Old 3DS passed 1,968 campaign checkpoints and 321
 
 **Known issue.** An Old 3DS recorded rare pauses in CODE_MACHINE and STARGATE_RUINS during regular play. This build separates the timing of the two screens. We could not reproduce these pauses in the emulator. A new hardware check is still needed.
 
-## Updating from 1.0.2
+## Updating from 1.0.2 or the first 1.0.3 build
 
-Back up `3ds/fez`. For Homebrew Launcher, replace `3ds/fez/fez.3dsx` from the new ZIP. For HOME Menu, install the new `FEZ-Mini.cia` with FBI. Keep your saves and existing game data.
+Back up `3ds/fez`. To enable language selection, download the revised 1.0.3 files and reimport your copy of FEZ. Replace `3ds/fez/fez.3dsx` for Homebrew Launcher or install the new `FEZ-Mini.cia` with FBI for HOME Menu. The standalone installer copies both to the card. You still need FBI to install the Mini CIA.
 
-**Optional reimport.** The 1.0.3 importer adds the original textures to the top and bottom faces of QUANTUM blocks. Older packs use flat colours on those faces.
+Your saves carry over. Older data packs (formats 12–15) still work in their original language. A fresh import also gives you the original textures on the top and bottom faces of QUANTUM blocks.
 
-First-time players need their own copy of FEZ 1.12 for PC. The downloads contain no game data. [Installation guide](https://github.com/regularfoot/fez-3ds/blob/v1.0.3/README.md#install)
+First-time players need their own copy of FEZ 1.12 for PC. The downloads contain no game data. [Installation guide](https://github.com/regularfoot/fez-3ds/blob/main/README.md#install)

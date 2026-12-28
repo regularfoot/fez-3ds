@@ -15,6 +15,7 @@ struct Result {
 using Progress = void(*)(unsigned done,unsigned total);
 Result inspect(const char* root,Progress progress=nullptr);
 bool bundled();
+bool multilingual();
 unsigned scanned();
 void instructions(const Result& result);
 void beginLoading(bool visible);

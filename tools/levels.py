@@ -31,6 +31,7 @@ def files():
     yield "perspective.bin"
     yield "boot.bin"
     yield "vistas.bin"
+    yield "languages.bin"
 
 
 def midpoint(a, b):

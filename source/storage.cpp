@@ -18,8 +18,9 @@ constexpr const char* shared[]={
 constexpr unsigned common=sizeof(shared)/sizeof(*shared);
 constexpr unsigned legacyCount=common+2*LocationCount;
 constexpr unsigned viewCount=legacyCount+1;
-constexpr unsigned count=viewCount+2;
-bool hasBundle=false;
+constexpr unsigned bundleCount=viewCount+2;
+constexpr unsigned count=bundleCount+1;
+bool hasBundle=false, hasLanguages=false;
 unsigned fromDirectory=0;
 struct Entry {
     char name[32];
@@ -73,10 +74,11 @@ void scan(const char* root,const Index& index,bool* found,Progress progress,unsi
 } // namespace
 
 bool bundled() { return hasBundle; }
+bool multilingual() { return hasLanguages; }
 unsigned scanned() { return fromDirectory; }
 
 Result inspect(const char* root,Progress progress) {
-    hasBundle=false;
+    hasBundle=hasLanguages=false;
     fromDirectory=0;
     char path[512];
     int written=snprintf(path,sizeof(path),"%s/manifest.f3d",root);
@@ -93,14 +95,18 @@ Result inspect(const char* root,Progress progress) {
     bool views=bytes==20+viewCount*sizeof(Entry) && index.version==13 && index.files==viewCount;
     // v15 keeps the v14 file table. The QUANTUM atlas identifies its
     // own surface layout so existing SD installs still load.
-    bool current=bytes==sizeof(index) && (index.version==14 || index.version==15) && index.files==count;
-    if (!valid || (!legacy && !views && !current) || memcmp(index.magic,"FEZ3DATA",8) ||
+    bool bundle=bytes==20+bundleCount*sizeof(Entry) && (index.version==14 || index.version==15) &&
+                index.files==bundleCount;
+    bool current=bytes==sizeof(index) && index.version==16 && index.files==count;
+    if (!valid || (!legacy && !views && !bundle && !current) || memcmp(index.magic,"FEZ3DATA",8) ||
         index.checksum!=crc32(index.table,index.files*sizeof(Entry)))
         return {Status::Incompatible,"manifest.f3d"};
     for (unsigned i=0;i<index.files;++i) {
         const auto& file=index.table[i];
         Result error{Status::Incomplete,{}};
-        if (i==viewCount+1) {
+        if (i==bundleCount) {
+            strcpy(error.name,"languages.bin");
+        } else if (i==viewCount+1) {
             strcpy(error.name,"vistas.bin");
         } else if (i==viewCount) {
             strcpy(error.name,"boot.bin");
@@ -137,7 +143,8 @@ Result inspect(const char* root,Progress progress) {
         ++done;
         if (progress) progress(done,index.files);
     }
-    hasBundle=current;
+    hasBundle=bundle || current;
+    hasLanguages=current;
     return {Status::Ready,{}};
 }
 } // namespace fez::storage

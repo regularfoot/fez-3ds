@@ -76,7 +76,11 @@ void controls(Canvas& c) {
         int y=57+i/2*25;
         auto& row=rows[i];
         const auto* label=c.font.text(row.action);
-        int x=i==10 ? 200-(c.width(label)+c.width(row.key)+6)/2 : (i&1) ? 231 : 20;
+        // Preserve the gutter after long left-hand labels. Move only a
+        // right-hand row that would otherwise extend past the frame.
+        int width=c.width(label)+c.width(row.key)+6;
+        int right=231+width>380 ? 380-width : 231;
+        int x=i==10 ? 200-width/2 : (i&1) ? right : 20;
         c.label(x,y,row.key,White);
         c.label(x+c.width(row.key)+6,y,label,White);
     }
@@ -85,7 +89,9 @@ void controls(Canvas& c) {
 void saveRow(Canvas& c,const Store& store,unsigned index,int y) {
     auto& save=store.slots[index];
     char16_t s[160]{};
-    append(s,c.font.text(L::SaveSlotPrefix));
+    const auto* prefix=c.font.text(L::SaveSlotPrefix);
+    if (c.width(prefix)<100) append(s,prefix);
+    else append(s,u"#");
     append(s,u" ");
     number(s,index+1);
     c.label(31,y,s,White);
@@ -150,6 +156,17 @@ static float selectorStep(float t) {
     return 1-.5f*t*t*t;
 }
 
+const char16_t* Panel::setting(Setting key) const {
+    // Older single-language imports predate the language bank.
+    if (language<LanguageCount) return settings[unsigned(key)];
+    constexpr const char16_t* en[]={u"",u"WORLD SCALE",u"ORIGINAL",u"ORIG.",u"IN FRONT OF SCREEN",
+                                    u"BEHIND SCREEN",u"TEXT SIZE",u"ANAGLYPH  ON",u"ANAGLYPH  OFF"};
+    constexpr const char16_t* ru[]={u"",u"МАСШТАБ МИРА",u"ОРИГИНАЛЬНЫЙ",u"ОРИГ.",u"ПЕРЕД ЭКРАНОМ",
+                                    u"ЗА ЭКРАНОМ",u"РАЗМЕР ТЕКСТА",u"АНАГЛИФ  ВКЛ",u"АНАГЛИФ  ВЫКЛ"};
+    char16_t first=text(Label::GameSettings)[0];
+    return (first>=0x400 && first<0x500 ? ru : en)[unsigned(key)];
+}
+
 void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
     if (selector) *selector={};
     auto& f=g.flow;
@@ -198,7 +215,20 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
     bool split=false;
     for (auto* p=title;*p;++p) if (*p=='\n') split=true;
     int scale=c.width(title)<=180 && !split ? 2 : 1;
-    c.centered(200,split?6:scale==2?10:17,title,White,scale);
+    int titleY=split ? 6 : 17;
+    if (scale==2) {
+        // Accents and CJK punctuation can reach above the Latin cap line.
+        int top=0,bottom=10;
+        for (auto* p=title;*p;++p) if (const auto* ch=find(*p)) {
+            if (*p==u' ' || !ch->height) continue;
+            int y=ch->top-8;
+            if (y<top) top=y;
+            if (y+ch->height>bottom) bottom=y+ch->height;
+        }
+        if (bottom-top>18) scale=1;
+        else titleY=20-top-bottom;
+    }
+    c.centered(200,titleY,title,White,scale);
     border(c,10,40,380,171);
     auto* back=text(s==S::Audio || s==S::Settings ? L::MenuSaveWithGlyph : L::MenuBackWithGlyph);
     c.label(387-c.width(back),220,back,White);
@@ -235,38 +265,39 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
         if (s==S::Management) label=text(saves[i]);
         if (s==S::Settings) {
             const bool redCyan=f.stereoUnlocked && f.store.anaglyph;
+            const bool seven=f.rows()==7;
             constexpr int rows[]={49,73,121,145,169,193};
-            y=rows[i]+(f.stereoUnlocked ? 0 : 12);
+            constexpr int full[]={50,71,111,131,151,171,191};
+            y=seven ? full[i] : rows[i]+(f.rows()==5 ? 12 : 0);
+            bool comma=language<LanguageCount ? language>=1 && language<=6 :
+                       title[0]>=0x400 && title[0]<0x500;
             if (!i) label=text(f.store.stereo && !redCyan ? L::Stereo3DOn : L::Stereo3DOff);
+            else if (f.languageRow(i)) label=setting(Setting::Language);
             else if (i==2 || i==3) {
-                const bool ru=title[0]>=0x400 && title[0]<0x500;
-                append(buf,i==2 ? (ru ? u"ПЕРЕД ЭКРАНОМ  " : u"IN FRONT OF SCREEN  ")
-                                : (ru ? u"ЗА ЭКРАНОМ  " : u"BEHIND SCREEN  "));
+                append(buf,setting(i==2 ? Setting::Front : Setting::Back));
+                append(buf,u"  ");
                 number(buf,10*(i==2 ? f.store.frontDepth : f.store.backDepth));
                 append(buf,u"%");
                 label=buf;
             } else if (i==4) {
-                const bool ru=title[0]>=0x400 && title[0]<0x500;
-                append(buf,ru ? u"РАЗМЕР ТЕКСТА  " : u"TEXT SIZE  ");
-                append(buf,f.store.largeText ? (ru ? u"1,4" : u"1.4") : u"1");
+                append(buf,setting(Setting::Text));
+                append(buf,u"  ");
+                append(buf,f.store.largeText ? (comma ? u"1,4" : u"1.4") : u"1");
                 append(buf,find(u'×') ? u"×" : u"x");
                 label=buf;
             } else if (i==5) {
-                const bool russian=title[0]>=0x400 && title[0]<0x500;
-                label=russian ? (redCyan ? u"АНАГЛИФ  ВКЛ" : u"АНАГЛИФ  ВЫКЛ")
-                              : (redCyan ? u"ANAGLYPH  ON" : u"ANAGLYPH  OFF");
-            }
-            else {
-                const bool ru=title[0]>=0x400 && title[0]<0x500;
+                label=setting(redCyan ? Setting::RedOn : Setting::RedOff);
+            } else {
                 unsigned value=f.store.worldScale;
-                append(buf,ru ? u"МАСШТАБ МИРА " : u"WORLD SCALE ");
+                append(buf,setting(Setting::Scale));
+                append(buf,u" ");
                 const bool original=value==Store::OriginalScale;
-                if (original) append(buf,ru ? u"ОРИГИНАЛЬНЫЙ" : u"ORIGINAL");
+                if (original) append(buf,setting(Setting::Original));
                 else {
                     append(buf,u" ");
                     number(buf,value/4);
                     if (value%4) {
-                        append(buf,ru ? u"," : u".");
+                        append(buf,comma ? u"," : u".");
                         number(buf,value%4==2 ? 5 : 25*(value%4));
                     }
                     append(buf,find(u'×') ? u"×" : u"x");
@@ -275,8 +306,8 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
                 constexpr int start=115,step=36;
                 constexpr int end=start+(Store::MaxScale-Store::OriginalScale)*step;
                 const int mark=start+int(value-Store::OriginalScale)*step;
-                const int track=y+30;
-                c.centered(start-40,track-5,ru ? u"ОРИГ." : u"ORIG.",original ? White : Dim);
+                const int track=y+(seven ? 25 : 30);
+                c.centered(start-40,track-5,setting(Setting::ShortOriginal),original ? White : Dim);
                 c.centered(end+27,track-5,u"2x",Dim);
                 c.rect(start,track,end-start,2,Dim);
                 c.rect(start,track,mark-start,2,White);
@@ -302,7 +333,8 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
         if (!label) continue;
         int w=c.width(label);
         if (selected) {
-            int height=24;
+            bool compact=s==S::Settings && f.rows()==7;
+            int height=compact ? 20 : 24;
             for (auto* p=label;*p;++p) if (*p=='\n') {
                 height+=18;
                 int b=c.width(p+1);
@@ -312,7 +344,7 @@ void Panel::menu(uint32_t* tiled,const Game& g,MenuBox* selector) const {
                 float t=selectorStep((f.time-.75f)*2.5f);
                 auto blend=[&](int a,int b){ return int(roundf(a+(b-a)*t)); };
                 border(c,blend(10,200-w/2-9),blend(40,y-7),blend(380,w+18),blend(171,height));
-            } else highlight(200-w/2-9,y-7,w+18,height);
+            } else highlight(200-w/2-9,y-(compact ? 6 : 7),w+18,height);
             if (s==S::Audio || s==S::Settings) {
                 bool depth=s==S::Settings && (i==2 || i==3);
                 unsigned value=i==2 ? f.store.frontDepth : f.store.backDepth;

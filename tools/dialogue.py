@@ -70,7 +70,7 @@ def center(volume):
     return tuple((a+b)*.5 for a, b in zip(volume.start, volume.end))
 
 
-def compile_story(content, font, zu, intro, world, output):
+def compile_story(content, font, zu, intro, world, output, events=None):
     text = content.open("resources/gametext")
     text.tag()
     tables = {}
@@ -82,7 +82,10 @@ def compile_story(content, font, zu, intro, world, output):
     latin = {g.ch:g for g in font.glyphs}
     symbols = {g.ch:g for g in zu.glyphs}
     pages, manifest = [], []
+    if events is None:
+        events = []
     def add(group, name, key, focus=0):
+        events.append((group,name,focus,key))
         raw = game[key].replace("{RT}", "R").replace("{LT}", "L")
         raw=raw.replace("{LB}","ZL").replace("{RB}","ZR")
         for token,keycap in (("{BACK}","SELECT"),("{X}","X"),("{Y}","Y"),("{A}","A")):
@@ -149,6 +152,7 @@ def compile_story(content, font, zu, intro, world, output):
                 # Game.Wait belongs to the first LCD page of this speech.
                 group,name,focus,text = pages[start]
                 pages[start] = (group,name,focus | 0x100,text)
+                events[-1] = (group,name,focus | 0x100,action.args[0])
             wait = False
     check(len(sights)==3, "unexpected Dot camera path")
     for base, level in [(100, intro), (200, world)]:

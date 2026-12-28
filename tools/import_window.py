@@ -44,6 +44,7 @@ def choose(run, failure, desktop=None):
 
     game = entry("1. FEZ game folder or Content")
     sd = entry("2. Root of the SD card or Azahar’s sdmc folder")
+    extra = entry("Optional second FEZ folder for both English and Russian")
     if desktop:
         game_path, sd_path = desktop.discover()
         game.set(game_path)
@@ -98,6 +99,10 @@ def choose(run, failure, desktop=None):
             return
         path = Path(sd.get()).expanduser().absolute() / DESTINATION
         source = None if check else Path(game.get())
+        second = None if check or not extra.get().strip() else Path(extra.get().strip())
+        if second and not second.expanduser().is_dir():
+            messagebox.showerror("FEZ³DS", "Choose a second FEZ folder or leave the optional field empty.", parent=root)
+            return
         if desktop and not check:
             if not messagebox.askokcancel("FEZ³DS", f"Install to {path.parents[2]}?\n\nExisting FEZ data, 3ds/fez/fez.3dsx and cias/FEZ-Mini.cia will be replaced. Saves are kept.", parent=root):
                 return
@@ -109,7 +114,9 @@ def choose(run, failure, desktop=None):
             try:
                 def progress(msg):
                     events.put(("progress", msg))
-                text = desktop.install(run, source, path, progress) if desktop else run(source, path, progress)
+                def convert(game, folder, report):
+                    return run(game, folder, report, second)
+                text = desktop.install(convert, source, path, progress) if desktop else convert(source, path, progress)
             except Exception as exc:
                 events.put(("error", failure(exc)))
             else:

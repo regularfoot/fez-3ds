@@ -10,7 +10,16 @@ from dialogue import encode_line, wrap
 TOKENS=("A","B","X","Y","UP","DOWN","LEFT","RIGHT","LS","RS")
 
 
-def resources(content,key):
+CREDITS = ("PolytronProduction Design ArtLevelDesignCredits Programming ProgrammingCredits "
+           "Producer ProducerCredits Music MusicCredits SoundEffects SoundEffectsCredits "
+           "Animation AnimationCredits MacLinuxDeveloper MacLinuxDeveloperCredits "
+           "MacLinuxQaTeam MacLinuxQaTeamCredits PcQaTeam PcQaTeamCredits SupportedBy "
+           "SupportedByCredits PhilSpecialThanks PhilSpecialThanksCredits RenoSpecialThanks "
+           "RenoSpecialThanksCredits XblaSpecialThanks XblaSpecialThanksCredits EndMusicCredits "
+           "ThirdParty ThirdPartyCredits LicenseInfo PolytronFooter").split()
+
+
+def resources(content,key,*,all_languages=False):
     obj=content.open("resources/"+key)
     obj.tag()
     result={}
@@ -18,7 +27,7 @@ def resources(content,key):
         name=obj.text()
         result[name]=obj.mapping(obj.text,obj.text)
     obj.done()
-    return result[""]
+    return result if all_languages else result[""]
 
 
 def keycaps(text):
@@ -150,15 +159,8 @@ def build(content,font,zu,output):
             f.write(struct.pack("<HH",w,h))
             f.write(pixels)
         credits=resources(content,"creditstext")
-        keys=("PolytronProduction Design ArtLevelDesignCredits Programming ProgrammingCredits "
-              "Producer ProducerCredits Music MusicCredits SoundEffects SoundEffectsCredits "
-              "Animation AnimationCredits MacLinuxDeveloper MacLinuxDeveloperCredits "
-              "MacLinuxQaTeam MacLinuxQaTeamCredits PcQaTeam PcQaTeamCredits SupportedBy "
-              "SupportedByCredits PhilSpecialThanks PhilSpecialThanksCredits RenoSpecialThanks "
-              "RenoSpecialThanksCredits XblaSpecialThanks XblaSpecialThanksCredits EndMusicCredits "
-              "ThirdParty ThirdPartyCredits LicenseInfo PolytronFooter").split()
         lines=[]
-        for key in keys:
+        for key in CREDITS:
             title=not key.endswith("Credits")
             for i,s in enumerate(wrap(credits[key],latin,366)):
                 lines.append((title and i==0,s))

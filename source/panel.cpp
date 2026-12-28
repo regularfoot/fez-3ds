@@ -35,23 +35,33 @@ bool Panel::read(FILE* f) {
             !pic.w || pic.w>512 || !pic.h || pic.h>256 ||
             !pic.pixels.read(f,pic.w*pic.h*4)) return false;
     }
-    if (fread(&creditCount,4,1,f)!=1 || !creditCount || !credits.read(f,creditCount)) return false;
+    if (fread(&creditCount,4,1,f)!=1 || !creditCount || creditCount>256 ||
+        !credits.allocate(256) || fread(credits.data,sizeof(Credit),creditCount,f)!=creditCount) return false;
     for (unsigned i=0;i<creditCount;++i) if (credits[i].line[79]) return false;
     if (fgetc(f)!=EOF) return false;
+    language=LanguageCount;
+    smallCount=0;
     memset(lowerStars,0,sizeof lowerStars);
     Canvas::lower(*this,lowerStars).image(Art::Stars,0,0);
     return true;
 }
 
-const Glyph* Panel::find(char32_t ch, bool zu) const {
-    auto* table=zu ? zuGlyphs : glyphs;
-    unsigned low=0, size=zu ? zuCount : count, high=size;
+static const Glyph* lookup(const Glyph* table,unsigned size,char32_t ch) {
+    unsigned low=0, high=size;
     while (low<high) {
         unsigned mid=(low+high)/2;
         if (table[mid].code<ch) low=mid+1;
         else high=mid;
     }
     return low<size && table[low].code==ch ? table+low : nullptr;
+}
+
+const Glyph* Panel::find(char32_t ch,bool zu) const {
+    return zu ? lookup(zuGlyphs,zuCount,ch) : lookup(glyphs,count,ch);
+}
+
+const Glyph* Panel::compactGlyph(char16_t ch) const {
+    return lookup(smallGlyphs.data,smallCount,ch);
 }
 
 void Canvas::clear(int height) {
@@ -126,6 +136,15 @@ void Canvas::smallLabel(int x,int y,const char16_t* text,unsigned rgb) {
             pen+=17;
             continue;
         }
+        if (font.smallCount && !zu) {
+            if (const auto* g=font.compactGlyph(*text)) {
+                for (int j=0;j<g->height;++j)
+                    for (int i=0;i<g->width;++i)
+                        if (g->rows[j]&(1u<<i)) pixel(x+pen/2+g->left+i,y+g->top-8+j,rgb);
+                pen+=2*g->advance;
+                continue;
+            }
+        }
         auto* g=font.find(*text,zu);
         if (!g) continue;
         for (int j=0;j<g->height;j+=2)
@@ -158,7 +177,16 @@ static int readingAdvance(const Canvas& c,char16_t ch) {
 }
 
 static int lineWidth(const Canvas& c,const char16_t* text,bool large) {
-    if (!large) return (c.width(text)+1)/2;
+    if (!large) {
+        if (!c.font.smallCount || c.zu) return (c.width(text)+1)/2;
+        int pen=0;
+        for (;*text && *text!=u'\n';++text) {
+            if (keyGlyph(*text)) pen+=17;
+            else if (auto* small=c.font.compactGlyph(*text)) pen+=2*small->advance;
+            else if (auto* g=c.font.find(*text)) pen+=g->advance;
+        }
+        return (pen+1)/2;
+    }
     int width=0;
     for (;*text && *text!=u'\n';++text) width+=readingAdvance(c,*text);
     return width;
@@ -217,7 +245,7 @@ static char16_t* wrapText(const Canvas& c,const char16_t* src,char16_t* dst,int 
 
 Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters,bool large) const {
     Canvas c{*this,tiled,p.zu()};
-    constexpr int dialogueStep=9;
+    int dialogueStep=smallCount ? 12 : 9;
     if (p.group==Letter) {
         c.clear(large ? 216 : 136);
         if (large) c.image(Art::Mail,-51,-30,240,240);
@@ -239,7 +267,7 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters,bool larg
         while (*row) {
             while (*row==u' ' || *row==u'\t') ++row;
             readingLine(c,leftMargin,y,row,0x362f25,large);
-            y+=*row==u'\n' ? (large ? 9 : 6) : (large ? 13 : dialogueStep);
+            y+=*row==u'\n' ? (large ? 9 : 6) : (large ? (smallCount ? 17 : 13) : dialogueStep);
             while (*row && *row!='\n') ++row;
             if (*row) ++row;
         }
@@ -247,7 +275,7 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters,bool larg
         readingLine(c,194,5,assist,0x101010,large);
         readingLine(c,193,4,assist,0x80ff80,large);
         if (large) return {162,192,true,lineWidth(c,assist,true)+4};
-        return {108,128,false};
+        return {108,128,false,lineWidth(c,assist,false)+4};
     }
     if (p.below()) {
         // The hexahedron speaks in vertical Zu columns. Keep one authored
@@ -289,7 +317,7 @@ Bubble Panel::bubble(uint32_t* tiled,const Page& p,unsigned characters,bool larg
     }
     c.clear(128);
     int pad=large ? 9 : 6;
-    int step=p.zu() ? (large ? 14 : 7) : (large ? 12 : dialogueStep);
+    int step=p.zu() ? (large ? 14 : 7) : (large ? (smallCount ? 17 : 12) : dialogueStep);
     int w=41,h=int(p.topLines)*step+7;
     for (unsigned i=0;i<p.topLines;++i) {
         int width=lineWidth(c,p.upper[i],large)+pad*2;
@@ -334,8 +362,8 @@ Bubble Panel::scroll(uint32_t* tiled,Label id,bool large) const {
     // painted regions are 20x20 and 16x20, including four-pixel curls.
     // Keep the curls at native resolution even on a multi-line translation.
     w=w<=16 ? 36 : 20+2*((w+1)/2);
-    int step=large ? 12 : 9;
-    int body=rows==1 ? (large ? 20 : 16) : rows*step+(large ? 4 : 2);
+    int step=smallCount ? (large ? 17 : 12) : (large ? 12 : 9);
+    int body=rows==1 && !smallCount ? (large ? 20 : 16) : rows*step+(large || smallCount ? 4 : 2);
     const auto& a=picture(Art::ScrollA);
     const auto& b=picture(Art::ScrollB);
     const auto& d=picture(Art::ScrollC);

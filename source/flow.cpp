@@ -109,7 +109,7 @@ unsigned Flow::rows() const {
         case S::Slots: case S::CopyFrom: case S::CopyTo:
         case S::Clear: case S::Management: return 3;
         case S::Corrupt: case S::Audio: return 2;
-        case S::Settings: return 5+stereoUnlocked;
+        case S::Settings: return 5+stereoUnlocked+store.multipleLanguages();
         default: return 0;
     }
 }
@@ -181,6 +181,8 @@ void Flow::select(Game& g) {
                 value=(value+1)%(Store::MaxDepth+1);
             } else if (choice==4) {
                 store.largeText=!store.largeText;
+            } else if (languageRow(choice)) {
+                store.cycleLanguage(true);
             } else if (stereoUnlocked && choice==5) {
                 store.anaglyph=!store.anaglyph;
             }
@@ -354,6 +356,10 @@ bool Flow::advance(Game& g,Input in,float dt) {
                 play(d>0 ? Cue::Raise : Cue::Lower);
                 ++version;
             }
+        } else if (languageRow(choice)) {
+            store.cycleLanguage(d>0);
+            play(d>0 ? Cue::Raise : Cue::Lower);
+            ++version;
         } else if (choice!=1) select(g);
         else if ((d<0 && store.worldScale>Store::OriginalScale) || (d>0 && store.worldScale<Store::MaxScale)) {
             if (d<0) --store.worldScale; else ++store.worldScale;

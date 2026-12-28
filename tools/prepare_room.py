@@ -616,7 +616,10 @@ def make_level(content, output, level, tileset, views=None):
     return {**result, **stats}
 
 
-def make_scene(content, output, progress=lambda message: None):
+def make_scene(content, output, progress=lambda message: None, extra_language=None):
+    import languages
+    progress("Reading language tables...")
+    prepared = languages.prepare(content, extra_language)
     scenes = {"format":"F3DD","gomez":gomez.build(content,output)}
     masks=ShadowMasks()
     distant=vistas.Vistas()
@@ -640,10 +643,14 @@ def make_scene(content, output, progress=lambda message: None):
     masks.write(output)
     distant.write(content,output)
     packed.startup(output,content,startup)
-    font = content.open("fonts/latin small").font()
+    primary, _, fonts = prepared
+    font = fonts[primary]
     zu = content.open("fonts/zuish").font()
-    scenes["story"] = dialogue.compile_story(content, font, zu, *villages, output)
+    events = []
+    scenes["story"] = dialogue.compile_story(content, font, zu, *villages, output, events)
     import presentation
     presentation.build(content,font,zu,output)
+    progress("Preparing language choices...")
+    languages.build(content, prepared, zu, events, output, progress)
 
     return scenes

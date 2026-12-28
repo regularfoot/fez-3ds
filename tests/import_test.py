@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="fez test ") as work:
     sd.mkdir()
     folder = sd / DESTINATION
     folder.parent.mkdir(parents=True)
-    saved = {folder.parent / n: n.encode() for n in ("slot1.a", "slot1.b", "settings.v1", "fez.3dsx")}
+    saved = {folder.parent / n: n.encode() for n in ("slot1.a", "slot1.b", "settings.v1", "language.v1", "fez.3dsx")}
     for file, payload in saved.items():
         file.write_bytes(payload)
 
@@ -86,9 +86,9 @@ with tempfile.TemporaryDirectory(prefix="fez test ") as work:
     state("ready")
     assert first == verify(folder) and "Verified" in cli("--verify", "--sd", sd)
     original = (folder/INDEX).read_bytes()
-    # Versions 12 through 14 are still supported on an existing card. Never
+    # Versions 12 through 15 are still supported on an existing card. Never
     # interpret an older table as if it included the new startup archive.
-    for version,take in ((12,3),(13,2),(14,0)):
+    for version,take in ((12,4),(13,3),(14,1),(15,1)):
         table=original[20:len(original)-take*68]
         old=struct.pack("<8sIII",b"FEZ3DATA",version,len(NAMES)-take,zlib.crc32(table))+table
         (folder/INDEX).write_bytes(old)

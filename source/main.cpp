@@ -137,6 +137,13 @@ int main() {
     } else {
         mkdir("sdmc:/3ds",0777);
         game.flow.boot(FEZ_SAVE_DIRECTORY);
+        // An unavailable or damaged preference must not prevent startup.
+        // Fall back to the primary translation, then the original panel.
+        if (storage::multilingual() && !panel.changeLanguage(game,FEZ_DATA_DIRECTORY "/languages.bin")
+            && game.flow.store.language<LanguageCount) {
+            game.flow.store.language=LanguageCount;
+            panel.changeLanguage(game,FEZ_DATA_DIRECTORY "/languages.bin");
+        }
     }
 #ifdef FEZ_PHYSICS_TEST
     FILE* physics=fopen("sdmc:/fez-physics.log","w");
@@ -314,6 +321,13 @@ int main() {
             advanced=true;
         }
         if (advanced) input.climb=0;
+        auto& store=game.flow.store;
+        if (store.languageMask && store.language!=panel.language &&
+            !panel.changeLanguage(game,FEZ_DATA_DIRECTORY "/languages.bin")) {
+            store.language=panel.language;
+            game.flow.writeError=true;
+            ++game.flow.version;
+        }
 #ifdef FEZ_PHYSICS_TEST
         if (test==probe::Speed) bench::focus(game);
 #endif

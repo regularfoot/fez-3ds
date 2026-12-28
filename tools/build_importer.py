@@ -71,7 +71,11 @@ shutil.copyfile(root/"NOTICE.md",out/"NOTICE.md")
 (out/"README.txt").write_text(f"""FEZ³DS {VERSION} — Offline installer
 Extract the entire ZIP. Open FEZ-Importer. Choose your own FEZ 1.12 installation
 and the SD card root. Back up saves first. Review the folders and click Install.
-Launch via Homebrew Launcher or use FBI to install /cias/FEZ-Mini.cia.
+For all ten languages, select both the English and Russian editions of FEZ.
+Put the second edition in the optional third field. Reimport even if you
+already use 1.0.3. For Homebrew Launcher, the importer updates the 3DSX.
+For HOME Menu, install the new /cias/FEZ-Mini.cia with FBI.
+Select Language in Game Settings and press B to save.
 Windows 10/11 x64 requires system tar.exe with CAB support. macOS uses /usr/bin/bsdtar.
 No separate Python, FFmpeg or 3DS SDK installation is required.
 The app is not notarized or signed by a verified publisher.
@@ -82,7 +86,10 @@ with --extra-ldflags=-static. Python, Tcl/Tk, PyInstaller and LZ4 are bundled.
 Распакуйте весь архив и запустите FEZ-Importer. Выберите установленную FEZ 1.12
 и корень SD-карты. Сохраните резервную копию сейвов. Проверьте пути и нажмите
 Install. Запускайте игру через Homebrew Launcher или установите FEZ-Mini.cia
-из папки cias через FBI. Игра и игровые ресурсы в архив не входят.
+из папки cias через FBI. Для выбора языка повторите импорт, даже если у вас
+уже установлена 1.0.3. Для всех десяти языков укажите русскую и английскую
+версии FEZ в первом и третьем полях. В настройках игры выберите язык
+и нажмите B для сохранения. Игра и игровые ресурсы в архив не входят.
 """,encoding="utf-8")
 archive = work/f"{name}-{VERSION}-{arch}.zip"
 if mac:

@@ -1,6 +1,7 @@
 #pragma once
 #include "title_animation.hpp"
 #include "interface.hpp"
+#include "language.hpp"
 #include <stdint.h>
 
 namespace fez {
@@ -65,6 +66,14 @@ struct Store {
     // The position before 1x selects the level camera, not a 0.75x multiplier.
     static constexpr unsigned OriginalScale=MinScale-1;
     unsigned worldScale=DefaultScale;
+    unsigned language=LanguageCount, languageMask=0;
+    bool multipleLanguages() const { return (languageMask & (languageMask-1))!=0; }
+    void cycleLanguage(bool forward) {
+        for (unsigned i=0;i<LanguageCount;++i) {
+            language=(language+(forward ? 1 : LanguageCount-1))%LanguageCount;
+            if (languageMask & (1u<<language)) break;
+        }
+    }
     char directory[240]{};
     void load(const char* root);
     bool write(unsigned index,const Save& save);
@@ -118,6 +127,7 @@ struct Flow {
     void play(Cue id);
     bool advance(Game& game,Input in,float dt);
     unsigned rows() const;
+    bool languageRow(unsigned i) const { return store.multipleLanguages() && i==5u+stereoUnlocked; }
     bool enabled(unsigned row) const;
     void select(Game& game);
     void back(Game& game);

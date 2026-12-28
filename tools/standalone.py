@@ -11,6 +11,8 @@ from import_window import choose
 
 
 def smoke():
+    from languages import INDEX, SETTINGS, LABELS
+    assert INDEX.size==60 and len(SETTINGS)==10 and len(LABELS)>80
     from support import schema
     from packed import compressor
     from audio import convert, ima
